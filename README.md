@@ -1,5 +1,7 @@
 # cnetBoot
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 cnetBoot is a reusable C++23 backend starter built on cnetmod. It provides a focused
 application foundation:
 
