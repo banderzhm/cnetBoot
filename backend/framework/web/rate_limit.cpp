@@ -55,6 +55,78 @@ namespace {
         }
     };
 
+    auto dispatch_rate_limit(
+        std::shared_ptr<const policy_limiters> limiters,
+        cnetmod::http::request_context& request,
+        cnetmod::http::next_fn next) -> cnetmod::task<void>
+    {
+        const auto* endpoint = request.endpoint();
+        const auto* declared = endpoint == nullptr
+            ? nullptr
+            : endpoint->metadata.find<rate_limited>();
+        if (declared == nullptr)
+        {
+            co_await next();
+            co_return;
+        }
+        co_await limiters->select(declared->policy)(request, std::move(next));
+    }
+
+    auto dispatch_distributed_rate_limit(
+        std::shared_ptr<const edge_options> opts,
+        std::shared_ptr<distributed_rate_limit_store> store,
+        cnetmod::http::middleware_fn fallback,
+        cnetmod::http::request_context& request,
+        cnetmod::http::next_fn next) -> cnetmod::task<void>
+    {
+        const auto* endpoint = request.endpoint();
+        const auto* declared = endpoint == nullptr
+            ? nullptr
+            : endpoint->metadata.find<rate_limited>();
+        if (declared == nullptr)
+        {
+            co_await next();
+            co_return;
+        }
+        if (!store)
+        {
+            co_await fallback(request, std::move(next));
+            co_return;
+        }
+
+        const auto& rule = declared->policy == rate_limit_policy::login
+            ? opts->rate_limits.login
+            : opts->rate_limits.ai;
+        const auto policy_name = declared->policy == rate_limit_policy::login
+            ? std::string_view{"login"}
+            : std::string_view{"ai"};
+        const auto tenant = request.get_header("X-Tenant-ID");
+        const auto ip = client_ip(request, *opts);
+        const auto key = std::format("cnetboot:rl:{}:{}:{}",
+            tenant.empty() ? "default" : std::string_view{tenant},
+            policy_name, ip);
+
+        const auto decision = co_await store->allow(key, rule.rate_per_second, rule.burst);
+        if (!decision)
+        {
+            // Automatic failover to local in-process limiter when Redis is unavailable.
+            co_await fallback(request, std::move(next));
+            co_return;
+        }
+
+        request.resp().set_header("X-RateLimit-Limit", std::to_string(decision->limit));
+        request.resp().set_header("X-RateLimit-Remaining", std::to_string(decision->remaining));
+        if (!decision->allowed)
+        {
+            request.resp().set_header("Retry-After",
+                std::to_string(std::max<std::int64_t>(1, decision->retry_after_seconds)));
+            respond_error(request,
+                cnetboot::framework::error::error_code::request_rate_limited);
+            co_return;
+        }
+        co_await next();
+    }
+
 } // namespace
 
 auto validate_edge_options(const edge_options& options)
@@ -90,13 +162,7 @@ auto rate_limit_middleware(const edge_options& options) -> cnetmod::http::middle
     return [limiters](cnetmod::http::request_context& request,
                cnetmod::http::next_fn next) -> cnetmod::task<void>
     {
-        const auto* endpoint = request.endpoint();
-        const auto* declared = endpoint == nullptr
-            ? nullptr
-            : endpoint->metadata.find<rate_limited>();
-        if (declared == nullptr)
-            return next();
-        return limiters->select(declared->policy)(request, std::move(next));
+        return dispatch_rate_limit(limiters, request, std::move(next));
     };
 }
 
@@ -178,52 +244,8 @@ auto distributed_rate_limit_middleware(
                cnetmod::http::request_context& request,
                cnetmod::http::next_fn next) -> cnetmod::task<void>
     {
-        const auto* endpoint = request.endpoint();
-        const auto* declared = endpoint == nullptr
-            ? nullptr
-            : endpoint->metadata.find<rate_limited>();
-        if (declared == nullptr)
-        {
-            co_await next();
-            co_return;
-        }
-        if (!store)
-        {
-            co_await fallback(request, std::move(next));
-            co_return;
-        }
-
-        const auto& rule = declared->policy == rate_limit_policy::login
-            ? opts->rate_limits.login
-            : opts->rate_limits.ai;
-        const auto policy_name = declared->policy == rate_limit_policy::login
-            ? std::string_view{"login"}
-            : std::string_view{"ai"};
-        const auto tenant = request.get_header("X-Tenant-ID");
-        const auto ip = client_ip(request, *opts);
-        const auto key = std::format("cnetboot:rl:{}:{}:{}",
-            tenant.empty() ? "default" : std::string_view{tenant},
-            policy_name, ip);
-
-        const auto decision = co_await store->allow(key, rule.rate_per_second, rule.burst);
-        if (!decision)
-        {
-            // Automatic failover to local in-process limiter when Redis is unavailable.
-            co_await fallback(request, std::move(next));
-            co_return;
-        }
-
-        request.resp().set_header("X-RateLimit-Limit", std::to_string(decision->limit));
-        request.resp().set_header("X-RateLimit-Remaining", std::to_string(decision->remaining));
-        if (!decision->allowed)
-        {
-            request.resp().set_header("Retry-After",
-                std::to_string(std::max<std::int64_t>(1, decision->retry_after_seconds)));
-            respond_error(request,
-                cnetboot::framework::error::error_code::request_rate_limited);
-            co_return;
-        }
-        co_await next();
+        return dispatch_distributed_rate_limit(
+            opts, store, fallback, request, std::move(next));
     };
 }
 
