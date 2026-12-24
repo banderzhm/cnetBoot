@@ -1,0 +1,214 @@
+import std;
+import cnetmod.coro.task;
+import cnetmod.core.socket;
+import cnetmod.io.io_context;
+import cnetmod.protocol.http;
+import cnetboot.framework.concurrency.distributed_lock;
+import cnetboot.framework.feature_flags;
+import cnetboot.framework.health.readiness_probe;
+import cnetboot.framework.outbox;
+import cnetboot.framework.scheduler.job_scheduler;
+import cnetboot.framework.tenant;
+import cnetboot.framework.transaction.unit_of_work;
+
+namespace {
+
+namespace tx = cnetboot::framework::transaction;
+namespace ob = cnetboot::framework::outbox;
+namespace conc = cnetboot::framework::concurrency;
+namespace sched = cnetboot::framework::scheduler;
+namespace ten = cnetboot::framework::tenant;
+namespace ff = cnetboot::framework::feature_flags;
+namespace health = cnetboot::framework::health;
+
+class mock_tx_backend final : public tx::transaction_backend
+{
+public:
+    int begins{0};
+    int commits{0};
+    int rollbacks{0};
+
+    auto begin() -> cnetmod::task<std::expected<void, std::string>> override
+    {
+        ++begins;
+        co_return {};
+    }
+    auto commit() -> cnetmod::task<std::expected<void, std::string>> override
+    {
+        ++commits;
+        co_return {};
+    }
+    auto rollback() -> cnetmod::task<void> override
+    {
+        ++rollbacks;
+        co_return;
+    }
+};
+
+} // namespace
+
+auto main() -> int
+{
+    int failures = 0;
+    const auto check = [&failures](bool condition, std::string_view what)
+    {
+        if (!condition)
+        {
+            ++failures;
+            std::cerr << "FAILED: " << what << '\n';
+        }
+    };
+
+    // 1. Unit of Work commit + after_commit hook + rollback on failure.
+    mock_tx_backend backend;
+    tx::unit_of_work uow{backend};
+    bool hook_ran = false;
+    const auto ok_tx = cnetmod::sync_wait(uow.execute<int>(
+        [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<int, std::string>>
+        {
+            scope.after_commit([&]() -> cnetmod::task<void>
+            {
+                hook_ran = true;
+                co_return;
+            });
+            co_return 42;
+        }));
+    check(ok_tx.has_value() && *ok_tx == 42 && backend.commits == 1 && hook_ran,
+        "unit_of_work commits and invokes after_commit hooks");
+
+    bool bad_hook_ran = false;
+    const auto fail_tx = cnetmod::sync_wait(uow.execute<int>(
+        [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<int, std::string>>
+        {
+            scope.after_commit([&]() -> cnetmod::task<void>
+            {
+                bad_hook_ran = true;
+                co_return;
+            });
+            co_return std::unexpected{"domain violation"};
+        }));
+    check(!fail_tx.has_value() && backend.rollbacks == 1 && !bad_hook_ran,
+        "unit_of_work rolls back on error and skips after_commit hooks");
+
+    // 2. Transactional Outbox retry, DLQ transition, and replay.
+    auto outbox_store = std::make_shared<ob::in_memory_outbox_store>();
+    ob::outbox_relay relay{outbox_store, {.batch_size = 16, .base_backoff_ms = 100, .max_backoff_ms = 1000}};
+    bool should_fail = true;
+    relay.register_handler("order.created",
+        [&](const ob::outbox_event&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            if (should_fail)
+                co_return std::unexpected{"webhook 503"};
+            co_return {};
+        });
+    const auto ev_id = cnetmod::sync_wait(outbox_store->append(ob::outbox_event{
+        .tenant_id = "acme",
+        .aggregate_type = "order",
+        .aggregate_id = "o-1",
+        .event_type = "order.created",
+        .payload_json = "{}",
+        .max_retries = 2,
+        .next_attempt_at_ms = 1000,
+    }));
+    check(ev_id.has_value(), "outbox append succeeds");
+    const auto p1 = cnetmod::sync_wait(relay.poll_once(1000));
+    check(p1.has_value() && p1->retried == 1U, "first failure schedules retry with backoff");
+    const auto p2 = cnetmod::sync_wait(relay.poll_once(1200));
+    check(p2.has_value() && p2->dead_lettered == 1U, "exhausted retries move event to DLQ");
+
+    should_fail = false;
+    const auto replayed = cnetmod::sync_wait(outbox_store->replay_dead_letter(*ev_id, 2000));
+    check(replayed.has_value() && *replayed, "DLQ event replays back to pending");
+    const auto p3 = cnetmod::sync_wait(relay.poll_once(2000));
+    check(p3.has_value() && p3->dispatched == 1U, "replayed event dispatches successfully");
+
+    // 3. Distributed Job Scheduler prevents double execution when locked.
+    auto lock_store = std::make_shared<conc::in_memory_lock_store>();
+    auto locks = std::make_shared<conc::distributed_lock_manager>(lock_store);
+    sched::distributed_job_scheduler scheduler{locks};
+    int job_runs = 0;
+    check(scheduler.register_job({
+        .name = "cleanup",
+        .interval = std::chrono::milliseconds{1000},
+        .lock_ttl = std::chrono::milliseconds{5000},
+        .handler = [&]() -> cnetmod::task<std::expected<void, std::string>>
+        {
+            ++job_runs;
+            co_return {};
+        },
+    }).has_value(), "register scheduled job");
+
+    const auto r_exec = cnetmod::sync_wait(scheduler.run_once("cleanup"));
+    check(r_exec.has_value() && *r_exec == sched::job_run_outcome::executed && job_runs == 1,
+        "scheduled job executes when unlocked");
+
+    auto external_lease = cnetmod::sync_wait(locks->try_lock("job:cleanup"));
+    const auto r_skip = cnetmod::sync_wait(scheduler.run_once("cleanup"));
+    check(r_skip.has_value() && *r_skip == sched::job_run_outcome::skipped_locked && job_runs == 1,
+        "scheduled job skips cleanly when another instance holds the lock");
+    if (external_lease && *external_lease)
+        (void)cnetmod::sync_wait((*external_lease)->release());
+
+    // 4. Tenant middleware + scoped cache key.
+    check(ten::scoped_cache_key("acme", "user:1") == "t:acme:user:1",
+        "tenant cache key scoping");
+    {
+        auto io = cnetmod::make_io_context();
+        cnetmod::socket peer;
+        cnetmod::http::response resp;
+        cnetmod::http::header_map hdrs{{"X-Tenant-ID", "acme_01"}};
+        cnetmod::http::request_context req{*io, peer, "GET", "/ping", hdrs, {}, resp, {}};
+        std::string observed_tenant;
+        auto mw = ten::tenant_middleware();
+        cnetmod::sync_wait(mw(req, [&]() -> cnetmod::task<void>
+        {
+            observed_tenant = std::string{ten::current_tenant(req)};
+            co_return;
+        }));
+        check(observed_tenant == "acme_01" && resp.get_header("X-Tenant-ID") == "acme_01",
+            "tenant middleware binds and echoes valid tenant id");
+    }
+    {
+        auto io = cnetmod::make_io_context();
+        cnetmod::socket peer;
+        cnetmod::http::response resp;
+        cnetmod::http::header_map hdrs{{"X-Tenant-ID", "BAD TENANT!"}};
+        cnetmod::http::request_context req{*io, peer, "GET", "/ping", hdrs, {}, resp, {}};
+        auto mw = ten::tenant_middleware();
+        cnetmod::sync_wait(mw(req, []() -> cnetmod::task<void> { co_return; }));
+        check(resp.status_code() == 400, "invalid tenant id rejected with 400");
+    }
+
+    // 5. Feature Flags allowlists, deterministic bucketing, hot reload.
+    ff::feature_flag_service flags;
+    flags.upsert({
+        .key = "new_checkout",
+        .enabled = true,
+        .rollout_percentage = 0,
+        .tenant_allowlist = {"vip_tenant"},
+        .user_allowlist = {"u_42"},
+    });
+    check(flags.is_enabled("new_checkout", {.tenant_id = "vip_tenant"}),
+        "tenant allowlist enables feature flag");
+    check(flags.is_enabled("new_checkout", {.tenant_id = "other", .user_id = "u_42"}),
+        "user allowlist enables feature flag");
+    check(!flags.is_enabled("new_checkout", {.tenant_id = "other", .user_id = "u_99"}),
+        "non-allowlisted user disabled at 0% rollout");
+
+    // 6. Deep readiness probe aggregator.
+    auto agg = std::make_shared<health::readiness_aggregator>();
+    agg->add_check("mysql", true, []() -> cnetmod::task<health::probe_check_result>
+    {
+        co_return health::probe_check_result{.healthy = true, .detail = "v7"};
+    });
+    agg->add_check("redis", true, []() -> cnetmod::task<health::probe_check_result>
+    {
+        co_return health::probe_check_result{.healthy = false, .detail = "timeout"};
+    });
+    const auto rep = cnetmod::sync_wait(agg->evaluate());
+    check(!rep.ready && rep.checks.size() == 2U &&
+            rep.to_json().find("\"status\":\"DOWN\"") != std::string::npos,
+        "readiness probe reports DOWN when required dependency is unhealthy");
+
+    return failures == 0 ? 0 : 1;
+}

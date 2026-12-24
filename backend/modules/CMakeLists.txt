@@ -1,0 +1,121 @@
+# Business bounded contexts: system, ai, and chat.
+
+cnetboot_module(system
+    SOURCES
+        system/dto/auth_dto.cpp
+        system/dto/user_dto.cpp
+        system/dto/authorization_dto.cpp
+        system/service/user_service.cpp
+        system/service/authorization_service.cpp
+        system/mapper/system_mapper_registry.cpp
+        system/mapper/user_mapper.cpp
+        system/mapper/role_mapper.cpp
+        system/mapper/menu_mapper.cpp
+        system/service/role_service.cpp
+        system/service/department_service.cpp
+        system/service/login_guard.cpp
+        system/service/auth_service.cpp
+    MODULES
+        system/domain/sys_user.cppm
+        system/domain/sys_role.cppm
+        system/domain/sys_menu.cppm
+        system/domain/sys_user_role.cppm
+        system/domain/sys_role_menu.cppm
+        system/domain/sys_dept.cppm
+        system/domain/sys_role_dept.cppm
+        system/domain/user_record.cppm
+        system/dto/auth_dto.cppm
+        system/dto/user_dto.cppm
+        system/dto/authorization_dto.cppm
+        system/service/user_service.cppm
+        system/service/authorization_service.cppm
+        system/mapper/system_mapper_registry.cppm
+        system/mapper/user_mapper.cppm
+        system/mapper/role_mapper.cppm
+        system/mapper/menu_mapper.cppm
+        system/service/role_service.cppm
+        system/service/department_service.cppm
+        system/service/service_failure.cppm
+        system/service/login_guard.cppm
+        system/service/auth_service.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::redis
+        cnetmod::orm
+    DEPENDS
+        cnetboot::framework_core
+        cnetboot::security)
+
+cnetboot_module(system_web
+    SOURCES
+        system/controller/auth_controller.cpp
+        system/controller/user_controller.cpp
+        system/controller/authorization_controller.cpp
+    MODULES
+        system/controller/auth_controller.cppm
+        system/controller/user_controller.cppm
+        system/controller/authorization_controller.cppm
+    CNETMOD cnetmod::http
+    DEPENDS
+        cnetboot::security
+        cnetboot::system
+        cnetboot::framework_core
+        cnetboot::framework_web)
+
+cnetboot_module(ai
+    SOURCES
+        ai/service/model/composed_llm_service.cpp
+        ai/controller/llm_routes.cpp
+        ai/service/llm_catalog.cpp
+        ai/service/llm_service.cpp
+    MODULES
+        ai/service/model/composed_llm_service.cppm
+        ai/domain/llm_contract.cppm
+        ai/controller/llm_routes.cppm
+        ai/service/llm_catalog.cppm
+        ai/service/llm_service.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::http
+        cnetmod::openai
+    DEPENDS
+        cnetboot::framework_core
+        cnetboot::framework_infra
+        cnetboot::framework_web)
+
+cnetboot_module(chat
+    SOURCES
+        chat/domain/chat_domain.cpp
+        chat/mapper/chat_mapper.cpp
+        chat/service/chat_service.cpp
+        chat/service/chat_service_factory.cpp
+    MODULES
+        chat/domain/chat_domain.cppm
+        chat/domain/chat_record.cppm
+        chat/mapper/chat_mapper.cppm
+        chat/service/chat_service.cppm
+        chat/service/chat_service_factory.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::orm
+    DEPENDS
+        cnetboot::framework_core
+        cnetboot::framework_infra
+        cnetboot::ai)
+
+cnetboot_module(chat_web
+    SOURCES
+        chat/dto/chat_dto.cpp
+        chat/controller/chat_route_bindings.cpp
+        chat/controller/chat_route_handlers.cpp
+        chat/controller/chat_routes.cpp
+    MODULES
+        chat/dto/chat_dto.cppm
+        chat/controller/chat_route_context.cppm
+        chat/controller/chat_routes.cppm
+    CNETMOD cnetmod::http
+    DEPENDS
+        cnetboot::chat
+        cnetboot::framework_core
+        cnetboot::framework_web
+        cnetboot::security)

@@ -18,7 +18,7 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 
 /// Frozen SSE response headers produced by http::sse::prepare.
-constexpr std::string_view k_sse_head = "HTTP/1.1 200 OK\r\n" "Content-Type: text/event-stream; charset=utf-8\r\n" "Connection: keep-alive\r\n" "Transfer-Encoding: chunked\r\n" "X-Streamed: 1\r\n" "Cache-Control: no-cache, no-transform\r\n" "X-Accel-Buffering: no\r\n" "\r\n";
+constexpr std::string_view k_sse_head = "HTTP/1.1 200 OK\r\n" "Cache-Control: no-cache, no-transform\r\n" "Connection: keep-alive\r\n" "Content-Type: text/event-stream; charset=utf-8\r\n" "Transfer-Encoding: chunked\r\n" "X-Accel-Buffering: no\r\n" "X-Streamed: 1\r\n" "\r\n";
 
 /// Terminal frame produced by http::sse::done.
 constexpr std::string_view k_terminal_frame = "data: {\"done\":true}\n\n";

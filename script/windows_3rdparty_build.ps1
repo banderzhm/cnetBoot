@@ -2,7 +2,7 @@ param(
     [string]$BuildDir,
     [string]$InstallPrefix,
     [string]$Configuration = 'Release',
-    [int]$Jobs = 1,
+    [int]$Jobs = 0,
     [switch]$Fresh
 )
 
@@ -16,16 +16,20 @@ $git = Get-Command git -ErrorAction SilentlyContinue
 if (-not $git) {
     throw 'Git is required to initialize 3rdparty/cnetmod and its nested submodules.'
 }
-& $git.Source -C $root submodule update --init --depth 1 -- 3rdparty/cnetmod
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path -LiteralPath (Join-Path $source 'CMakeLists.txt'))) {
+    & $git.Source -C $root submodule update --init --depth 1 -- 3rdparty/cnetmod
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
 
 # Only initialize dependencies required by the enabled cnetmod components.
 # ICU belongs to PostgreSQL and LevelDB belongs to Raft; pulling every nested
 # submodule makes this HTTP/MySQL/Redis/ORM build slower and less reliable.
 $dependencies = @(
     '3rdparty/boringssl',
-    '3rdparty/json',
+    '3rdparty/pfr',
     '3rdparty/pugixml',
+    '3rdparty/simdjson',
+    '3rdparty/spdlog',
     '3rdparty/stdexec',
     '3rdparty/yaml-cpp',
     '3rdparty/yaml-cpp-modules'
@@ -36,8 +40,10 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $requiredFiles = @(
     'CMakeLists.txt',
     '3rdparty/boringssl/CMakeLists.txt',
-    '3rdparty/json/include/nlohmann/json.hpp',
+    '3rdparty/pfr/include/boost/pfr.hpp',
     '3rdparty/pugixml/CMakeLists.txt',
+    '3rdparty/simdjson/singleheader/simdjson.cpp',
+    '3rdparty/spdlog/CMakeLists.txt',
     '3rdparty/stdexec/include/exec/static_thread_pool.hpp',
     '3rdparty/yaml-cpp/CMakeLists.txt',
     '3rdparty/yaml-cpp-modules/CMakeLists.txt'
@@ -47,7 +53,9 @@ foreach ($relativePath in $requiredFiles) {
         throw "cnetmod dependency is incomplete: $relativePath"
     }
 }
-if ($Jobs -lt 1) { throw 'Jobs must be at least 1.' }
+if ($Jobs -le 0) {
+    $Jobs = [Math]::Max(2, [Math]::Min(8, [int]([Environment]::ProcessorCount / 2)))
+}
 
 $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = if (Test-Path -LiteralPath $vswhere) {

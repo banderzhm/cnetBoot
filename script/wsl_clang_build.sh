@@ -5,7 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source_dir="$root/backend"
 build_dir="${CNETBOOT_BUILD_DIR:-$source_dir/build-clang}"
 cnetmod_dir="$root/3rdparty/wsl-clang/lib/cmake/cnetmod"
-jobs="${CNETBOOT_JOBS:-2}"
+default_jobs="$(nproc 2>/dev/null || echo 4)"
+jobs="${CNETBOOT_JOBS:-$default_jobs}"
 build_testing="${CNETBOOT_BUILD_TESTING:-OFF}"
 
 for tool in cmake ninja clang++; do
@@ -18,12 +19,21 @@ done
 }
 cnetmod_prefix="$(cd "$cnetmod_dir/../../.." && pwd)"
 
-fresh=()
-if [[ "${CNETBOOT_FRESH:-0}" == 1 ]]; then fresh+=(--fresh); fi
-cmake "${fresh[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
-    -DBUILD_TESTING="$build_testing" \
-    -DCMAKE_PREFIX_PATH="$cnetmod_prefix" \
-    -Dcnetmod_DIR="$cnetmod_dir"
+need_configure=0
+if [[ "${CNETBOOT_FRESH:-0}" == 1 ]] || [[ ! -f "$build_dir/build.ninja" ]]; then
+    need_configure=1
+elif ! grep -q "^BUILD_TESTING:BOOL=${build_testing}$" "$build_dir/CMakeCache.txt" 2>/dev/null; then
+    need_configure=1
+fi
+
+if [[ "$need_configure" == 1 ]]; then
+    fresh=()
+    if [[ "${CNETBOOT_FRESH:-0}" == 1 ]]; then fresh+=(--fresh); fi
+    cmake "${fresh[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+        -DBUILD_TESTING="$build_testing" \
+        -DCMAKE_PREFIX_PATH="$cnetmod_prefix" \
+        -Dcnetmod_DIR="$cnetmod_dir"
+fi
 cmake --build "$build_dir" --parallel "$jobs"

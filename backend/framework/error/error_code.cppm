@@ -32,9 +32,11 @@ enum class error_code : std::uint16_t
     chat_session_not_found,     ///< CHAT.SESSION_NOT_FOUND
     department_not_found,       ///< DEPARTMENT.NOT_FOUND
     department_conflict,        ///< DEPARTMENT.CONFLICT
-    request_rate_limited,       ///< REQUEST.RATE_LIMITED
-    request_not_found,          ///< REQUEST.NOT_FOUND
-    system_internal_error,      ///< SYSTEM.INTERNAL_ERROR
+    request_rate_limited,         ///< REQUEST.RATE_LIMITED
+    request_idempotency_conflict, ///< REQUEST.IDEMPOTENCY_CONFLICT
+    tenant_invalid,               ///< TENANT.INVALID
+    request_not_found,            ///< REQUEST.NOT_FOUND
+    system_internal_error,        ///< SYSTEM.INTERNAL_ERROR
 };
 
 /** @brief Registry metadata for one error code. */

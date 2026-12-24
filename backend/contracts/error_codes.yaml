@@ -185,6 +185,22 @@ errors:
     retryable: true
     exposable: true
     deprecated: false
+  - code: REQUEST.IDEMPOTENCY_CONFLICT
+    httpStatus: 409
+    defaultMessage: An idempotent request with this key is already in progress
+    owner: platform
+    category: request
+    retryable: true
+    exposable: true
+    deprecated: false
+  - code: TENANT.INVALID
+    httpStatus: 400
+    defaultMessage: Invalid tenant identifier
+    owner: platform
+    category: request
+    retryable: false
+    exposable: true
+    deprecated: false
   - code: REQUEST.NOT_FOUND
     httpStatus: 404
     defaultMessage: Resource not found

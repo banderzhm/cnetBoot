@@ -1,0 +1,86 @@
+# Reusable framework layers grouped into cohesive CMake targets by dependency tier.
+
+# Tier 1: Pure runtime utilities (zero HTTP/Redis/ORM dependencies).
+cnetboot_module(framework_core
+    SOURCES
+        error/error_code.cpp
+        time.cpp
+        migration/schema_migrator.cpp
+        outbox/outbox.cpp
+        feature_flags/feature_flags.cpp
+    MODULES
+        error/error_code.cppm
+        pagination.cppm
+        time.cppm
+        migration/schema_migrator.cppm
+        transaction/unit_of_work.cppm
+        outbox/outbox.cppm
+        feature_flags/feature_flags.cppm)
+
+# Tier 2: Distributed infrastructure (MySQL, Redis, ORM, Application config/audit).
+cnetboot_module(framework_infra
+    SOURCES
+        audit/mysql_audit_log.cpp
+        config/llm_settings.cpp
+        concurrency/distributed_lock.cpp
+        feature_flags/mysql_feature_flag_loader.cpp
+        migration/mysql_migration_executor.cpp
+        outbox/mysql_outbox_store.cpp
+        scheduler/job_scheduler.cpp
+    MODULES
+        audit/audit_log.cppm
+        audit/audit_record.cppm
+        audit/mysql_audit_log.cppm
+        config/llm_settings.cppm
+        concurrency/distributed_lock.cppm
+        feature_flags/mysql_feature_flag_loader.cppm
+        migration/mysql_migration_executor.cppm
+        outbox/mysql_outbox_store.cppm
+        scheduler/job_scheduler.cppm
+    CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
+    DEPENDS cnetboot::framework_core)
+
+# Tier 3: HTTP/Web middleware, tenant context, idempotency, rate limit, health probes.
+cnetboot_module(framework_web
+    SOURCES
+        web/query.cpp
+        web/error_response.cpp
+        web/sse_stream.cpp
+        web/response.cpp
+        web/rate_limit.cpp
+        web/idempotency.cpp
+        tenant/tenant_context.cpp
+        health/readiness_probe.cpp
+    MODULES
+        web/query.cppm
+        web/error_response.cppm
+        web/sse_stream.cppm
+        web/route_handler.cppm
+        web/response.cppm
+        web/rate_limit.cppm
+        web/idempotency.cppm
+        tenant/tenant_context.cppm
+        health/readiness_probe.cppm
+    CNETMOD cnetmod::http cnetmod::redis
+    DEPENDS cnetboot::framework_core)
+
+# Tier 4: Authentication, RBAC authorization, and request principal binding.
+cnetboot_module(security
+    SOURCES
+        security/jwt_security.cpp
+        security/authorization.cpp
+        security/request_identity.cpp
+    MODULES
+        security/current_user.cppm
+        security/jwt_security.cppm
+        security/authorization.cppm
+        security/request_identity.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::http
+        cnetmod::redis
+        cnetmod::orm
+    DEPENDS
+        cnetboot::framework_core
+        cnetboot::framework_infra
+        cnetboot::framework_web)

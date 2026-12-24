@@ -26,11 +26,18 @@ jobs:
           fetch-depth: 1
           submodules: false
 
+      - name: Resolve cnetmod submodule SHA
+        id: cnetmod_ref
+        shell: bash
+        run: |
+          sha="$(git ls-tree HEAD 3rdparty/cnetmod | awk '{print $3}')"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
       - name: Install build tools
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y wget ninja-build liburing-dev
+          sudo apt-get install -y wget ninja-build liburing-dev mold
           llvm_installer="$RUNNER_TEMP/llvm.sh"
           cmake_installer="$RUNNER_TEMP/cmake-4.1.2-linux-x86_64.sh"
           wget -q https://apt.llvm.org/llvm.sh -O "$llvm_installer"
@@ -41,19 +48,32 @@ jobs:
           chmod +x "$cmake_installer"
           sudo "$cmake_installer" --skip-license --prefix=/usr/local
 
+      - name: Restore prebuilt cnetmod cache
+        id: cnetmod_cache
+        uses: actions/cache@v4
+        with:
+          path: 3rdparty/wsl-clang
+          key: cnetmod-linux-clang23-${{ steps.cnetmod_ref.outputs.sha }}-${{ hashFiles('script/wsl_clang_3rdparty_build.sh') }}
+
       - name: Prebuild and install cnetmod
+        if: steps.cnetmod_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
-          CNETBOOT_JOBS: 1
+          CNETBOOT_JOBS: 2
           CNETBOOT_FRESH: 1
           PATH: /usr/lib/llvm-23/bin:/usr/local/bin:/usr/bin:/bin
         run: ./script/wsl_clang_3rdparty_build.sh
+
+      - name: Initialize cnetmod AGENTS.md for architecture gate
+        if: steps.cnetmod_cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: git submodule update --init --depth 1 -- 3rdparty/cnetmod
 
       - name: Build cnetBoot and run mandatory gate
         shell: bash
         env:
           CNETBOOT_BUILD_TESTING: ON
-          CNETBOOT_JOBS: 1
+          CNETBOOT_JOBS: 2
           PATH: /usr/lib/llvm-23/bin:/usr/local/bin:/usr/bin:/bin
         run: ./script/wsl_clang_build.sh
 
@@ -72,6 +92,13 @@ jobs:
           fetch-depth: 1
           submodules: false
 
+      - name: Resolve cnetmod submodule SHA
+        id: cnetmod_ref
+        shell: pwsh
+        run: |
+          $sha = (git ls-tree HEAD 3rdparty/cnetmod).Split()[2]
+          "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
       - name: Install CMake 4.1
         shell: pwsh
         run: |
@@ -85,9 +112,22 @@ jobs:
           $bin = Join-Path $tools "cmake-$version-windows-x86_64/bin"
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
+      - name: Restore prebuilt cnetmod cache
+        id: cnetmod_cache
+        uses: actions/cache@v4
+        with:
+          path: 3rdparty/windows
+          key: cnetmod-windows-msvc-${{ steps.cnetmod_ref.outputs.sha }}-${{ hashFiles('script/windows_3rdparty_build.ps1') }}
+
       - name: Prebuild and install cnetmod
+        if: steps.cnetmod_cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: .\script\windows_3rdparty_build.ps1 -Fresh -Jobs 1
+
+      - name: Initialize cnetmod AGENTS.md for architecture gate
+        if: steps.cnetmod_cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: git submodule update --init --depth 1 -- 3rdparty/cnetmod
 
       - name: Build cnetBoot and run mandatory gate
         shell: pwsh

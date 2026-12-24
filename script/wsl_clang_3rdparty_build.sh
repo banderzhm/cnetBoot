@@ -5,7 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cnetmod_source="$root/3rdparty/cnetmod"
 build_dir="${CNETBOOT_3RDPARTY_BUILD_DIR:-$root/3rdparty/build-wsl-clang}"
 prefix="${CNETBOOT_3RDPARTY_PREFIX:-$root/3rdparty/wsl-clang}"
-jobs="${CNETBOOT_JOBS:-2}"
+default_jobs="$(nproc 2>/dev/null || echo 4)"
+jobs="${CNETBOOT_JOBS:-$default_jobs}"
 
 for tool in git cmake ninja clang clang++; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
@@ -32,14 +33,18 @@ fi
     echo "libc++ headers were not found for $compiler" >&2
     exit 1
 }
-git -C "$root" submodule update --init --depth 1 -- 3rdparty/cnetmod
+if [[ ! -f "$cnetmod_source/CMakeLists.txt" ]]; then
+    git -C "$root" submodule update --init --depth 1 -- 3rdparty/cnetmod
+fi
 
 # Keep source builds deterministic without downloading protocol dependencies
 # that cnetBoot does not enable (notably PostgreSQL's ICU and Raft's LevelDB).
 dependencies=(
     3rdparty/boringssl
-    3rdparty/json
+    3rdparty/pfr
     3rdparty/pugixml
+    3rdparty/simdjson
+    3rdparty/spdlog
     3rdparty/stdexec
     3rdparty/yaml-cpp
     3rdparty/yaml-cpp-modules
@@ -49,8 +54,10 @@ git -C "$cnetmod_source" submodule update --init --depth 1 -- "${dependencies[@]
 required_files=(
     CMakeLists.txt
     3rdparty/boringssl/CMakeLists.txt
-    3rdparty/json/include/nlohmann/json.hpp
+    3rdparty/pfr/include/boost/pfr.hpp
     3rdparty/pugixml/CMakeLists.txt
+    3rdparty/simdjson/singleheader/simdjson.cpp
+    3rdparty/spdlog/CMakeLists.txt
     3rdparty/stdexec/include/exec/static_thread_pool.hpp
     3rdparty/yaml-cpp/CMakeLists.txt
     3rdparty/yaml-cpp-modules/CMakeLists.txt

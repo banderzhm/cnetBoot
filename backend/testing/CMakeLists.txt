@@ -1,0 +1,77 @@
+# Unit, contract, and component tests for cnetBoot.
+
+add_executable(cnetboot_request_principal_test request_principal.cpp)
+target_link_libraries(cnetboot_request_principal_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::security)
+add_test(NAME cnetboot_request_principal COMMAND cnetboot_request_principal_test)
+
+add_executable(cnetboot_system_mapper_test system_mapper_registry.cpp)
+target_link_libraries(cnetboot_system_mapper_test PRIVATE cnetmod::orm)
+add_test(NAME cnetboot_system_mapper_registry
+    COMMAND cnetboot_system_mapper_test "${CMAKE_BINARY_DIR}/mapper")
+
+add_executable(cnetboot_authorization_snapshot_test authorization_snapshot.cpp)
+target_link_libraries(cnetboot_authorization_snapshot_test PRIVATE
+    cnetmod::runtime cnetmod::orm cnetboot::system)
+add_test(NAME cnetboot_authorization_snapshot COMMAND cnetboot_authorization_snapshot_test)
+
+set(CNETBOOT_UNIT_TESTS
+    framework_query
+    framework_error_registry
+    framework_error_contract
+    framework_pagination
+    framework_route_contract
+    framework_jwt
+    framework_sse_frames
+    framework_rate_limit
+    framework_typed_response
+    framework_migration
+    framework_concurrency_idempotency
+    framework_outbox_scheduler_platform
+    identity_sessions
+    llm_provider_selection)
+foreach(name IN LISTS CNETBOOT_UNIT_TESTS)
+    add_executable(cnetboot_${name}_test ${name}.cpp)
+    add_test(NAME cnetboot_${name} COMMAND cnetboot_${name}_test)
+endforeach()
+
+target_link_libraries(cnetboot_framework_query_test PRIVATE cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_error_registry_test PRIVATE cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_error_contract_test PRIVATE
+    cnetmod::runtime cnetmod::application cnetboot::framework_core)
+target_link_libraries(cnetboot_framework_pagination_test PRIVATE cnetboot::framework_core)
+target_link_libraries(cnetboot_framework_route_contract_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::system_web cnetboot::ai cnetboot::chat_web)
+target_link_libraries(cnetboot_framework_jwt_test PRIVATE cnetmod::runtime)
+target_link_libraries(cnetboot_framework_sse_frames_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_rate_limit_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_typed_response_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_migration_test PRIVATE
+    cnetmod::runtime cnetboot::framework_core)
+target_link_libraries(cnetboot_framework_concurrency_idempotency_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_infra cnetboot::framework_web)
+target_link_libraries(cnetboot_framework_outbox_scheduler_platform_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_core
+    cnetboot::framework_infra cnetboot::framework_web)
+target_link_libraries(cnetboot_identity_sessions_test PRIVATE
+    cnetmod::runtime cnetmod::redis cnetboot::security cnetboot::system)
+target_link_libraries(cnetboot_llm_provider_selection_test PRIVATE
+    cnetmod::runtime cnetmod::application cnetmod::openai
+    cnetboot::ai cnetboot::framework_infra)
+
+add_executable(cnetboot_chat_mapper_registry_test chat_mapper_registry.cpp)
+target_link_libraries(cnetboot_chat_mapper_registry_test PRIVATE
+    cnetmod::orm cnetboot::chat)
+add_test(NAME cnetboot_chat_mapper_registry
+    COMMAND cnetboot_chat_mapper_registry_test "${CMAKE_BINARY_DIR}/mapper")
+
+set_tests_properties(cnetboot_framework_error_contract PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+add_test(NAME cnetboot_framework_layering_boundaries
+    COMMAND cnetboot_framework_layering_boundaries_test)
+set_tests_properties(cnetboot_framework_layering_boundaries PROPERTIES
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+set_tests_properties(cnetboot_identity_sessions PROPERTIES SKIP_RETURN_CODE 77)

@@ -3,17 +3,33 @@ module cnetboot.bootstrap.modules;
 
 import std;
 import cnetmod.application;
+import cnetmod.core.log;
+import cnetmod.coro.cancel;
 import cnetmod.coro.task;
 import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware.body_limit;
+import cnetmod.protocol.mysql;
+import cnetmod.protocol.redis;
 import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.audit.mysql;
 import cnetboot.framework.audit.record;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetboot.framework.error;
+import cnetboot.framework.feature_flags;
+import cnetboot.framework.feature_flags.mysql;
+import cnetboot.framework.health.readiness_probe;
+import cnetboot.framework.migration;
+import cnetboot.framework.migration.mysql;
+import cnetboot.framework.outbox;
+import cnetboot.framework.outbox.mysql;
+import cnetboot.framework.scheduler.job_scheduler;
+import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
+import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.rate_limit;
+import cnetboot.framework.web.route_handler;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -60,6 +76,12 @@ void platform_module::configure_options(
       .section<cnetboot::framework::web::edge_options>(
           std::string{cnetboot::framework::web::edge_section_name})
       .validate(cnetboot::framework::web::validate_edge_options);
+  options
+      .section<cnetboot::framework::migration::migration_options>("migration")
+      .validate(cnetboot::framework::migration::validate_migration_options);
+  options
+      .section<cnetboot::framework::tenant::tenant_options>("tenant")
+      .validate(cnetboot::framework::tenant::validate_tenant_options);
 }
 
 auto platform_module::register_components(
@@ -79,6 +101,110 @@ auto platform_module::register_components(
         return std::make_shared<cnetboot::framework::mysql_audit_log_service>(
             owned_repository<cnetboot::framework::audit_log_record>(resolver));
       });
+
+  context.components.singleton<cnetboot::framework::concurrency::lock_store>(
+      [](cnetmod::application::component_resolver &resolver)
+          -> std::shared_ptr<cnetboot::framework::concurrency::lock_store> {
+        auto &redis = resolver.get<cnetmod::redis::redis_template>(
+            std::string{session_cache});
+        return std::make_shared<
+            cnetboot::framework::concurrency::redis_lock_store>(redis);
+      });
+  context.components
+      .singleton<cnetboot::framework::concurrency::distributed_lock_manager>(
+          [](cnetmod::application::component_resolver &resolver) {
+            return std::make_shared<
+                cnetboot::framework::concurrency::distributed_lock_manager>(
+                resolver.shared<
+                    cnetboot::framework::concurrency::lock_store>());
+          });
+  context.components
+      .singleton<cnetboot::framework::web::distributed_rate_limit_store>(
+          [](cnetmod::application::component_resolver &resolver)
+              -> std::shared_ptr<
+                  cnetboot::framework::web::distributed_rate_limit_store> {
+            auto &redis = resolver.get<cnetmod::redis::redis_template>(
+                std::string{session_cache});
+            return std::make_shared<
+                cnetboot::framework::web::redis_rate_limit_store>(redis);
+          });
+  context.components.singleton<cnetboot::framework::web::idempotency_store>(
+      [](cnetmod::application::component_resolver &resolver)
+          -> std::shared_ptr<cnetboot::framework::web::idempotency_store> {
+        auto &redis = resolver.get<cnetmod::redis::redis_template>(
+            std::string{session_cache});
+        return std::make_shared<
+            cnetboot::framework::web::redis_idempotency_store>(redis);
+      });
+  context.components
+      .singleton<cnetboot::framework::migration::migration_executor>(
+          [](cnetmod::application::component_resolver &resolver)
+              -> std::shared_ptr<
+                  cnetboot::framework::migration::migration_executor> {
+            auto &mysql = resolver.get<cnetmod::application::mysql_service>(
+                std::string{primary_data_source});
+            return std::make_shared<
+                cnetboot::framework::migration::mysql_migration_executor>(
+                mysql);
+          });
+  const auto mig_options =
+      context.options.current<cnetboot::framework::migration::migration_options>(
+          "migration");
+  context.components.singleton<cnetboot::framework::migration::schema_migrator>(
+      [opts = *mig_options](cnetmod::application::component_resolver &resolver) {
+        auto &executor =
+            resolver.get<cnetboot::framework::migration::migration_executor>();
+        return std::make_shared<
+            cnetboot::framework::migration::schema_migrator>(executor, opts);
+      });
+  context.components.singleton<startup_migration_state>(
+      [](cnetmod::application::component_resolver &) {
+        return std::make_shared<startup_migration_state>();
+      });
+  context.components.singleton<cnetboot::framework::outbox::outbox_store>(
+      [](cnetmod::application::component_resolver &resolver)
+          -> std::shared_ptr<cnetboot::framework::outbox::outbox_store> {
+        auto &mysql = resolver.get<cnetmod::application::mysql_service>(
+            std::string{primary_data_source});
+        return std::make_shared<
+            cnetboot::framework::outbox::mysql_outbox_store>(mysql);
+      });
+  context.components.singleton<cnetboot::framework::outbox::outbox_relay>(
+      [](cnetmod::application::component_resolver &resolver) {
+        return std::make_shared<cnetboot::framework::outbox::outbox_relay>(
+            resolver.shared<cnetboot::framework::outbox::outbox_store>());
+      });
+  context.components
+      .singleton<cnetboot::framework::scheduler::distributed_job_scheduler>(
+          [](cnetmod::application::component_resolver &resolver) {
+            return std::make_shared<
+                cnetboot::framework::scheduler::distributed_job_scheduler>(
+                resolver.shared<cnetboot::framework::concurrency::
+                                        distributed_lock_manager>());
+          });
+  context.components
+      .singleton<cnetboot::framework::feature_flags::feature_flag_service>(
+          [](cnetmod::application::component_resolver &) {
+            return std::make_shared<
+                cnetboot::framework::feature_flags::feature_flag_service>();
+          });
+  context.components
+      .singleton<cnetboot::framework::feature_flags::mysql_feature_flag_loader>(
+          [](cnetmod::application::component_resolver &resolver) {
+            auto &mysql = resolver.get<cnetmod::application::mysql_service>(
+                std::string{primary_data_source});
+            auto &flags = resolver.get<
+                cnetboot::framework::feature_flags::feature_flag_service>();
+            return std::make_shared<
+                cnetboot::framework::feature_flags::mysql_feature_flag_loader>(
+                mysql, flags);
+          });
+  context.components
+      .singleton<cnetboot::framework::health::readiness_aggregator>(
+          [](cnetmod::application::component_resolver &) {
+            return std::make_shared<
+                cnetboot::framework::health::readiness_aggregator>();
+          });
   return {};
 }
 
@@ -90,6 +216,108 @@ auto platform_module::compose(
                             cnetboot::framework::web::edge_options>>(
                             cnetboot::framework::web::edge_section_name)
                         .current();
+  const auto tenant = context.components
+                          .get<cnetmod::application::options_monitor<
+                              cnetboot::framework::tenant::tenant_options>>(
+                              "tenant")
+                          .current();
+
+  auto rl_store = context.components.shared<
+      cnetboot::framework::web::distributed_rate_limit_store>();
+  auto idem_store =
+      context.components
+          .shared<cnetboot::framework::web::idempotency_store>();
+  auto readiness = context.components.shared<
+      cnetboot::framework::health::readiness_aggregator>();
+  auto outbox_store =
+      context.components.shared<cnetboot::framework::outbox::outbox_store>();
+  auto outbox_relay =
+      context.components.shared<cnetboot::framework::outbox::outbox_relay>();
+  auto mysql = context.components.shared<cnetmod::application::mysql_service>(
+      std::string{primary_data_source});
+  auto redis = context.components.shared<cnetmod::redis::redis_template>(
+      std::string{session_cache});
+
+  migrator_ = context.components
+                  .shared<cnetboot::framework::migration::schema_migrator>();
+  migration_state_ = context.components.shared<startup_migration_state>();
+  scheduler_ =
+      context.components
+          .shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
+  flag_loader_ =
+      context.components
+          .shared<cnetboot::framework::feature_flags::mysql_feature_flag_loader>();
+
+  if (auto reg = scheduler_->register_job({
+          .name = "outbox-relay",
+          .interval = std::chrono::milliseconds{2000},
+          .lock_ttl = std::chrono::milliseconds{15000},
+          .handler = [relay = outbox_relay]()
+              -> cnetmod::task<std::expected<void, std::string>> {
+            const auto now_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch())
+                    .count();
+            const auto rep = co_await relay->poll_once(now_ms);
+            if (!rep)
+              co_return std::unexpected{rep.error()};
+            co_return {};
+          },
+      });
+      !reg) {
+    return std::unexpected{reg.error()};
+  }
+
+  readiness->add_check(
+      "mysql", true,
+      [mysql]() -> cnetmod::task<cnetboot::framework::health::probe_check_result> {
+        auto conn = co_await mysql->acquire();
+        if (!conn)
+          co_return cnetboot::framework::health::probe_check_result{
+              .healthy = false, .detail = conn.error().message()};
+        const auto ping = co_await (*conn)->ping();
+        co_return cnetboot::framework::health::probe_check_result{
+            .healthy = ping.ok(),
+            .detail = ping.ok() ? "ok" : ping.error_msg};
+      });
+  readiness->add_check(
+      "migrations", true,
+      [state = migration_state_]()
+          -> cnetmod::task<cnetboot::framework::health::probe_check_result> {
+        const bool done = state->completed.load(std::memory_order_acquire);
+        const auto ver = state->current_version.load(std::memory_order_acquire);
+        co_return cnetboot::framework::health::probe_check_result{
+            .healthy = done,
+            .detail = done ? std::format("v{}", ver) : std::string{"pending"}};
+      });
+  readiness->add_check(
+      "redis", true,
+      [redis]() -> cnetmod::task<cnetboot::framework::health::probe_check_result> {
+        const auto pong = co_await redis->get("cnetboot:health:probe");
+        co_return cnetboot::framework::health::probe_check_result{
+            .healthy = pong.has_value(),
+            .detail = pong ? "ok" : pong.error().message()};
+      });
+  readiness->add_check(
+      "outbox_dlq", false,
+      [store = outbox_store]()
+          -> cnetmod::task<cnetboot::framework::health::probe_check_result> {
+        const auto dlq = co_await store->count_by_status(
+            cnetboot::framework::outbox::outbox_status::dead_letter);
+        if (!dlq)
+          co_return cnetboot::framework::health::probe_check_result{
+              .healthy = false, .detail = dlq.error()};
+        co_return cnetboot::framework::health::probe_check_result{
+            .healthy = (*dlq == 0U),
+            .detail = std::format("dead_letter={}", *dlq)};
+      });
+
+  context.routes.get("/health/live",
+                     cnetboot::framework::health::liveness_handler(),
+                     cnetboot::framework::web::anonymous());
+  context.routes.get("/health/ready",
+                     cnetboot::framework::health::readiness_handler(readiness),
+                     cnetboot::framework::web::anonymous());
 
   context.routes.on_unmatched(
       [](cnetmod::http::request_context &request,
@@ -105,9 +333,91 @@ auto platform_module::compose(
       });
 
   context.middleware.push_back(
-      cnetboot::framework::web::rate_limit_middleware(*edge));
+      cnetboot::framework::tenant::tenant_middleware(*tenant));
+  context.middleware.push_back(
+      cnetboot::framework::web::distributed_rate_limit_middleware(*edge,
+                                                                  rl_store));
+  context.middleware.push_back(
+      cnetboot::framework::web::idempotency_middleware(idem_store));
   context.middleware.push_back(cnetmod::body_limit(request_body_limit));
   return {};
+}
+
+auto platform_module::on_started(
+    cnetmod::application::application_runtime &runtime)
+    -> cnetmod::task<std::expected<void, std::error_code>> {
+  if (migrator_) {
+    const auto migrated = co_await migrator_->migrate();
+    if (!migrated) {
+      logger::critical{"cnetboot: schema migration failed: {}",
+                       migrated.error()};
+      co_return std::unexpected{std::make_error_code(std::errc::io_error)};
+    }
+    if (migration_state_) {
+      migration_state_->current_version.store(migrated->current_version,
+                                              std::memory_order_release);
+      migration_state_->completed.store(true, std::memory_order_release);
+    }
+    logger::info{"cnetboot: schema migrations ready (v{}, applied={}, skipped={})",
+                 migrated->current_version, migrated->newly_applied,
+                 migrated->already_applied};
+  }
+
+  if (flag_loader_) {
+    const auto loaded = co_await flag_loader_->sync_once();
+    if (loaded) {
+      logger::info{"cnetboot: loaded {} runtime feature flag(s)", *loaded};
+    } else {
+      logger::warn{"cnetboot: initial feature flag sync skipped: {}",
+                   loaded.error()};
+    }
+    auto loader = flag_loader_;
+    auto &exec = runtime.executor();
+    (void)runtime.spawn_managed(
+        "cnetboot-feature-flags-sync",
+        [loader, &exec](cnetmod::cancel_token &token)
+            -> cnetmod::task<std::expected<void, std::error_code>> {
+          while (!token.is_cancelled()) {
+            const auto waited =
+                co_await exec.sleep(std::chrono::seconds{30}, token);
+            if (!waited)
+              break;
+            const auto synced = co_await loader->sync_once();
+            if (!synced) {
+              logger::warn{"cnetboot: feature flag sync failed (retaining last snapshot): {}",
+                           synced.error()};
+            }
+          }
+          co_return std::expected<void, std::error_code>{};
+        });
+  }
+
+  if (scheduler_) {
+    auto sched = scheduler_;
+    auto &exec = runtime.executor();
+    const auto spawned = runtime.spawn_managed(
+        "cnetboot-outbox-relay",
+        [sched, &exec](cnetmod::cancel_token &token)
+            -> cnetmod::task<std::expected<void, std::error_code>> {
+          while (!token.is_cancelled()) {
+            const auto run = co_await sched->run_once("outbox-relay");
+            if (!run) {
+              logger::warn{"cnetboot: outbox-relay error: {}", run.error()};
+            }
+            const auto waited =
+                co_await exec.sleep(std::chrono::seconds{2}, token);
+            if (!waited)
+              break;
+          }
+          co_return std::expected<void, std::error_code>{};
+        });
+    if (!spawned) {
+      logger::warn{"cnetboot: failed to start outbox-relay task: {}",
+                   spawned.error().message()};
+    }
+  }
+
+  co_return std::expected<void, std::error_code>{};
 }
 
 } // namespace cnetboot::bootstrap

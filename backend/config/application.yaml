@@ -73,6 +73,19 @@ services:
 platform:
   mapper_directory: mapper
 
+migration:
+  enabled: true
+  verify_only: false
+  directory: migrations
+  lock_name: cnetboot_schema_migration
+  lock_timeout_seconds: 30
+
+tenant:
+  enabled: true
+  require_header: false
+  header_name: X-Tenant-ID
+  default_tenant: default
+
 chat:
   history_limit: 20
   token_budget: 8192

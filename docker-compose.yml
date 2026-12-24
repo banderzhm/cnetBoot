@@ -1,0 +1,37 @@
+# Local development infrastructure for cnetBoot (MySQL 8 + Redis 7).
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${CNETBOOT_MYSQL_ROOT_PASSWORD:-cnetboot_root}
+      MYSQL_DATABASE: cnetboot
+      MYSQL_USER: cnetboot
+      MYSQL_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
+    ports:
+      - "3306:3306"
+    volumes:
+      - cnetboot_mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "cnetboot", "-p${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - cnetboot_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  cnetboot_mysql_data:
+  cnetboot_redis_data:

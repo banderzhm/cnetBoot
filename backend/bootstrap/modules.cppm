@@ -3,7 +3,12 @@ export module cnetboot.bootstrap.modules;
 
 import std;
 import cnetmod.application;
+import cnetmod.coro.task;
 import cnetmod.orm;
+import cnetboot.framework.feature_flags;
+import cnetboot.framework.feature_flags.mysql;
+import cnetboot.framework.migration;
+import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.system.service.login_guard;
 
 export namespace cnetboot::bootstrap {
@@ -55,6 +60,12 @@ template <class T>
 }
 
 
+struct startup_migration_state
+{
+    std::atomic<bool> completed{false};
+    std::atomic<std::int64_t> current_version{0};
+};
+
 class platform_module final : public cnetmod::application::application_module
 {
 public:
@@ -65,6 +76,14 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
+        -> cnetmod::task<std::expected<void, std::error_code>> override;
+
+private:
+    std::shared_ptr<cnetboot::framework::migration::schema_migrator> migrator_;
+    std::shared_ptr<startup_migration_state> migration_state_;
+    std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
+    std::shared_ptr<cnetboot::framework::feature_flags::mysql_feature_flag_loader> flag_loader_;
 };
 
 

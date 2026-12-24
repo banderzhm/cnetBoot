@@ -2,9 +2,42 @@
 export module cnetboot.framework.web.rate_limit;
 
 import std;
+import cnetmod.coro.task;
 import cnetmod.protocol.http;
+import cnetmod.protocol.redis;
 
 export namespace cnetboot::framework::web {
+
+struct rate_limit_decision
+{
+    bool allowed{true};
+    std::int64_t limit{0};
+    std::int64_t remaining{0};
+    std::int64_t retry_after_seconds{0};
+};
+
+class distributed_rate_limit_store
+{
+public:
+    virtual ~distributed_rate_limit_store() = default;
+
+    [[nodiscard]] virtual auto allow(
+        std::string_view key, double rate_per_second, double burst)
+        -> cnetmod::task<std::expected<rate_limit_decision, std::string>> = 0;
+};
+
+class redis_rate_limit_store final : public distributed_rate_limit_store
+{
+public:
+    explicit redis_rate_limit_store(cnetmod::redis::redis_template& redis) noexcept;
+
+    [[nodiscard]] auto allow(
+        std::string_view key, double rate_per_second, double burst)
+        -> cnetmod::task<std::expected<rate_limit_decision, std::string>> override;
+
+private:
+    cnetmod::redis::redis_template* redis_;
+};
 
 
 enum class rate_limit_policy
@@ -58,6 +91,11 @@ inline constexpr std::string_view edge_section_name{"edge"};
 
 
 [[nodiscard]] auto rate_limit_middleware(const edge_options& options)
+    -> cnetmod::http::middleware_fn;
+
+[[nodiscard]] auto distributed_rate_limit_middleware(
+    const edge_options& options,
+    std::shared_ptr<distributed_rate_limit_store> store)
     -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::framework::web

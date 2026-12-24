@@ -52,6 +52,10 @@ constexpr std::array k_registry{
         "Department has children or members, or its hierarchy conflicts", "identity", "request", false, true, false},
     cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::request_rate_limited, "REQUEST.RATE_LIMITED", 429,
         "Too many requests", "platform", "request", true, true, false},
+    cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::request_idempotency_conflict, "REQUEST.IDEMPOTENCY_CONFLICT", 409,
+        "An idempotent request with this key is already in progress", "platform", "request", true, true, false},
+    cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::tenant_invalid, "TENANT.INVALID", 400,
+        "Invalid tenant identifier", "platform", "request", false, true, false},
     cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::request_not_found, "REQUEST.NOT_FOUND", 404,
         "Resource not found", "platform", "request", false, true, false},
     cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::system_internal_error, "SYSTEM.INTERNAL_ERROR", 500,
@@ -61,7 +65,7 @@ constexpr std::array k_registry{
 constexpr std::array k_prefixes{std::string_view{"SYSTEM"}, std::string_view{"REQUEST"},
     std::string_view{"AI"}, std::string_view{"DEPENDENCY"}, std::string_view{"AUTH"},
     std::string_view{"USER"}, std::string_view{"ROLE"}, std::string_view{"PERMISSION"}, std::string_view{"SETTING"},
-    std::string_view{"CHAT"}, std::string_view{"DEPARTMENT"}};
+    std::string_view{"CHAT"}, std::string_view{"DEPARTMENT"}, std::string_view{"TENANT"}};
 
 constexpr std::array k_http_statuses{200, 400, 401, 403, 404, 405, 409, 422, 423, 429, 500, 502, 503, 504};
 
