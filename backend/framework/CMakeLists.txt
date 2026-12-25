@@ -93,6 +93,7 @@ cnetboot_module(framework_web
         web/schema_reflect.cppm
         web/openapi.cppm
         web/api_router.cppm
+        web/resource_engine.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::redis

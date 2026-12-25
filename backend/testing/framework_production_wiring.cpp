@@ -5,12 +5,14 @@ import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
+import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
@@ -328,6 +330,202 @@ void check_schema_reflection_and_crypto(checklist& expect)
         "api_router reflects 200 response JSON Schema from coroutine typed_api_result<T>");
 }
 
+struct demo_flag_record
+{
+    std::uint64_t id{};
+    std::string tenant_id;
+    std::string key;
+    bool enabled{false};
+    std::optional<std::string> note;
+    std::string secret_hash;
+};
+
+struct demo_flag_spec
+{
+    using entity = demo_flag_record;
+    static constexpr std::string_view base_path = "/api/v1/demo/flags";
+    static constexpr std::string_view tag = "demo_flag";
+    static constexpr std::string_view perm_prefix = "demo:flag";
+    static constexpr auto id_field = &entity::id;
+    static constexpr auto tenant_field = &entity::tenant_id;
+    static constexpr auto readable =
+        web::fields<&entity::id, &entity::key, &entity::enabled, &entity::note>;
+    static constexpr auto writable =
+        web::fields<&entity::key, &entity::enabled, &entity::note>;
+    static constexpr auto filterable =
+        web::fields<&entity::key, &entity::enabled>;
+};
+
+struct demo_approve_req
+{
+    std::string reason;
+    std::optional<bool> force;
+};
+
+struct demo_approve_resp
+{
+    std::uint64_t id{};
+    bool approved{true};
+};
+
+struct demo_stats_resp
+{
+    std::int64_t total_flags{};
+    std::int64_t enabled_flags{};
+};
+
+class in_memory_flag_store
+{
+public:
+    auto list(std::string_view tenant_id, const web::resource_query& q)
+        -> cnetmod::task<std::expected<
+            cnetboot::framework::pagination::page_result<demo_flag_record>, error_code>>
+    {
+        cnetboot::framework::pagination::page_result<demo_flag_record> page{
+            .page = q.page.page,
+            .page_size = q.page.page_size,
+        };
+        for (const auto& [_, row] : rows_)
+        {
+            if (row.tenant_id == tenant_id)
+                page.items.push_back(row);
+        }
+        page.total = static_cast<std::int64_t>(page.items.size());
+        co_return page;
+    }
+
+    auto find(std::string_view tenant_id, const std::uint64_t& id)
+        -> cnetmod::task<std::expected<std::optional<demo_flag_record>, error_code>>
+    {
+        const auto it = rows_.find(id);
+        if (it == rows_.end() || it->second.tenant_id != tenant_id)
+            co_return std::optional<demo_flag_record>{std::nullopt};
+        co_return std::optional<demo_flag_record>{it->second};
+    }
+
+    auto save(demo_flag_record entity, bool is_create)
+        -> cnetmod::task<std::expected<demo_flag_record, error_code>>
+    {
+        if (is_create)
+            entity.id = ++seq_;
+        rows_[entity.id] = entity;
+        co_return entity;
+    }
+
+    auto remove(std::string_view tenant_id, const std::uint64_t& id)
+        -> cnetmod::task<std::expected<bool, error_code>>
+    {
+        const auto it = rows_.find(id);
+        if (it == rows_.end() || it->second.tenant_id != tenant_id)
+            co_return false;
+        rows_.erase(it);
+        co_return true;
+    }
+
+private:
+    std::uint64_t seq_{0};
+    std::map<std::uint64_t, demo_flag_record> rows_;
+};
+
+void check_composable_resource_engine(checklist& expect)
+{
+    cnetmod::http::router routes;
+    auto openapi = std::make_shared<web::openapi_builder>();
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    auto store = std::make_shared<in_memory_flag_store>();
+    web::api_router api{routes, openapi, capsules};
+
+    web::resource<demo_flag_spec>(api, store)
+        .override_list(
+            [](const saas::tenant_scope&, cnetmod::http::request_context&)
+                -> cnetmod::task<web::api_result>
+            {
+                co_return cnetmod::json::object({{"items", cnetmod::json::array()}, {"total", 0}});
+            })
+        .member_action<demo_approve_req>(
+            "POST", "/:id/approve", "approve",
+            [](const saas::tenant_scope&, const demo_flag_record& entity,
+               const demo_approve_req&)
+                -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
+            {
+                co_return demo_approve_resp{.id = entity.id, .approved = true};
+            },
+            "Approve feature flag rollout")
+        .collection_action(
+            "GET", "/stats", "read",
+            [](const saas::tenant_scope&, cnetmod::http::request_context&)
+                -> cnetmod::task<web::typed_api_result<demo_stats_resp>>
+            {
+                co_return demo_stats_resp{.total_flags = 5, .enabled_flags = 3};
+            },
+            "Aggregate feature flag statistics")
+        .mount();
+
+    auto has_perm = [&](cnetmod::http::http_method method, std::string_view pattern,
+                        std::string_view expected_perm) -> bool
+    {
+        for (const auto& ep : routes.endpoints())
+        {
+            if (ep->method != method || ep->pattern != pattern)
+                continue;
+            const auto* perms = ep->metadata.find<cnetmod::http::required_permissions>();
+            return perms != nullptr &&
+                std::ranges::contains(perms->all_of, std::string{expected_perm});
+        }
+        return false;
+    };
+
+    expect.check(routes.endpoints().size() == 7 &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/demo/flags", "demo:flag:create") &&
+            has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags", "demo:flag:list") &&
+            has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags/:id", "demo:flag:read") &&
+            has_perm(cnetmod::http::http_method::PATCH, "/api/v1/demo/flags/:id", "demo:flag:update") &&
+            has_perm(cnetmod::http::http_method::DELETE_, "/api/v1/demo/flags/:id", "demo:flag:delete") &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/demo/flags/:id/approve", "demo:flag:approve") &&
+            has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags/stats", "demo:flag:read"),
+        "resource_builder mounts 5 CRUD + member_action + collection_action with derived RBAC");
+
+    // Verify OpenAPI 3.1 field-level firewall schemas
+    const auto doc = openapi->build_document();
+    const auto& post_req = doc["paths"]["/api/v1/demo/flags"]["post"]
+        ["requestBody"]["content"]["application/json"]["schema"]["properties"];
+    const auto& get_resp = doc["paths"]["/api/v1/demo/flags/{id}"]["get"]
+        ["responses"]["200"]["content"]["application/json"]["schema"]["properties"];
+    const auto& approve_req = doc["paths"]["/api/v1/demo/flags/{id}/approve"]["post"]
+        ["requestBody"]["content"]["application/json"]["schema"]["properties"];
+    const auto& stats_resp = doc["paths"]["/api/v1/demo/flags/stats"]["get"]
+        ["responses"]["200"]["content"]["application/json"]["schema"]["properties"];
+
+    expect.check(post_req.contains("key") && post_req.contains("enabled") &&
+            !post_req.contains("id") && !post_req.contains("tenant_id") &&
+            !post_req.contains("secret_hash"),
+        "POST requestBody schema enforces writable whitelist (blocks id/tenant_id/secret_hash)");
+
+    expect.check(get_resp.contains("id") && get_resp.contains("key") &&
+            get_resp.contains("enabled") && !get_resp.contains("secret_hash"),
+        "GET response schema enforces readable whitelist (never leaks secret_hash)");
+
+    expect.check(approve_req.contains("reason") && stats_resp.contains("total_flags"),
+        "member_action and collection_action reflect typed OpenAPI 3.1 schemas");
+
+    // Verify runtime field-level mass-assignment protection & read projection
+    demo_flag_record row{.id = 42, .tenant_id = "tenant-a", .secret_hash = "top_secret"};
+    const auto malicious_payload = cnetmod::json::object({
+        {"id", 999},
+        {"tenant_id", "tenant-evil"},
+        {"secret_hash", "hacked"},
+        {"key", "dark_mode"},
+        {"enabled", true},
+    });
+    const bool applied = web::detail::apply_writable_fields(
+        row, malicious_payload, demo_flag_spec::writable);
+    const auto projected = web::detail::project_fields(row, demo_flag_spec::readable);
+    expect.check(applied && row.id == 42 && row.tenant_id == "tenant-a" &&
+            row.secret_hash == "top_secret" && row.key == "dark_mode" && row.enabled &&
+            projected.contains("key") && !projected.contains("secret_hash"),
+        "runtime field firewall blocks mass assignment and redacts non-readable fields");
+}
+
 } // namespace
 
 auto main() -> int
@@ -336,5 +534,6 @@ auto main() -> int
     check_s3_sigv4_storage(expect);
     check_payment_http_transport_and_oidc(expect);
     check_schema_reflection_and_crypto(expect);
+    check_composable_resource_engine(expect);
     return expect.report();
 }

@@ -75,6 +75,34 @@ public:
     {
     }
 
+    [[nodiscard]] auto raw_router() noexcept -> cnetmod::http::router& { return *routes_; }
+    [[nodiscard]] auto openapi() const noexcept -> const std::shared_ptr<openapi_builder>& { return openapi_; }
+    [[nodiscard]] auto capsules() const noexcept
+        -> const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& { return capsules_; }
+
+    /// Extracts a verified tenant_scope from the current request using the configured store.
+    [[nodiscard]] static auto resolve_tenant_scope(
+        const cnetmod::http::request_context& req,
+        const cnetboot::framework::saas::tenant_capsule_store* capsules)
+        -> std::expected<cnetboot::framework::saas::tenant_scope,
+            cnetboot::framework::error::error_code>
+    {
+        return extract_scope(req, capsules);
+    }
+
+    /// Converts Express-style ":id" paths to OpenAPI "{id}" paths.
+    [[nodiscard]] static auto format_openapi_path(std::string_view path) -> std::string
+    {
+        return to_openapi_path(path);
+    }
+
+    /// Builds endpoint_metadata from an api_route_spec.
+    [[nodiscard]] static auto make_metadata(const api_route_spec& spec)
+        -> cnetmod::http::endpoint_metadata
+    {
+        return build_metadata(spec);
+    }
+
     /// Writes any std::expected<T, error_code> to the HTTP response:
     /// - json::document -> respond_document
     /// - void           -> {"success": true}
