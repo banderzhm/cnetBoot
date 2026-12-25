@@ -64,14 +64,18 @@ cnetboot_module(system_web
 
 cnetboot_module(ai
     SOURCES
+        ai/service/model/provider_dialect.cpp
         ai/service/model/composed_llm_service.cpp
         ai/service/llm_catalog.cpp
         ai/service/llm_service.cpp
     MODULES
+        ai/service/model/provider_dialect.cppm
+        ai/service/model/stream_bridge.cppm
         ai/service/model/composed_llm_service.cppm
         ai/domain/llm_contract.cppm
         ai/service/llm_catalog.cppm
         ai/service/llm_service.cppm
+        ai/service/llm_saas_guard.cppm
     CNETMOD
         cnetmod::application
         cnetmod::openai

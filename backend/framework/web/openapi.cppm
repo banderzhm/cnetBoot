@@ -1,0 +1,56 @@
+
+export module cnetboot.framework.web.openapi;
+
+import std;
+import cnetmod.json;
+
+export namespace cnetboot::framework::web {
+
+
+struct openapi_info
+{
+    std::string title{"cnetBoot SaaS API"};
+    std::string version{"1.0.0"};
+    std::string description;
+};
+
+
+struct openapi_parameter
+{
+    std::string name;
+    std::string in{"query"}; ///< "path", "query", "header"
+    std::string schema_type{"string"};
+    bool required{false};
+    std::string description;
+};
+
+
+struct openapi_operation
+{
+    std::string method; ///< "get", "post", "patch", "put", "delete"
+    std::string path;   ///< e.g. "/api/v1/chat/sessions/{id}"
+    std::string summary;
+    std::string operation_id;
+    std::vector<std::string> tags;
+    std::vector<openapi_parameter> parameters;
+    std::string permission;
+    bool requires_auth{true};
+    int success_status{200};
+};
+
+
+class openapi_builder
+{
+public:
+    explicit openapi_builder(openapi_info info = {});
+
+    auto add_operation(openapi_operation op) -> openapi_builder&;
+
+    [[nodiscard]] auto build_document() const -> cnetmod::json::document;
+
+private:
+    openapi_info info_;
+    std::vector<openapi_operation> operations_;
+};
+
+} // namespace cnetboot::framework::web

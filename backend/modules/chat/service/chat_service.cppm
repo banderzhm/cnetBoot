@@ -2,6 +2,7 @@
 export module cnetboot.chat.service.chat_service;
 
 import std;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.mapper.chat_mapper;
@@ -56,6 +57,12 @@ struct chat_message_request
 
 
     std::string reference_context;
+    std::string provider;
+    std::string model;
+    std::string reasoning_effort;
+    std::optional<bool> thinking_enabled;
+    std::optional<int> thinking_budget;
+    std::string service_tier;
 };
 
 
@@ -63,7 +70,15 @@ struct chat_turn
 {
     cnetboot::chat::chat_message user_message;
     cnetboot::chat::chat_message assistant_message;
+    std::string reasoning_content;
 };
+
+
+using chat_stream_event = std::variant<
+    cnetboot::ai::reasoning_delta,
+    cnetboot::ai::content_delta,
+    chat_turn,
+    cnetboot::ai::stream_error>;
 
 
 struct chat_options
@@ -151,6 +166,11 @@ public:
         -> cnetmod::task<std::expected<chat_turn, error::error_code>>;
 
 
+    [[nodiscard]] auto stream_events(std::uint64_t session_id, chat_message_request request,
+        cnetboot::framework::audit_actor actor)
+        -> cnetmod::async_generator<chat_stream_event>;
+
+
     [[nodiscard]] auto assemble_context(const cnetboot::chat::chat_session& session,
         std::span<const cnetboot::chat::chat_message> history, std::string_view reference_context,
         std::string_view pending_user_content) const -> chat_context_assembly;
@@ -170,8 +190,9 @@ private:
         -> cnetmod::task<std::expected<turn_plan, error::error_code>>;
 
 
-    [[nodiscard]] auto finish_turn(const turn_plan& plan, std::string content, int tokens_in,
-        int tokens_out) -> cnetmod::task<std::expected<chat_turn, error::error_code>>;
+    [[nodiscard]] auto finish_turn(const turn_plan& plan, std::string content,
+        std::string reasoning_content, int tokens_in, int tokens_out)
+        -> cnetmod::task<std::expected<chat_turn, error::error_code>>;
 
 
     [[nodiscard]] auto build_llm_request(const cnetboot::chat::chat_session& session,

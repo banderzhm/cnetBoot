@@ -2,6 +2,7 @@ module cnetboot.chat.service.chat_service;
 
 import std;
 import cnetmod.core.log;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.mapper.chat_mapper;
@@ -246,11 +247,18 @@ auto chat_service::build_llm_request(const cnetboot::chat::chat_session& session
     result.messages = std::move(assembled.messages);
 
 
-    result.provider = options_.provider;
-    result.model = session.model.empty() ? options_.model : session.model;
+    result.provider = request.provider.empty() ? options_.provider : request.provider;
+    result.model = !request.model.empty()
+        ? request.model
+        : (session.model.empty() ? options_.model : session.model);
     result.temperature = session.temperature;
     result.max_tokens = options_.max_tokens;
-    result.reasoning_effort = options_.reasoning_effort;
+    result.reasoning_effort = request.reasoning_effort.empty()
+        ? options_.reasoning_effort
+        : request.reasoning_effort;
+    result.thinking_enabled = request.thinking_enabled;
+    result.thinking_budget = request.thinking_budget;
+    result.service_tier = request.service_tier;
     co_return result;
 }
 
@@ -317,8 +325,9 @@ auto chat_service::prepare_turn(std::uint64_t session_id, const chat_message_req
     co_return plan;
 }
 
-auto chat_service::finish_turn(const turn_plan& plan, std::string content, int tokens_in,
-    int tokens_out) -> cnetmod::task<std::expected<chat_turn, error_code>>
+auto chat_service::finish_turn(const turn_plan& plan, std::string content,
+    std::string reasoning_content, int tokens_in, int tokens_out)
+    -> cnetmod::task<std::expected<chat_turn, error_code>>
 {
     cnetboot::chat::chat_message assistant;
     assistant.session_id = plan.session.id;
@@ -335,6 +344,7 @@ auto chat_service::finish_turn(const turn_plan& plan, std::string content, int t
     chat_turn turn;
     turn.user_message = plan.user_message;
     turn.assistant_message = *appended;
+    turn.reasoning_content = std::move(reasoning_content);
     co_return turn;
 }
 
@@ -354,8 +364,8 @@ auto chat_service::send_message(std::uint64_t session_id, const chat_message_req
             static_cast<int>(completion.error())};
         co_return std::unexpected{completion.error()};
     }
-    co_return co_await finish_turn(*plan, completion->content, completion->tokens_in,
-        completion->tokens_out);
+    co_return co_await finish_turn(*plan, completion->content, completion->reasoning_content,
+        completion->tokens_in, completion->tokens_out);
 }
 
 auto chat_service::stream_message(std::uint64_t session_id, const chat_message_request& request,
@@ -373,8 +383,50 @@ auto chat_service::stream_message(std::uint64_t session_id, const chat_message_r
             static_cast<int>(completion.error())};
         co_return std::unexpected{completion.error()};
     }
-    co_return co_await finish_turn(*plan, completion->content, completion->tokens_in,
-        completion->tokens_out);
+    co_return co_await finish_turn(*plan, completion->content, completion->reasoning_content,
+        completion->tokens_in, completion->tokens_out);
+}
+
+auto chat_service::stream_events(std::uint64_t session_id, chat_message_request request,
+    cnetboot::framework::audit_actor actor)
+    -> cnetmod::async_generator<chat_stream_event>
+{
+    auto plan = co_await prepare_turn(session_id, request, actor);
+    if (!plan)
+    {
+        co_yield cnetboot::ai::stream_error{plan.error()};
+        co_return;
+    }
+
+    auto events = llm_->stream_events(plan->request);
+    while (auto event = co_await events.next())
+    {
+        if (auto* r = std::get_if<cnetboot::ai::reasoning_delta>(&*event))
+        {
+            co_yield std::move(*r);
+        }
+        else if (auto* c = std::get_if<cnetboot::ai::content_delta>(&*event))
+        {
+            co_yield std::move(*c);
+        }
+        else if (auto* done = std::get_if<cnetboot::ai::llm_completion>(&*event))
+        {
+            auto turn = co_await finish_turn(*plan, std::move(done->content),
+                std::move(done->reasoning_content), done->tokens_in, done->tokens_out);
+            if (turn)
+                co_yield std::move(*turn);
+            else
+                co_yield cnetboot::ai::stream_error{turn.error()};
+            co_return;
+        }
+        else if (const auto* err = std::get_if<cnetboot::ai::stream_error>(&*event))
+        {
+            logger::warn{"chat stream failed: session={} error={}", session_id,
+                static_cast<int>(err->code)};
+            co_yield *err;
+            co_return;
+        }
+    }
 }
 
 } // namespace cnetboot::chat

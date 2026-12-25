@@ -28,6 +28,9 @@ inline constexpr std::size_t llm_maximum_pool_size{1024};
 inline constexpr std::string_view llm_section_name{"llm"};
 
 
+[[nodiscard]] auto is_valid_llm_provider_type(std::string_view type) noexcept -> bool;
+
+
 struct llm_key_options
 {
     std::string name;

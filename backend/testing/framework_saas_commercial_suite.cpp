@@ -1,0 +1,199 @@
+
+import std;
+import cnetmod.coro.task;
+import cnetboot.framework.error;
+import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.api_key_webhook;
+import cnetboot.framework.saas.graceful_drain;
+import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.cache.tiered_cache;
+
+namespace {
+
+using error_code = cnetboot::framework::error::error_code;
+namespace saas = cnetboot::framework::saas;
+namespace storage = cnetboot::framework::storage;
+namespace cache = cnetboot::framework::cache;
+
+class checklist
+{
+public:
+    void check(bool condition, std::string_view label)
+    {
+        ++total_;
+        if (!condition)
+            failures_.emplace_back(label);
+    }
+
+    [[nodiscard]] auto report() const -> int
+    {
+        for (const auto& name : failures_)
+            std::println("  FAILED: {}", name);
+        std::println("framework_saas_commercial_suite: {} checks, {} failures",
+            total_, failures_.size());
+        return failures_.empty() ? 0 : 1;
+    }
+
+private:
+    int total_{};
+    std::vector<std::string> failures_;
+};
+
+[[nodiscard]] auto make_scope(std::string tenant_id) -> saas::tenant_scope
+{
+    auto cap = std::make_shared<saas::tenant_capsule>(
+        saas::tenant_capsule{.tenant_id = std::move(tenant_id), .plan = "pro"});
+    return *saas::tenant_scope_issuer::issue(std::move(cap));
+}
+
+void check_api_keys_and_webhooks(checklist& expect)
+{
+    const auto acme = make_scope("acme");
+    const auto globex = make_scope("globex");
+
+    saas::api_key_store keys;
+    const auto issued = keys.issue(acme, "prod-sdk", {"chat:write", "models:read"}, 60'000);
+    expect.check(issued.plaintext.starts_with("cnb_live_") &&
+            issued.record.tenant_id == "acme" &&
+            issued.record.has_scope("chat:write") &&
+            !issued.record.has_scope("admin:all"),
+        "issued API key has expected prefix, tenant binding, and scopes");
+
+    const auto authed = keys.authenticate(issued.plaintext, issued.record.created_at_ms + 1000);
+    expect.check(authed.has_value() && authed->key_id == issued.record.key_id,
+        "valid API key authenticates cleanly");
+
+    const auto expired = keys.authenticate(issued.plaintext, issued.record.expires_at_ms + 1);
+    expect.check(!expired && expired.error() == error_code::auth_token_expired,
+        "expired API key is rejected");
+
+    expect.check(!keys.revoke(globex, issued.record.key_id),
+        "another tenant cannot revoke acme's API key");
+    expect.check(keys.revoke(acme, issued.record.key_id),
+        "owning tenant can revoke its own API key");
+    expect.check(!keys.authenticate(issued.plaintext).has_value(),
+        "revoked API key no longer authenticates");
+
+    // Signed webhook dispatch with strict tenant isolation.
+    std::vector<saas::webhook_delivery> deliveries;
+    saas::webhook_dispatcher dispatcher{
+        [&deliveries](const saas::webhook_delivery& delivery) -> cnetmod::task<bool>
+        {
+            deliveries.push_back(delivery);
+            co_return true;
+        }};
+    dispatcher.register_subscription(acme, saas::webhook_subscription{
+        .subscription_id = "sub-1",
+        .endpoint_url = "https://acme.example/hook",
+        .signing_secret = "whsec_test_secret_123",
+        .events = {"ai.usage.settled"},
+    });
+    dispatcher.register_subscription(globex, saas::webhook_subscription{
+        .subscription_id = "sub-2",
+        .endpoint_url = "https://globex.example/hook",
+        .signing_secret = "whsec_other",
+        .events = {"*"},
+    });
+
+    const auto count = cnetmod::sync_wait(
+        dispatcher.dispatch(acme, "ai.usage.settled", R"({"amount":42})"));
+    expect.check(count == 1 && deliveries.size() == 1 &&
+            deliveries[0].tenant_id == "acme" &&
+            deliveries[0].signature.starts_with("v1="),
+        "webhook dispatches only to matching tenant and event");
+    expect.check(saas::verify_webhook_signature("whsec_test_secret_123",
+            deliveries[0].timestamp_sec, deliveries[0].payload, deliveries[0].signature),
+        "HMAC-SHA256 webhook signature verifies");
+    expect.check(!saas::verify_webhook_signature("whsec_wrong",
+            deliveries[0].timestamp_sec, deliveries[0].payload, deliveries[0].signature),
+        "wrong secret fails HMAC-SHA256 verification");
+}
+
+void check_tenant_object_storage(checklist& expect)
+{
+    const auto root = std::filesystem::temp_directory_path() / "cnetboot_saas_storage_test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+
+    storage::local_object_storage store{root};
+    const auto acme = make_scope("acme");
+    const auto globex = make_scope("globex");
+
+    const std::string_view payload = "hello tenant storage";
+    const auto bytes = std::as_bytes(std::span{payload});
+
+    const auto put = cnetmod::sync_wait(store.put(acme, "docs/report.txt", bytes, "text/plain"));
+    expect.check(put.has_value() && put->size_bytes == payload.size() && put->tenant_id == "acme",
+        "object storage writes tenant-scoped file atomically");
+
+    const auto got = cnetmod::sync_wait(store.get(acme, "docs/report.txt"));
+    expect.check(got.has_value() && got->size() == payload.size(),
+        "owning tenant reads back exact bytes");
+
+    const auto cross = cnetmod::sync_wait(store.get(globex, "docs/report.txt"));
+    expect.check(!cross && cross.error() == error_code::request_not_found,
+        "other tenant cannot read acme's object at same key");
+
+    const auto traversal = cnetmod::sync_wait(store.get(globex, "../acme/docs/report.txt"));
+    expect.check(!traversal && traversal.error() == error_code::request_invalid_argument,
+        "path traversal key is rejected");
+
+    expect.check(cnetmod::sync_wait(store.remove(acme, "docs/report.txt")).has_value(),
+        "owning tenant can remove its object");
+    std::filesystem::remove_all(root, ec);
+}
+
+void check_tiered_cache_and_graceful_drain(checklist& expect)
+{
+    const auto acme = make_scope("acme");
+    const auto globex = make_scope("globex");
+
+    cache::tiered_cache<std::string> l1{2};
+    int loads = 0;
+    auto loader = [&]() -> cnetmod::task<std::optional<std::string>>
+    {
+        ++loads;
+        co_return std::string{"value-1"};
+    };
+
+    const auto first = cnetmod::sync_wait(
+        l1.get_or_load(acme, "profile", std::chrono::seconds{30}, loader));
+    const auto second = cnetmod::sync_wait(
+        l1.get_or_load(acme, "profile", std::chrono::seconds{30}, loader));
+    const auto other_tenant = cnetmod::sync_wait(
+        l1.get_or_load(globex, "profile", std::chrono::seconds{30}, loader));
+    expect.check(first == "value-1" && second == "value-1" && other_tenant == "value-1" &&
+            loads == 2,
+        "tiered_cache isolates tenants and serves L1 hits without reloading");
+
+    // LRU eviction with capacity=2.
+    l1.put(acme, "k2", "v2", std::chrono::seconds{30});
+    l1.put(acme, "k3", "v3", std::chrono::seconds{30});
+    expect.check(!l1.find(acme, "profile").has_value() && l1.find(acme, "k3") == "v3",
+        "tiered_cache evicts least-recently-used entry");
+
+    // Graceful drain tracker.
+    saas::drain_tracker drain;
+    auto g1 = drain.try_enter();
+    expect.check(g1.has_value() && drain.in_flight() == 1,
+        "drain_tracker accepts work before drain starts");
+    drain.begin_drain();
+    expect.check(!drain.try_enter().has_value(),
+        "drain_tracker rejects new work once draining begins");
+    expect.check(!drain.wait_drained(std::chrono::milliseconds{10}),
+        "wait_drained times out while in-flight work remains");
+    g1.reset();
+    expect.check(drain.in_flight() == 0 && drain.wait_drained(std::chrono::milliseconds{50}),
+        "wait_drained succeeds immediately once all guards release");
+}
+
+} // namespace
+
+auto main() -> int
+{
+    checklist expect;
+    check_api_keys_and_webhooks(expect);
+    check_tenant_object_storage(expect);
+    check_tiered_cache_and_graceful_drain(expect);
+    return expect.report();
+}

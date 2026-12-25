@@ -5,6 +5,7 @@ import std;
 import cnetmod.ai;
 import cnetmod.application.chat_model_composition;
 import cnetmod.application.components;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetboot.framework.config.llm_settings;
 import cnetboot.framework.error;
@@ -32,6 +33,9 @@ public:
         -> cnetmod::task<std::expected<llm_completion,
             cnetboot::framework::error::error_code>> override;
 
+    [[nodiscard]] auto stream_events(llm_request request)
+        -> cnetmod::async_generator<llm_stream_event> override;
+
     [[nodiscard]] auto stream(const llm_request& request, const llm_delta_sink& sink)
         -> cnetmod::task<std::expected<llm_completion,
             cnetboot::framework::error::error_code>> override;
@@ -45,6 +49,7 @@ private:
     struct binding
     {
         cnetboot::framework::config::llm_target target;
+        std::string provider_type;
         cnetmod::ai::chat_model* model{};
     };
 

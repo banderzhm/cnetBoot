@@ -11,15 +11,15 @@
 # 3. Inject every api_key through ${VAR} or ${VAR:-default}; never commit a plaintext key.
 # 4. Disable entries without credentials. Disabled entries may have an empty api_key and are
 #    exposed as configured=false in the catalog.
-# 5. ai_module owns this typed section. Unknown keys, unreachable defaults, duplicate names or
-#    models, and sharing one service across keys fail during Application construction.
+# 5. Each services.<key> uses type: openai (OpenAI-compatible wire transport), while
+#    llm.providers[].type selects the provider dialect (openai, deepseek, gemini, claude,
+#    openai_compatible, or any custom dialect registered via register_provider_dialect).
 
 services:
-  # One provider service per key.
   openai-primary:
     type: openai
-    instance: alpha
-    enabled: ${CNETBOOT_LLM_ENABLED:-false}
+    instance: openai-alpha
+    enabled: ${CNETBOOT_OPENAI_ENABLED:-false}
     required: false
     base_url: https://api.openai.com/v1
     api_key: ${CNETBOOT_OPENAI_API_KEY:-}
@@ -28,8 +28,8 @@ services:
     pool_size: 4
   openai-secondary:
     type: openai
-    instance: beta
-    enabled: ${CNETBOOT_LLM_ENABLED:-false}
+    instance: openai-beta
+    enabled: ${CNETBOOT_OPENAI_SECONDARY_ENABLED:-false}
     required: false
     base_url: https://api.openai.com/v1
     api_key: ${CNETBOOT_OPENAI_API_KEY_SECONDARY:-}
@@ -38,32 +38,65 @@ services:
     pool_size: 2
   deepseek-primary:
     type: openai
-    instance: deepseek
-    enabled: ${CNETBOOT_LLM_ENABLED:-false}
+    instance: deepseek-alpha
+    enabled: ${CNETBOOT_DEEPSEEK_ENABLED:-false}
     required: false
     base_url: https://api.deepseek.com/v1
     api_key: ${CNETBOOT_DEEPSEEK_API_KEY:-}
     tls_verify: true
     timeout_seconds: 120
-    pool_size: 2
+    pool_size: 4
+  gemini-primary:
+    type: openai
+    instance: gemini-alpha
+    enabled: ${CNETBOOT_GEMINI_ENABLED:-false}
+    required: false
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key: ${CNETBOOT_GEMINI_API_KEY:-}
+    tls_verify: true
+    timeout_seconds: 120
+    pool_size: 4
+  claude-primary:
+    type: openai
+    instance: claude-alpha
+    enabled: ${CNETBOOT_CLAUDE_ENABLED:-false}
+    required: false
+    base_url: https://api.anthropic.com/v1
+    api_key: ${CNETBOOT_CLAUDE_API_KEY:-}
+    tls_verify: true
+    timeout_seconds: 120
+    pool_size: 4
 
 llm:
   default_provider: openai
-  default_model: gpt-4o-mini
+  default_model: gpt-5.5
   providers:
     - name: openai
       type: openai
-      models: [gpt-4o-mini, gpt-4o]
+      models: [gpt-5.6, gpt-5.5, o3-mini, gpt-4o-mini]
       keys:
         - name: primary
           service: openai-primary
         - name: secondary
           service: openai-secondary
     - name: deepseek
-      type: openai
-      models: [deepseek-chat]
+      type: deepseek
+      models: [deepseek-4.1, deepseek-reasoner, deepseek-chat]
       keys:
-        - service: deepseek-primary
+        - name: primary
+          service: deepseek-primary
+    - name: gemini
+      type: gemini
+      models: [gemini-4-pro, gemini-4-flash]
+      keys:
+        - name: primary
+          service: gemini-primary
+    - name: claude
+      type: claude
+      models: [claude-sonnet-4-5, claude-opus-4-5]
+      keys:
+        - name: primary
+          service: claude-primary
   resilience:
     attempts_per_key: 1
     initial_backoff_ms: 100

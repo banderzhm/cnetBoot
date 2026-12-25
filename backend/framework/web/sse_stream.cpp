@@ -32,6 +32,11 @@ auto sse_delta_payload(std::string_view text) -> std::string
     return payload ? std::move(*payload) : std::string{};
 }
 
+auto sse_reasoning_payload(std::string_view text) -> std::string
+{
+    return sse_delta_payload(text);
+}
+
 auto sse_error_payload(cnetboot::framework::error::error_code code) -> std::string
 {
     return error_body_json(code);
@@ -65,6 +70,11 @@ auto sse_writer::write_event(std::string_view payload, std::string_view event) -
 auto sse_writer::delta(std::string_view text) -> cnetmod::task<bool>
 {
     co_return co_await write_event(sse_delta_payload(text), "delta");
+}
+
+auto sse_writer::reasoning(std::string_view text) -> cnetmod::task<bool>
+{
+    co_return co_await write_event(sse_reasoning_payload(text), "reasoning");
 }
 
 auto sse_writer::done(std::string_view payload) -> cnetmod::task<bool>

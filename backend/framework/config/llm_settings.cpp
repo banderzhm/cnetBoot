@@ -32,9 +32,10 @@ namespace {
         const auto path = std::format("providers[{}]", index);
         if (trimmed(provider.name).empty())
             return std::unexpected{std::format("{}.name must not be empty", path)};
-        if (provider.type != "openai")
+        if (!is_valid_llm_provider_type(provider.type))
             return std::unexpected{std::format(
-                "{}.type must be openai (got {})", path, provider.type)};
+                "{}.type must be a non-empty identifier [a-zA-Z0-9_-] (got {})",
+                path, provider.type)};
         if (provider.models.empty())
             return std::unexpected{
                 std::format("{}.models must contain at least one model name", path)};
@@ -123,6 +124,17 @@ namespace {
     }
 
 } // namespace
+
+auto is_valid_llm_provider_type(std::string_view type) noexcept -> bool
+{
+    if (type.empty())
+        return false;
+    return std::ranges::all_of(type, [](char ch) noexcept
+    {
+        const auto uch = static_cast<unsigned char>(ch);
+        return std::isalnum(uch) != 0 || ch == '_' || ch == '-';
+    });
+}
 
 auto validate_llm_options(const llm_options& options)
     -> std::expected<void, std::string>

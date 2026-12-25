@@ -7,6 +7,7 @@ import cnetmod.ai;
 import cnetmod.protocol.openai;
 import cnetmod.application.configuration;
 import cnetmod.application.options;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetboot.framework.config.llm_settings;
@@ -15,6 +16,7 @@ import cnetboot.ai.domain.llm_contract;
 import cnetboot.ai.service.llm_catalog;
 import cnetboot.ai.service.llm_service;
 import cnetboot.ai.service.model.composed_llm_service;
+import cnetboot.ai.service.model.provider_dialect;
 
 namespace {
 
@@ -103,6 +105,7 @@ class scripted_model final : public framework_ai::chat_model
 {
 public:
     std::optional<std::string> failure;
+    std::vector<std::string> reasoning_deltas;
     std::vector<std::string> deltas{"first segment", "second segment"};
     std::vector<framework_ai::chat_request> requests;
     std::size_t delivered{};
@@ -113,7 +116,8 @@ public:
         requests.push_back(std::move(request));
         if (failure)
             co_return std::unexpected{*failure};
-        co_return response(join(deltas.size()));
+        co_return response(join(deltas, deltas.size()),
+            join(reasoning_deltas, reasoning_deltas.size()));
     }
 
     auto stream(framework_ai::chat_request request, stream_handler handler,
@@ -124,6 +128,15 @@ public:
         if (failure)
             co_return std::unexpected{*failure};
         delivered = 0;
+        std::size_t reasoning_delivered = 0;
+        for (const auto& delta : reasoning_deltas)
+        {
+            framework_ai::chat_chunk chunk;
+            chunk.delta_reasoning_content = delta;
+            ++reasoning_delivered;
+            if (!co_await handler(chunk))
+                co_return response({}, join(reasoning_deltas, reasoning_delivered));
+        }
         for (const auto& delta : deltas)
         {
             framework_ai::chat_chunk chunk;
@@ -132,23 +145,27 @@ public:
             if (!co_await handler(chunk))
                 break;
         }
-        co_return response(join(delivered));
+        co_return response(join(deltas, delivered),
+            join(reasoning_deltas, reasoning_delivered));
     }
 
 private:
-    [[nodiscard]] auto join(std::size_t count) const -> std::string
+    [[nodiscard]] static auto join(const std::vector<std::string>& items,
+        std::size_t count) -> std::string
     {
         std::string text;
-        for (std::size_t index = 0; index < count && index < deltas.size(); ++index)
-            text += deltas[index];
+        for (std::size_t index = 0; index < count && index < items.size(); ++index)
+            text += items[index];
         return text;
     }
 
-    [[nodiscard]] static auto response(std::string content) -> framework_ai::chat_response
+    [[nodiscard]] static auto response(std::string content, std::string reasoning = {})
+        -> framework_ai::chat_response
     {
         framework_ai::chat_response result;
         cnetmod::openai::choice first;
         first.msg.content = std::move(content);
+        first.msg.reasoning_content = std::move(reasoning);
         result.choices.push_back(std::move(first));
         result.token_usage.prompt_tokens = 11;
         result.token_usage.completion_tokens = 7;
@@ -226,10 +243,24 @@ void check_options_validation(checklist& expect)
     expect.check(rejected_with(config::validate_llm_options(no_keys), "keys"),
         "providers without keys are rejected");
 
+    auto custom_types = options_fixture();
+    custom_types.providers[1].type = "deepseek";
+    expect.check(config::validate_llm_options(custom_types).has_value(),
+        "deepseek provider type is accepted");
+    custom_types.providers[1].type = "gemini";
+    expect.check(config::validate_llm_options(custom_types).has_value(),
+        "gemini provider type is accepted");
+    custom_types.providers[1].type = "claude";
+    expect.check(config::validate_llm_options(custom_types).has_value(),
+        "claude provider type is accepted");
+    custom_types.providers[1].type = "qwen";
+    expect.check(config::validate_llm_options(custom_types).has_value(),
+        "extensible custom provider type identifier is accepted");
+
     auto wrong_type = options_fixture();
-    wrong_type.providers[1].type = "anthropic";
-    expect.check(rejected_with(config::validate_llm_options(wrong_type), "openai"),
-        "unsupported provider type is rejected");
+    wrong_type.providers[1].type = "invalid type!";
+    expect.check(rejected_with(config::validate_llm_options(wrong_type), "identifier"),
+        "malformed provider type is rejected");
 
     auto zero_attempts = options_fixture();
     zero_attempts.resilience.attempts_per_key = 0;
@@ -362,8 +393,8 @@ void check_composed_service(checklist& expect)
             openai->requests[0].messages[0].role == "system",
         "request is translated with the resolved model and message roles");
     expect.check(!openai->requests.empty() &&
-            openai->requests[0].to_json().contains("reasoning_effort"),
-        "reasoning_effort is forwarded as an extra field");
+            openai->requests[0].to_json().contains("\"reasoning_effort\":\"low\""),
+        "openai dialect translates reasoning_effort when requested");
 
     auto unknown = cnetmod::sync_wait(service.complete(request_for("claude", "")));
     expect.check(!unknown && unknown.error() == error_code::ai_request_failed &&
@@ -427,8 +458,9 @@ void check_catalog(checklist& expect)
     const auto document = app_ai::llm_catalog_document(*directory);
     const auto json = cnetmod::json::write_document(document).value_or("");
     expect.check(json.contains("\"name\":\"openai\"") &&
-            json.contains("\"models\":[\"gpt-4o-mini\",\"gpt-4o\"]"),
-        "catalog json lists providers and models");
+            json.contains("\"models\":[\"gpt-4o-mini\",\"gpt-4o\"]") &&
+            json.contains("\"model_capabilities\""),
+        "catalog json lists providers, models, and model capabilities");
     expect.check(!json.contains("sk-test") && !json.contains("api.example.test") &&
             !json.contains("alpha") && !json.contains("openai-primary"),
         "catalog json never exposes keys, endpoints, instances or service names");
@@ -549,6 +581,159 @@ void check_end_to_end_configuration(checklist& expect)
 
 } // namespace
 
+void check_provider_dialects_and_generator_streaming(checklist& expect)
+{
+    // OpenAI modern reasoning (GPT-5.6 / o3-mini) vs standard GPT-4o-mini.
+    {
+        auto req = request_for("openai", "gpt-5.6");
+        req.temperature = 0.2;
+        req.max_tokens = 2048;
+        req.reasoning_effort = "high";
+        req.service_tier = "fast";
+        const auto wire = app_ai::adapt_chat_request("openai", "gpt-5.6", req);
+        const auto json = wire.to_json();
+        expect.check(wire.max_completion_tokens == 2048 && wire.temperature == 1.0 &&
+                json.contains("\"max_completion_tokens\":2048") &&
+                json.contains("\"reasoning_effort\":\"high\"") &&
+                json.contains("\"service_tier\":\"priority\""),
+            "openai gpt-5.6 maps reasoning_effort and fast mode to service_tier=priority");
+    }
+
+    // DeepSeek 4.1 thinking toggle vs DeepSeek reasoner.
+    {
+        auto toggle_req = request_for("deepseek", "deepseek-4.1");
+        toggle_req.thinking_enabled = true;
+        const auto toggle_json =
+            app_ai::adapt_chat_request("deepseek", "deepseek-4.1", toggle_req).to_json();
+        expect.check(toggle_json.contains("\"thinking\":{\"type\":\"enabled\"}") &&
+                !toggle_json.contains("reasoning_effort"),
+            "deepseek-4.1 maps thinking toggle without leaking reasoning_effort");
+
+        auto reasoner_req = request_for("deepseek", "deepseek-reasoner");
+        reasoner_req.reasoning_effort = "high";
+        const auto reasoner_wire =
+            app_ai::adapt_chat_request("deepseek", "deepseek-reasoner", reasoner_req);
+        expect.check(reasoner_wire.temperature == 1.0 &&
+                !reasoner_wire.to_json().contains("reasoning_effort"),
+            "deepseek-reasoner sets temperature=1.0 and omits reasoning_effort");
+    }
+
+    // Gemini 4 thinking_budget and reasoning_effort.
+    {
+        auto budget_req = request_for("gemini", "gemini-4-flash");
+        budget_req.thinking_budget = 2048;
+        const auto budget_json =
+            app_ai::adapt_chat_request("gemini", "gemini-4-flash", budget_req).to_json();
+        expect.check(budget_json.contains("\"thinking_budget\":2048") &&
+                budget_json.contains("\"include_thoughts\":true"),
+            "gemini-4-flash translates thinking_budget into google.thinking_config");
+
+        auto effort_req = request_for("google", "gemini-4-pro");
+        effort_req.reasoning_effort = "medium";
+        const auto effort_json =
+            app_ai::adapt_chat_request("google", "gemini-4-pro", effort_req).to_json();
+        expect.check(effort_json.contains("\"reasoning_effort\":\"medium\""),
+            "google alias resolves to gemini dialect with reasoning_effort");
+    }
+
+    // Claude extended thinking enforces temperature=1.0 and max_tokens > budget_tokens.
+    {
+        auto claude_req = request_for("claude", "claude-sonnet-4-5");
+        claude_req.temperature = 0.3;
+        claude_req.max_tokens = 1024;
+        claude_req.reasoning_effort = "medium";
+        claude_req.service_tier = "fast";
+        const auto wire = app_ai::adapt_chat_request("anthropic", "claude-sonnet-4-5", claude_req);
+        const auto json = wire.to_json();
+        expect.check(wire.temperature == 1.0 && wire.max_tokens >= 5120 &&
+                json.contains("\"budget_tokens\":4096") &&
+                json.contains("\"type\":\"enabled\"") &&
+                json.contains("\"speed\":\"fast\""),
+            "claude dialect maps thinking budget, fast mode, and enforces invariants");
+    }
+
+    // Extensible custom dialect registration without framework hardcoding.
+    {
+        app_ai::register_provider_dialect(app_ai::llm_provider_dialect{
+            .name = "qwen",
+            .aliases = {"dashscope"},
+            .describe = [](std::string_view provider_type, std::string_view model)
+            {
+                app_ai::llm_model_capabilities caps;
+                caps.model = std::string{model};
+                caps.provider_type = std::string{provider_type};
+                caps.protocol = app_ai::thinking_protocol::passthrough;
+                caps.supports_thinking = true;
+                return caps;
+            },
+            .adapt = [](const app_ai::llm_model_capabilities&, const app_ai::llm_request& req,
+                framework_ai::chat_request& wire)
+            {
+                if (req.thinking_enabled.has_value())
+                    wire.extra_body["enable_thinking"] = *req.thinking_enabled;
+            },
+        });
+        auto qwen_req = request_for("qwen", "qwen3-max");
+        qwen_req.thinking_enabled = true;
+        const auto wire = app_ai::adapt_chat_request("dashscope", "qwen3-max", qwen_req);
+        expect.check(wire.to_json().contains("\"enable_thinking\":true"),
+            "custom registered dialect and alias adapt wire requests");
+    }
+
+    // Pull-based async_generator streaming separates reasoning_delta and content_delta.
+    {
+        auto directory = config::resolve_llm_directory(options_fixture(), services_fixture());
+        if (!directory)
+        {
+            expect.check(false, "generator fixture resolves");
+            return;
+        }
+        auto model = std::make_shared<scripted_model>();
+        model->reasoning_deltas = {"step 1. ", "step 2."};
+        model->deltas = {"final ", "answer"};
+        app_ai::composed_llm_service service{*directory, {{"openai", model}}};
+
+        auto collect_all = [&]() -> cnetmod::task<bool>
+        {
+            std::vector<std::string> reasoning;
+            std::vector<std::string> content;
+            std::optional<app_ai::llm_completion> done;
+            auto events = service.stream_events(request_for("", ""));
+            while (auto event = co_await events.next())
+            {
+                if (const auto* r = std::get_if<app_ai::reasoning_delta>(&*event))
+                    reasoning.push_back(r->text);
+                else if (const auto* c = std::get_if<app_ai::content_delta>(&*event))
+                    content.push_back(c->text);
+                else if (const auto* comp = std::get_if<app_ai::llm_completion>(&*event))
+                    done = *comp;
+            }
+            co_return reasoning == std::vector<std::string>{"step 1. ", "step 2."} &&
+                content == std::vector<std::string>{"final ", "answer"} &&
+                done.has_value() && done->reasoning_content == "step 1. step 2." &&
+                done->content == "final answer" && done->tokens_in == 11 &&
+                done->tokens_out == 7;
+        };
+        expect.check(cnetmod::sync_wait(collect_all()),
+            "async_generator stream_events yields reasoning, content, and completion in order");
+
+        auto stop_early = [&]() -> cnetmod::task<bool>
+        {
+            std::size_t count = 0;
+            auto events = service.stream_events(request_for("", ""));
+            while (auto event = co_await events.next())
+            {
+                ++count;
+                if (count == 1)
+                    break;
+            }
+            co_return count == 1;
+        };
+        expect.check(cnetmod::sync_wait(stop_early()) && model->delivered == 0,
+            "breaking out of async_generator cancels upstream stream cleanly");
+    }
+}
+
 auto main() -> int
 {
     checklist expect;
@@ -557,6 +742,7 @@ auto main() -> int
     check_target_resolution(expect);
     check_composed_service(expect);
     check_catalog(expect);
+    check_provider_dialects_and_generator_streaming(expect);
     check_end_to_end_configuration(expect);
     return expect.report();
 }

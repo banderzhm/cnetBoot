@@ -12,6 +12,9 @@ export namespace cnetboot::framework::web {
 [[nodiscard]] auto sse_delta_payload(std::string_view text) -> std::string;
 
 
+[[nodiscard]] auto sse_reasoning_payload(std::string_view text) -> std::string;
+
+
 [[nodiscard]] auto sse_error_payload(cnetboot::framework::error::error_code code) -> std::string;
 
 
@@ -28,6 +31,9 @@ public:
 
 
     auto delta(std::string_view text) -> cnetmod::task<bool>;
+
+
+    auto reasoning(std::string_view text) -> cnetmod::task<bool>;
 
 
     auto done(std::string_view payload) -> cnetmod::task<bool>;

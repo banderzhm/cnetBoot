@@ -8,6 +8,14 @@ cnetboot_module(framework_core
         migration/schema_migrator.cpp
         outbox/outbox.cpp
         feature_flags/feature_flags.cpp
+        saas/tenant_capsule.cpp
+        saas/gas_meter.cpp
+        saas/api_key_webhook.cpp
+        saas/access_scope.cpp
+        saas/tenant_lifecycle.cpp
+        saas/event_spine.cpp
+        saas/async_job.cpp
+        storage/object_storage.cpp
     MODULES
         error/error_code.cppm
         pagination.cppm
@@ -15,7 +23,17 @@ cnetboot_module(framework_core
         migration/schema_migrator.cppm
         transaction/unit_of_work.cppm
         outbox/outbox.cppm
-        feature_flags/feature_flags.cppm)
+        feature_flags/feature_flags.cppm
+        saas/tenant_capsule.cppm
+        saas/gas_meter.cppm
+        saas/api_key_webhook.cppm
+        saas/graceful_drain.cppm
+        saas/access_scope.cppm
+        saas/tenant_lifecycle.cppm
+        saas/event_spine.cppm
+        saas/async_job.cppm
+        storage/object_storage.cppm
+        cache/tiered_cache.cppm)
 
 # Tier 2: Distributed infrastructure (MySQL, Redis, ORM, Application config/audit).
 cnetboot_module(framework_infra
@@ -49,6 +67,8 @@ cnetboot_module(framework_web
         web/response.cpp
         web/rate_limit.cpp
         web/idempotency.cpp
+        web/validation.cpp
+        web/openapi.cpp
         tenant/tenant_context.cpp
         health/readiness_probe.cpp
     MODULES
@@ -59,6 +79,8 @@ cnetboot_module(framework_web
         web/response.cppm
         web/rate_limit.cppm
         web/idempotency.cppm
+        web/validation.cppm
+        web/openapi.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::redis

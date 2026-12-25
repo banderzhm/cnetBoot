@@ -6,6 +6,7 @@ module cnetboot.chat.controller.chat_route_context;
 
 import std;
 import cnetboot.framework.web.response;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
@@ -13,6 +14,7 @@ import cnetboot.chat.dto.chat;
 import cnetboot.chat.controller.chat_routes;
 import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.service.chat_service;
+import cnetboot.ai.domain.llm_contract;
 import cnetboot.framework.security.request_identity;
 import cnetboot.framework.error;
 import cnetboot.framework.security.current_user;
@@ -395,6 +397,12 @@ auto handle_message_send(cnetmod::http::request_context &context,
   cnetboot::chat::chat_message_request request;
   request.content = *body->content;
   request.reference_context = reference_context.value;
+  request.provider = body->provider.value_or("");
+  request.model = body->model.value_or("");
+  request.reasoning_effort = body->reasoningEffort.value_or("");
+  request.thinking_enabled = body->thinking;
+  request.thinking_budget = body->thinkingBudget;
+  request.service_tier = body->serviceTier.value_or("");
   const auto actor = cnetboot::security::audit_actor_from(context, principal);
 
   if (!stream) {
@@ -403,12 +411,13 @@ auto handle_message_send(cnetmod::http::request_context &context,
       web::respond_error(context, turn.error());
       co_return;
     }
-    cnetboot::framework::web::respond_document(
-        context,
-        cnetmod::json::object(
-            {{"message",
-              cnetboot::chat::dto::to_document(
-                  cnetboot::chat::dto::project(turn->assistant_message))}}));
+    auto response_doc = cnetmod::json::object(
+        {{"message",
+          cnetboot::chat::dto::to_document(
+              cnetboot::chat::dto::project(turn->assistant_message))}});
+    if (!turn->reasoning_content.empty())
+      response_doc["reasoning"] = turn->reasoning_content;
+    cnetboot::framework::web::respond_document(context, std::move(response_doc));
     co_return;
   }
 
@@ -428,14 +437,24 @@ auto handle_message_send(cnetmod::http::request_context &context,
         if (!co_await writer.begin())
           co_return;
 
-        const auto turn = co_await chat.stream_message(
-            *id, request, actor, web::sse_delta_callback(writer));
-        if (!turn) {
-          (void)co_await writer.error(turn.error());
-          (void)co_await writer.finish();
-          co_return;
+        auto events = chat.stream_events(*id, request, actor);
+        while (auto event = co_await events.next()) {
+          if (const auto *r = std::get_if<cnetboot::ai::reasoning_delta>(&*event)) {
+            if (!co_await writer.reasoning(r->text))
+              co_return;
+          } else if (const auto *c = std::get_if<cnetboot::ai::content_delta>(&*event)) {
+            if (!co_await writer.delta(c->text))
+              co_return;
+          } else if (const auto *turn = std::get_if<cnetboot::chat::chat_turn>(&*event)) {
+            (void)co_await writer.done(chat_done_payload(turn->assistant_message));
+            (void)co_await writer.finish();
+            co_return;
+          } else if (const auto *err = std::get_if<cnetboot::ai::stream_error>(&*event)) {
+            (void)co_await writer.error(err->code);
+            (void)co_await writer.finish();
+            co_return;
+          }
         }
-        (void)co_await writer.done(chat_done_payload(turn->assistant_message));
         (void)co_await writer.finish();
       });
   co_return;

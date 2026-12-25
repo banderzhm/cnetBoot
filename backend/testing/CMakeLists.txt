@@ -28,6 +28,9 @@ set(CNETBOOT_UNIT_TESTS
     framework_migration
     framework_concurrency_idempotency
     framework_outbox_scheduler_platform
+    framework_saas_gas_metering
+    framework_saas_commercial_suite
+    framework_saas_platform_spine
     identity_sessions
     llm_provider_selection)
 foreach(name IN LISTS CNETBOOT_UNIT_TESTS)
@@ -61,6 +64,13 @@ target_link_libraries(cnetboot_identity_sessions_test PRIVATE
 target_link_libraries(cnetboot_llm_provider_selection_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::openai
     cnetboot::ai cnetboot::framework_infra)
+target_link_libraries(cnetboot_framework_saas_gas_metering_test PRIVATE
+    cnetmod::runtime cnetmod::application cnetmod::openai
+    cnetboot::ai cnetboot::framework_core cnetboot::framework_infra)
+target_link_libraries(cnetboot_framework_saas_commercial_suite_test PRIVATE
+    cnetmod::runtime cnetboot::framework_core)
+target_link_libraries(cnetboot_framework_saas_platform_spine_test PRIVATE
+    cnetmod::runtime cnetboot::framework_core cnetboot::framework_web)
 
 add_executable(cnetboot_chat_mapper_registry_test chat_mapper_registry.cpp)
 target_link_libraries(cnetboot_chat_mapper_registry_test PRIVATE

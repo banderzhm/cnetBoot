@@ -4,6 +4,8 @@ module cnetboot.ai.service.llm_catalog;
 import std;
 import cnetmod.json;
 import cnetboot.framework.config.llm_settings;
+import cnetboot.ai.domain.llm_contract;
+import cnetboot.ai.service.model.provider_dialect;
 
 namespace cnetboot::ai {
 
@@ -26,8 +28,27 @@ auto llm_catalog_document(
     for (const auto& provider : snapshot.providers)
     {
         auto models = cnetmod::json::array();
+        auto capabilities = cnetmod::json::array();
         for (const auto& model : provider.models)
+        {
             models.get_array().emplace_back(model);
+            const auto caps = describe_model_capabilities(provider.type, model);
+            auto efforts = cnetmod::json::array();
+            for (const auto& effort : caps.supported_efforts)
+                efforts.get_array().emplace_back(effort);
+            capabilities.get_array().push_back(cnetmod::json::object({
+                {"model", caps.model},
+                {"thinking", caps.supports_thinking},
+                {"thinking_always_on", caps.thinking_always_on},
+                {"thinking_protocol", std::string{to_string(caps.protocol)}},
+                {"supports_reasoning_effort", caps.supports_reasoning_effort},
+                {"supports_thinking_budget", caps.supports_thinking_budget},
+                {"supports_temperature", caps.supports_temperature},
+                {"supports_fast_mode", caps.supports_fast_mode},
+                {"supported_efforts", std::move(efforts)},
+                {"default_thinking_budget", caps.default_thinking_budget},
+            }));
+        }
         auto keys = cnetmod::json::array();
         for (const auto& key : provider.keys)
             keys.get_array().push_back(cnetmod::json::object(
@@ -37,6 +58,7 @@ auto llm_catalog_document(
             {"type", provider.type},
             {"default", provider.is_default},
             {"models", std::move(models)},
+            {"model_capabilities", std::move(capabilities)},
             {"keys", std::move(keys)},
         }));
     }

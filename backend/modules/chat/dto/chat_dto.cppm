@@ -30,6 +30,12 @@ struct chat_message_request
     std::optional<std::string> content;
     std::optional<cnetmod::json::raw_value> context;
     std::optional<bool> stream;
+    std::optional<std::string> provider;
+    std::optional<std::string> model;
+    std::optional<std::string> reasoningEffort;
+    std::optional<bool> thinking;
+    std::optional<int> thinkingBudget;
+    std::optional<std::string> serviceTier;
 };
 
 
