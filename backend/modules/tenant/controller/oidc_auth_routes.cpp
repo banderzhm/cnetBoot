@@ -14,22 +14,27 @@ import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.validation;
 
 namespace cnetboot::tenant {
-namespace {
-
-using error_code = cnetboot::framework::error::error_code;
-namespace web = cnetboot::framework::web;
+namespace detail {
 
 struct oidc_callback_body
 {
     std::optional<std::string> code;
     std::optional<std::string> state;
 
-    void validate(web::validator& v) const
+    void validate(cnetboot::framework::web::validator& v) const
     {
         v.required("code", code.value_or(""))
             .required("state", state.value_or(""));
     }
 };
+
+} // namespace detail
+
+namespace {
+
+using detail::oidc_callback_body;
+using error_code = cnetboot::framework::error::error_code;
+namespace web = cnetboot::framework::web;
 
 } // namespace
 

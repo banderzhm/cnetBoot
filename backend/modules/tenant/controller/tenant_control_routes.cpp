@@ -19,11 +19,7 @@ import cnetboot.framework.web.validation;
 import cnetboot.tenant.service.api_key_webhook;
 
 namespace cnetboot::tenant {
-namespace {
-
-using error_code = cnetboot::framework::error::error_code;
-namespace saas = cnetboot::framework::saas;
-namespace web = cnetboot::framework::web;
+namespace detail {
 
 struct create_api_key_body
 {
@@ -46,6 +42,17 @@ struct create_invite_body
     std::optional<std::uint64_t> deptId;
     std::optional<std::int64_t> ttlMs;
 };
+
+} // namespace detail
+
+namespace {
+
+using detail::create_api_key_body;
+using detail::create_invite_body;
+using detail::create_webhook_body;
+using error_code = cnetboot::framework::error::error_code;
+namespace saas = cnetboot::framework::saas;
+namespace web = cnetboot::framework::web;
 
 [[nodiscard]] auto job_status_name(saas::job_status status) noexcept -> std::string_view
 {

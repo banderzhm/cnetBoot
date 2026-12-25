@@ -282,9 +282,10 @@ Follow these exact rules to avoid subtle C++23 module and library pitfalls alrea
 7. **ORM `query_wrapper` & `managed_repository`**:
    - Always use member pointers: `query.eq(&Record::field, val)` (string column names are deprecated).
    - Use `repo.save_or_update(row)` for upserts.
-8. **Modules & headers**:
+8. **Modules, headers & MSVC Boost.PFR**:
    - Use C++23 Modules and `import std;`; do not add standard-library `#include`s.
    - Prefix standard-library names with `std::` and directly import every used cnetmod module.
+   - **Never place PFR-reflected DTOs or entities inside anonymous `namespace { ... }`**: `api_router`, `resource_engine`, and `schema_reflect` call `boost::pfr::get_name<I, T>()`, which requires external linkage on MSVC (internal-linkage structs fail with `error C7631: do_not_use_PFR_with_local_types`). Put route-local DTOs in a named `namespace detail { ... }` inside the module's namespace.
    - Use `std::expected`, registered errors (`backend/contracts/error_codes.yaml`), and cnetmod logger.
    - Environment variables use `CNETBOOT_`.
 9. **Windows PowerShell 5.1**:

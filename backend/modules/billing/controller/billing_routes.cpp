@@ -19,11 +19,7 @@ import cnetboot.framework.web.response;
 import cnetboot.framework.web.validation;
 
 namespace cnetboot::billing {
-namespace {
-
-using error_code = cnetboot::framework::error::error_code;
-namespace saas = cnetboot::framework::saas;
-namespace web = cnetboot::framework::web;
+namespace detail {
 
 struct checkout_body
 {
@@ -40,6 +36,16 @@ struct refund_body
     std::optional<std::string> reason;
     std::optional<std::string> idempotencyKey;
 };
+
+} // namespace detail
+
+namespace {
+
+using detail::checkout_body;
+using detail::refund_body;
+using error_code = cnetboot::framework::error::error_code;
+namespace saas = cnetboot::framework::saas;
+namespace web = cnetboot::framework::web;
 
 [[nodiscard]] auto invoice_status_str(invoice_status s) noexcept -> std::string_view
 {

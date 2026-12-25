@@ -40,6 +40,37 @@ import cnetboot.tenant.controller.oidc_auth_routes;
 
 namespace test_models {
 
+struct demo_create_req
+{
+    std::string name;
+    std::int64_t quota{};
+    std::optional<std::string> note;
+    std::vector<std::string> tags;
+};
+
+struct demo_create_resp
+{
+    std::uint64_t id{};
+    bool active{true};
+    std::string name;
+};
+
+struct demo_flag_record
+{
+    std::uint64_t id{};
+    std::string tenant_id;
+    std::string key;
+    bool enabled{false};
+    std::optional<std::string> note;
+    std::string secret_hash;
+};
+
+struct demo_stats_resp
+{
+    std::int64_t total_flags{};
+    std::int64_t enabled_flags{};
+};
+
 struct demo_approve_req
 {
     std::string reason;
@@ -294,20 +325,8 @@ void check_payment_http_transport_and_oidc(checklist& expect)
         "every tenant and billing control-plane route enforces RBAC required_permissions");
 }
 
-struct demo_create_req
-{
-    std::string name;
-    std::int64_t quota{};
-    std::optional<std::string> note;
-    std::vector<std::string> tags;
-};
-
-struct demo_create_resp
-{
-    std::uint64_t id{};
-    bool active{true};
-    std::string name;
-};
+using test_models::demo_create_req;
+using test_models::demo_create_resp;
 
 void check_schema_reflection_and_crypto(checklist& expect)
 {
@@ -389,15 +408,7 @@ void check_schema_reflection_and_crypto(checklist& expect)
         "api_router reflects 200 response JSON Schema from coroutine typed_api_result<T>");
 }
 
-struct demo_flag_record
-{
-    std::uint64_t id{};
-    std::string tenant_id;
-    std::string key;
-    bool enabled{false};
-    std::optional<std::string> note;
-    std::string secret_hash;
-};
+using test_models::demo_flag_record;
 
 struct demo_flag_spec
 {
@@ -417,13 +428,8 @@ struct demo_flag_spec
 
 using test_models::demo_approve_req;
 using test_models::demo_approve_resp;
+using test_models::demo_stats_resp;
 using test_models::validated_signup_req;
-
-struct demo_stats_resp
-{
-    std::int64_t total_flags{};
-    std::int64_t enabled_flags{};
-};
 
 class in_memory_flag_store
 {
