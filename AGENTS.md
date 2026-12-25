@@ -6,7 +6,7 @@ Before searching, designing, or changing code, an AI agent must:
 
 1. Read this file in full.
 2. Initialize `3rdparty/cnetmod` when necessary.
-3. You must read the latest `3rdparty/cnetmod/AGENTS.md` in full. It is authoritative for cnetmod APIs, modules, concurrency, security, ORM, Redis, HTTP, SSE, AI, and build rules.
+3. You must read the latest `3rdparty/cnetmod/AGENTS.md` in full. It is authoritative for cnetmod APIs, modules, concurrency, security, ORM, Redis, HTTP, SSE, AI, observability, and build rules.
 4. Read the relevant upstream `skill/**/*.md` files named there.
 5. Verify the exact cnetmod revision consumed by this repository; never guess APIs from memory.
 
@@ -14,87 +14,151 @@ If the submodule or its instructions are missing, report it. Do not recreate fra
 
 ## Product boundary
 
-cnetBoot is an international, general-purpose C++23 backend starter built on cnetmod. It is not a vertical-industry application.
+cnetBoot is an international, general-purpose C++23 SaaS backend starter built on cnetmod. It is not a vertical-industry application.
 
-The built-in surface is limited to:
+The built-in bounded contexts (`allowed_modules` in `backend/testing/framework_layering_boundaries.cpp`) are:
 
-- RBAC: users, roles, permissions, menus, departments, and data scopes;
-- identity: login, JWT verification, Redis sessions, refresh, revocation, and abuse protection;
-- infrastructure: stable errors, pagination, auditing, rate limiting, body limits, SSE, and observability;
-- generic AI: multiple providers, models, keys, explicit model registration, and catalogs;
-- generic chat: conversations, messages, categories, reference context, and sync/stream generation.
+- `system`: RBAC (users, roles, permissions, menus, departments, data scopes) and identity (login, JWT verification, Redis sessions, refresh, revocation, abuse protection);
+- `ai`: extensible multi-provider LLM dialects (`provider_dialect`), catalogs, explicit model registration, and `cnetmod::async_generator` event streaming;
+- `chat`: conversations, messages, categories, reference context, and sync/SSE streaming generation;
+- `tenant`: multi-tenant control plane, tenant capsules, API keys, webhooks, OIDC/SSO, workspaces, and async jobs;
+- `billing`: integer-only double-entry money ledger, multi-channel payment rails (Alipay/WeChat/Stripe), subscriptions, invoices, refunds, and reconciliation.
 
-Never add industry algorithms, entities, prompts, samples, cache keys, errors, routes, tables, DTOs, permissions, or roles. Repository-owned source, tests, migrations, configuration, and public documentation must be English-only. The nested cnetmod submodule follows its own repository rules.
+Never add vertical-industry algorithms, entities, prompts, samples, cache keys, errors, routes, tables, DTOs, permissions, or roles. Repository-owned source, tests, migrations, configuration, scripts, and documentation (including this file) must be **100% English-only** (zero CJK characters). The nested cnetmod submodule follows its own repository rules.
 
-New product domains belong in `backend/modules/<bounded-context>/` and are registered explicitly by their own Application module. Foundation modules must not depend on added product domains.
+New product domains belong in `backend/modules/<bounded-context>/`, must be registered in `allowed_modules` in `backend/testing/framework_layering_boundaries.cpp`, and are wired explicitly by an Application module. Foundation modules must not depend on added product domains.
 
-## Architecture
-
-Built-in Application modules are:
-
-- `platform`: entry middleware, stable 404/405 handling, XML statements, auditing, and cross-cutting infrastructure;
-- `identity`: RBAC, authentication, authorization, JWT/Redis sessions, and system routes;
-- `ai`: typed options, catalogs, explicit `add_chat_model`, and the application-facing LLM service;
-- `chat`: conversation/message repositories, use cases, HTTP routes, and SSE routes.
+## Architecture & layering
 
 `backend/bootstrap/` is the only composition root. Only it may read top-level configuration, declare typed options, register implementations, choose lifetimes, and connect bounded contexts.
 
 Business code must not depend on `application_runtime`, use runtime as a service locator, or use two-phase `attach()` initialization. Inject dependencies through constructors or explicit factories. Missing dependencies must fail Application construction before traffic is accepted.
 
-Each module uses sibling directories:
+Each business module uses sibling directories:
 
 ```text
-controller/  HTTP routes and transport adaptation
+controller/  HTTP routes and transport adaptation (thin, api_router / resource_engine)
 dto/         request/response DTOs and transport projections
 service/     named use cases, transactions, and orchestration
-domain/      entities, value objects, rules, and ORM records
+domain/      entities, value objects, rules, and ORM records (*_record.cppm)
 mapper/      repository implementations, XML, and persistence mapping
 ```
 
-Dependency direction is `controller -> service -> domain <- mapper`; bootstrap may depend on all layers only for composition.
+Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap` may depend on all layers only for composition.
 
-- Controllers parse transport input, invoke one use case, and write a response. No SQL, permission algorithms, cache policy, or multi-component orchestration.
+- Controllers parse transport input, invoke one use case, and return a typed result. No SQL, permission algorithms, cache policy, or multi-component orchestration.
 - DTOs belong in `dto/`, never `controller/*_dto.cppm`.
 - ORM records belong in `domain/`, never `mapper/`.
 - Mappers handle persistence and conversion and must not hold runtime objects.
 - Services use domain names. `batch_service`, `common_service`, `base_service`, `manager_service`, and `helper_service` are forbidden.
-- Shared HTTP, time, security, and audit facilities belong in `backend/framework/`.
+- Shared HTTP, time, crypto, encoding, security, observability, and SaaS spine facilities belong in `backend/framework/`.
 - `.cppm` exports interfaces; non-template implementation belongs in matching `.cpp` files.
+
+## Canonical Web & Controller Patterns (Mandatory)
+
+Follow these exact patterns so every controller in the repository stays uniform, concise, and free of ad-hoc boilerplate:
+
+### 1. Always use `api_router` (`cnetboot.framework.web.api_router`)
+
+Never call `routes.get/post/patch/del` directly for standard JSON endpoints, never duplicate `openapi->add_operation(...)` manually, and never write repetitive `if (!res) { respond_error(...); co_return; } respond_document(...);` boilerplate.
+
+- **Tenant-scoped routes** (auto-extracts `tenant_scope` from `tenant_capsule_store`):
+  - `api.post<ReqDto>(spec, handler)` -> handler returns `task<typed_api_result<RespDto>>` or `task<api_result>`
+  - `api.get(spec, handler)` / `api.del(spec, handler)`
+- **Request-scoped routes** (no `tenant_capsule_store` required):
+  - `api.get_json(spec, handler)`
+  - `api.post_json<ReqDto>(spec, handler)` / `api.post_json(spec, handler)`
+  - `api.patch_json<ReqDto>(spec, handler)`
+  - `api.del_json(spec, handler)`
+- **Escape hatches** (SSE streaming, signed webhooks, custom middleware wrappers like `require_self_or_permission`):
+  - `api.raw_get(spec, handler)` / `api.raw_post(spec, handler)`
+  - Use `api_router::adapt_json(handler)` when wrapping a `task<typed_api_result<T>>` handler with `security::require_self_or_permission(...)`.
+- **Typed return values (zero hand-written `to_document`)**:
+  - Return `cnetmod::task<web::typed_api_result<MyRespDto>>` directly — `api_router` serializes aggregate DTOs automatically (via `cnetmod::json::write` with zero-macro PFR fallback) and reflects both `ReqDto` and `RespDto` into OpenAPI 3.1 JSON Schema at compile time.
+  - Return `cnetmod::task<web::typed_api_result<void>>` for delete/ack endpoints — automatically responds `{"success": true}`.
+
+### 2. Zero-macro DTO validation (`dto.validate(v)`) + RFC 9457
+
+Put a `void validate(cnetboot::framework::web::validator& v) const` member function directly on request DTOs:
+
+```cpp
+struct signup_request
+{
+    std::string email;
+    std::int64_t seats{};
+
+    void validate(cnetboot::framework::web::validator& v) const
+    {
+        v.email("email", email).range("seats", seats, 1, 1000);
+    }
+};
+```
+
+`api_router` automatically detects and runs `dto.validate(v)` after JSON decoding and responds with HTTP `400` + `Content-Type: application/problem+json` (RFC 9457 Problem Details with field-level `errors`). Do not write free `validate()` functions inside anonymous namespaces (C++23 module ADL cannot see them).
+
+### 3. Composable declarative CRUD (`cnetboot.framework.web.resource_engine`)
+
+For standard or evolving multi-tenant CRUD entities, define a ~15-line compile-time policy `Spec` using `web::fields<&entity::...>` and compose via `web::resource<Spec>(api, store)`:
+
+```cpp
+struct flag_spec
+{
+    using entity = flag_record;
+    static constexpr std::string_view base_path = "/api/v1/saas/flags";
+    static constexpr std::string_view tag = "flag";
+    static constexpr std::string_view perm_prefix = "saas:flag";
+    static constexpr auto id_field = &entity::id;
+    static constexpr auto tenant_field = &entity::tenant_id;
+    static constexpr auto readable   = web::fields<&entity::id, &entity::key, &entity::enabled>;
+    static constexpr auto writable   = web::fields<&entity::key, &entity::enabled>;
+    static constexpr auto filterable = web::fields<&entity::key, &entity::enabled>;
+};
+
+web::resource<flag_spec>(api, store)
+    .override_list(my_xml_mapper_search)              // Optional: swap list to XML mapper
+    .override_delete(my_soft_delete_with_outbox)      // Optional: swap delete to soft-delete
+    .member_action<approve_req>("POST", "/:id/approve", "approve", handle_approve)
+    .collection_action("GET", "/stats", "read", handle_stats)
+    .mount();
+```
+
+- Compile-time `static_assert` forbids placing `tenant_field` or `id_field` in `writable`.
+- `writable` enforces a field-level firewall against mass assignment; `readable` prevents leaking sensitive fields; `tenant_field` enforces row-level security (RLS) across all 5 CRUD operations and `member_action` entity preloading.
+- Implement the `web::resource_store<Store, Entity, IdT>` concept to back a resource with `managed_repository<Entity>`, XML `mapper_registry`, Redis cache, or any hybrid store.
+
+### 4. Global OpenAPI singleton, TypeScript SDK & RBAC auto-sync
+
+- Always pass the global `cnetboot::framework::web::openapi_builder` singleton from `context.components` into every module's `declare_*_routes(..., openapi)` so all 5 modules feed:
+  - `GET /openapi.json` (OpenAPI 3.1 spec with compile-time reflected schemas)
+  - `GET /openapi/client.ts` (zero-dependency strongly-typed TypeScript SDK via `emit_typescript_sdk`)
+  - `GET /docs` (interactive API reference via `render_docs_html`)
+- Use `cnetboot.framework.security.permission_sync` (`extract_permission_catalog`, `verify_route_security`, `render_permission_seed_sql`, `sync_permissions`) so RBAC permissions stay synchronized with registered routes.
+
+## Reuse Shared Primitives — Never Re-Implement
+
+Before writing any utility, check `backend/framework/` and `3rdparty/cnetmod`:
+
+| Concern | Canonical API | Forbidden Pattern |
+| --- | --- | --- |
+| Clocks & UTC ISO-8601 | `cnetboot.framework.time`: `now_ms()`, `now_sec()`, `iso8601_utc()` | Local `system_now_ms()` / `now_sec_clock()` helpers |
+| Hex & constant-time compare | `cnetboot.framework.encoding`: `to_hex`, `from_hex`, `constant_time_equal` | Hand-written hex loops or `==` on secrets/HMACs |
+| SHA-256 / HMAC / Base64 | `cnetboot.framework.crypto`: `sha256_bytes`, `sha256_hex`, `hmac_sha256`, `hmac_sha256_hex`, `base64_encode`, `base64_decode` | Software SHA-256 or duplicated BoringSSL wrappers |
+| HTTP Edge & Observability | Native `cnetmod` middleware: `recover`, `request_id`, `http::tracing::tracing_middleware`, `metrics_middleware`, `metrics_handler`, `access_log`, `cors`, `body_limit` | Re-implementing CORS, metrics, tracing, or panic recovery in cnetBoot |
+| Money / Billing / Gas math | Strictly integer `std::int64_t` (minor units / cents and basis points `bps`, `10000 = 1.00x`) | Any `double` or `float` in money, ledger, refund, or gas metering |
+| Persistence priority | 1st: `CNETMOD_MODEL` + `managed_repository<T>` (`save_or_update`, `query.eq(&T::field, val)`); 2nd: XML mapper; 3rd: parameterized SQL only if ORM/XML cannot express it | Embedding raw SQL strings for standard CRUD or passing string column names to `query_wrapper` |
+| AI providers & streaming | Extensible `provider_dialect` registry + `cnetmod::async_generator<std::variant<...>>` + `sse_writer` | Hardcoded provider `if/else` lists or legacy model-name heuristics |
+| E2E HTTP testing | `cnetboot.framework.web.test_client` (`web::test_client{routes, chain}`) | Opening real TCP sockets just to test middleware/routing/auth |
 
 ## Prefer cnetmod
 
-Check current cnetmod instructions and source before adding infrastructure. Prefer upstream repositories, ORM/XML facilities, logical deletion, automatic fill, tenant/data scopes, Redis templates, pool timeouts, pipelines, JWT middleware, endpoint metadata, optional authentication, authorization, routers, 405 handling, body limits, rate limiting, SSE, cancellation, timeout handling, event-loop restoration, chat models, file I/O, durability, and executor offload.
+Check current cnetmod instructions and source before adding infrastructure. Prefer upstream repositories, ORM/XML facilities, logical deletion, automatic fill, tenant/data scopes, Redis templates, pool timeouts, pipelines, JWT middleware, endpoint metadata, optional authentication, authorization, routers, 405 handling, body limits, rate limiting, SSE, cancellation, timeout handling, event-loop restoration, chat models, file I/O, durability, observability/OTLP, and executor offload.
 
 If a gap is framework-generic, implement it in cnetmod and update its skill documentation and generated `AGENTS.md`. Do not hide it behind a cnetBoot resolver, wrapper, service locator, or error-string parser.
-
-## AI, chat, JSON, and DTO rules
-
-- AI is explicitly enabled: `ai_module` validates typed `llm` options and explicitly calls `add_chat_model`.
-- Multiple providers/models/keys are explicit composition policy. Provider SDK types stay under `modules/ai/service/model/`.
-- Other modules depend only on cnetBoot's `llm_service`, `llm_request`, and `llm_response` contracts.
-- Chat categories, reference context, prompts, and samples remain generic and English-only.
-- Streaming routes enter through `request_context::with_sse()`.
-- Client disconnect, cancellation, upstream rate limits, and upstream failure are distinct states.
-- Never hand-write or concatenate raw JSON, including tests and fallbacks.
-- Define DTOs for stable contracts; use cnetmod JSON objects/arrays for dynamic structures.
-- Do not introduce a second JSON library or scatter repeated transport keys through controllers.
-
-## Persistence rules
-
-- Prefer ORM repositories/wrappers; use XML only for semantics the current ORM cannot express.
-- ORM and XML share tenant, permission, logical-deletion, and automatic-fill semantics.
-- Configure logical deletion per entity/table; do not mix boolean and nullable timestamp policies globally.
-- Use automatic fill for creation/update timestamps unless an explicit atomic or preservation requirement exists.
-- Store MySQL `DATETIME(6)` as UTC wall-clock values. Convert Unix time at mapper boundaries; avoid session-time-zone SQL functions.
-- XML must not duplicate interceptor-injected predicates.
-- Add ordered migrations; never rewrite released history.
-- Use structured database errors, never message parsing.
-- Complex tenant, hierarchy, deletion, and fill changes require real database tests.
 
 ## Identity, Redis, and concurrency
 
 - JWT issuer, secret, lifetimes, and Redis session settings come from typed YAML/environment configuration.
-- Protected requests validate both JWT and Redis session state.
+- Protected requests validate both JWT (or pre-bound `current_user` from `api_key_auth_middleware`) and Redis session state.
 - Redis acquisition respects pool timeout. Authentication failures are explicit; optional caches degrade quickly.
 - Login limits use trusted-proxy client resolution.
 - Password hashing uses cnetmod security APIs only.
@@ -102,28 +166,49 @@ If a gap is framework-generic, implement it in cnetmod and update its skill docu
 - Offloaded work resumes on the request's event loop. Request sockets, SSE streams, and scoped repositories stay on their owner loop.
 - Coroutine paths use cnetmod locks/semaphores, not blocking standard synchronization.
 
-## C++23 and naming
+## C++23 & Hard-Won Pitfalls (Read Carefully)
 
-- Use C++23 Modules and `import std;`; do not add standard-library includes.
-- Prefix standard-library names with `std::` and directly import every used cnetmod module.
-- Use `std::expected`, registered errors, and cnetmod logger.
-- Environment variables use `CNETBOOT_`.
-- New errors update the enum, registry, `backend/contracts/error_codes.yaml`, and tests together.
-- Names must express ownership. Do not add ambiguous `misc`, `utils2`, or `common_manager` components.
-- Do not add root directories or top-level modules without updating CMake, docs, and gates.
+Follow these exact rules to avoid subtle C++23 module and library pitfalls already encountered in this codebase:
+
+1. **NEVER brace-initialize `cnetmod::json::document{scalar}`**:
+   - `cnetmod::json::document{true}` or `document{42}` invokes the `std::initializer_list` constructor and produces JSON arrays `[true]` / `[42]`!
+   - Always use parentheses for scalars/null: `cnetmod::json::document(value)` and `cnetmod::json::document(nullptr)`.
+2. **Dynamic keys in `cnetmod::json::object`**:
+   - `cnetmod::json::object({...})` initializer keys expect `const char*` literals. Assign runtime `std::string` keys via `obj[key] = value;`.
+3. **Reading typed values from `cnetmod::json::document`**:
+   - Use `cnetmod::json::from_document<T>(node)` (e.g., `std::string`, `bool`, `std::int64_t`) — do not assume `.get_string()` or `.is_bool()` exist.
+4. **C++23 Module ADL Isolation**:
+   - Templates defined in exported modules cannot find free functions declared in an anonymous namespace in another TU via ADL. Prefer member functions (`dto.validate(v)`) or named namespaces for DTOs passed into `api_router` / `resource_engine`.
+5. **Designated initializer ordering (`-Wreorder-init-list`)**:
+   - Clang 23 warns if designated initializers do not match struct field declaration order. Keep builds at **0 warnings**.
+6. **`cnetmod::http::request_context` exact APIs**:
+   - Per-request scoped objects: `req.scope().bind(std::make_shared<T>(...))` and `req.scope().find<T>()` (there is no `set_user_data`).
+   - Setting response headers: `req.resp().set_header(name, value)` (there is no `req.set_header`).
+   - `cnetboot::security::current_principal(req)` takes non-`const` `request_context&`.
+   - `cnetmod::http::tracing::completed_span` exposes `span.elapsed` (not `span.duration`).
+   - `cnetmod::http::router::endpoints()` exposes `endpoint->metadata.find<cnetmod::http::required_permissions>()`.
+7. **ORM `query_wrapper` & `managed_repository`**:
+   - Always use member pointers: `query.eq(&Record::field, val)` (string column names are deprecated).
+   - Use `repo.save_or_update(row)` for upserts.
+8. **Modules & headers**:
+   - Use C++23 Modules and `import std;`; do not add standard-library `#include`s.
+   - Prefix standard-library names with `std::` and directly import every used cnetmod module.
+   - Use `std::expected`, registered errors (`backend/contracts/error_codes.yaml`), and cnetmod logger.
+   - Environment variables use `CNETBOOT_`.
+9. **Windows PowerShell 5.1**:
+   - Never use `&&` or `||` in PowerShell 5.1 commands; use `;` and check `$LASTEXITCODE`.
 
 ## Required workflow and gates
 
 1. Read these rules and current cnetmod instructions.
-2. Use CodeGraph before grep when `.codegraph/` exists.
-3. Inspect Git state and preserve user changes.
-4. Place changes in cnetmod, framework, module, or bootstrap according to ownership.
-5. Update interfaces, implementations, CMake, configuration, migrations, contracts, tests, and docs together.
-6. After a cnetmod revision change, prebuild/install cnetmod before building the backend.
-7. Run mandatory gates, complete builds, and tests. Do not commit failed builds.
-8. Run `git diff --check` and check for generated output, secrets, personal paths, non-English text, and vertical-domain material.
+2. Inspect Git state and preserve user changes.
+3. Place changes in cnetmod, framework, module, or bootstrap according to ownership.
+4. Update interfaces, implementations, CMake, configuration, migrations, contracts, tests, and docs together.
+5. After a cnetmod revision change, prebuild/install cnetmod before building the backend.
+6. Run mandatory gates, complete builds (**0 compiler warnings**), and full `ctest` suites. Do not commit failed builds.
+7. Run `git diff --check` and verify zero generated output, secrets, personal paths, non-English text, or vertical-domain material.
 
-`cnetboot_framework_layering_boundaries` must reject unregistered modules, non-English repository text, vertical vocabulary, misplaced DTOs/records, ambiguous services, leaked provider types, and missing required boundaries. `cnetboot_architecture_gate` remains an `ALL` target in local and GitHub Actions builds.
+`cnetboot_framework_layering_boundaries` rejects unregistered modules, non-English repository text, vertical vocabulary, misplaced DTOs/records, ambiguous services, leaked provider types, and missing required boundaries. `cnetboot_architecture_gate` remains an `ALL` target in local and GitHub Actions builds.
 
 Build cnetmod from bundled source without vcpkg, then consume its installed CMake package:
 
@@ -137,15 +222,23 @@ powershell -ExecutionPolicy Bypass -File script/windows_build.ps1 -Config Releas
 CNETBOOT_BUILD_TESTING=ON ./script/wsl_clang_build.sh Release
 ```
 
+For fast incremental iteration in WSL2 after initial configure:
+
+```bash
+cmake --build backend/build-clang -j8 && ctest --test-dir backend/build-clang --output-on-failure -j8
+```
+
 Install prefixes are `3rdparty/windows/` and `3rdparty/wsl-clang/`; build/install output is never committed. Real MySQL/Redis and tenant/security changes require real-service success, failure, timeout, concurrency, revocation, deletion, cross-tenant, and hierarchy tests. Report skipped tests explicitly.
 
 ## Pre-commit checklist
 
-- [ ] Current cnetmod instructions and relevant skills were read.
+- [ ] Current `3rdparty/cnetmod/AGENTS.md` and relevant skills were read.
 - [ ] cnetmod was prebuilt after revision changes.
-- [ ] Architecture gate passed.
-- [ ] Required Windows/WSL builds and CTest suites passed; skips are reported.
+- [ ] New endpoints use `api_router` or `resource_engine` and receive the global `openapi_builder`.
+- [ ] Shared `time`, `encoding`, `crypto`, and native `cnetmod` middleware were reused (no duplicated helpers).
+- [ ] Zero floating-point math in billing/money/gas paths.
+- [ ] Architecture gate passed (`cnetboot_framework_layering_boundaries`).
+- [ ] WSL2 Clang 23 build succeeded with **0 warnings** and full CTest passed; skips are reported.
 - [ ] `git diff --check` passed.
-- [ ] Repository-owned text is English-only and domain-neutral.
+- [ ] Repository-owned text is 100% English-only and domain-neutral.
 - [ ] No secrets, generated files, build output, or personal paths are staged.
-- [ ] Framework changes updated cnetmod skills and generated `AGENTS.md`.
