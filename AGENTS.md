@@ -53,6 +53,56 @@ Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap`
 - Services use domain names. `batch_service`, `common_service`, `base_service`, `manager_service`, and `helper_service` are forbidden.
 - Shared HTTP, time, crypto, encoding, security, observability, and SaaS spine facilities belong in `backend/framework/`.
 - `.cppm` exports interfaces; non-template implementation belongs in matching `.cpp` files.
+- **Two-target CMake split for fast incremental builds**: Every business module in `backend/modules/CMakeLists.txt` MUST be split into two targets — `cnetboot_<ctx>` (`domain/`, `dto/`, `mapper/`, `service/`) and `cnetboot_<ctx>_web` (`controller/`). Editing an HTTP route or controller must only recompile `cnetboot_<ctx>_web` and never rebuild the core business library.
+
+## SaaS Multi-Tenancy & Pyramid Hierarchy (Mandatory for New Business Modules)
+
+Every new business module MUST be designed for multi-tenant B2B SaaS with hierarchical organization trees from day one:
+
+1. **Tenant Isolation (Row-Level Security)**:
+   - Every tenant-owned entity must carry `tenant_id` and accept a verified `cnetboot::framework::saas::tenant_scope` (never trust a raw `tenant_id` from request JSON).
+   - Every query, update, delete, cache key, object-storage key, and `resource_engine` spec must scope by `tenant_id`. Cross-tenant lookups must return `404` / `403` without leaking record existence.
+2. **Intra-Tenant Pyramid Hierarchy (Department Tree & Data Scope)**:
+   - Business records that belong to organizational units (e.g., tickets, chats, assets, reports) must carry `dept_id` and `owner_user_id` (or `created_by`) in addition to `tenant_id`.
+   - Enforce hierarchical visibility via `cnetboot.framework.saas.access_scope` and RBAC `data_scope`:
+     - `all`: full tenant visibility (tenant admin);
+     - `dept_and_children`: current department plus entire subordinate pyramid subtree;
+     - `dept_only`: current department only;
+     - `self_only`: records owned by the caller only;
+     - `custom`: explicitly granted department IDs.
+   - Never assume a flat tenant where every user inside a tenant can see every other user's data.
+3. **Plan Entitlements, Feature Flags & Integer Gas Metering**:
+   - Gate premium or high-cost features (AI inference, fast mode, high concurrency, storage quotas) via `tenant_capsule` (`features`, `max_concurrent_streams`, `allow_thinking`, `allow_fast_mode`) and meter usage atomically through `gas_meter` / `redis_gas_bank` using **integer-only** minor units and basis points.
+4. **Tenant Lifecycle Compliance**:
+   - New persistent tables must participate in `tenant_lifecycle` (tenant suspension, data export, and compliant erasure/offboarding).
+
+## Middleware Onion Order (Do Not Reorder)
+
+The HTTP middleware chain in `bootstrap/platform_module.cpp` and `bootstrap/identity_module.cpp` relies on a strict outer-to-inner order:
+
+```text
+recover -> request_id -> tracing -> metrics -> access_log -> cors
+  -> tenant -> api_key_auth -> rate_limit -> idempotency -> body_limit
+  -> jwt_security (honors pre-bound current_user from api_key_auth)
+  -> authorization_middleware
+```
+
+- `cors` MUST run before authentication so browser `OPTIONS` preflight requests return `204` instead of `401`.
+- `tenant` and `api_key_auth` MUST run before `rate_limit`, `idempotency`, and `jwt_security` so quotas, idempotency keys, and principals are tenant-aware.
+
+## End-to-End Checklist: Adding a New Business Module or Feature
+
+1. **Domain & Persistence**: Define `CNETMOD_MODEL` records (`tenant_id`, `dept_id`, `owner_user_id`) in `modules/<ctx>/domain/*_record.cppm` and append `backend/migrations/V0xx__<name>.sql`.
+2. **Service**: Implement named use cases in `modules/<ctx>/service/` using `managed_repository<T>` (1st-class) or XML mappers (2nd-class) with `tenant_scope` and hierarchical `data_scope`.
+3. **Controller**: Expose endpoints in `modules/<ctx>/controller/` via `api_router` or `resource_engine`, attach `dto.validate(v)` for RFC 9457 validation, and accept the global `openapi_builder` singleton.
+4. **CMake & Bootstrap**: Register `cnetboot_<ctx>` + `cnetboot_<ctx>_web` in `backend/modules/CMakeLists.txt`; wire the Application module in `backend/bootstrap/` and pass the global `openapi_builder`.
+5. **Architecture Gate & Tests**: Add `<ctx>` to `allowed_modules` in `backend/testing/framework_layering_boundaries.cpp` (only for new bounded contexts), and add deterministic in-process E2E tests using `web::test_client` covering RBAC, RFC 9457 validation, cross-tenant RLS (`404`), and hierarchy boundaries.
+
+## Production Security, Idempotency & Portability Invariants
+
+- **Idempotency & concurrency**: All state-mutating payment, checkout, refund, webhook, and external-creation endpoints must support `Idempotency-Key` (`idempotency_middleware`) and use `distributed_lock_manager` where concurrent re-entry could double-charge or corrupt state.
+- **Zero secret leakage**: Never log tokens, API keys, webhook secrets, or passwords; never store plaintext third-party credentials in DB (use `secret_vault` AES-256-GCM or `CNETBOOT_` env vars).
+- **Portability**: Never hardcode personal machine paths in `CMakePresets.json`, scripts, tests, or docs.
 
 ## Canonical Web & Controller Patterns (Mandatory)
 
