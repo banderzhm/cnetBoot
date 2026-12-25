@@ -46,6 +46,8 @@ cnetboot_module(framework_infra
         outbox/mysql_outbox_store.cpp
         scheduler/job_scheduler.cpp
         saas/redis_gas_bank.cpp
+        saas/mysql_saas_store.cpp
+        storage/s3_object_storage.cpp
     MODULES
         audit/audit_log.cppm
         audit/audit_record.cppm
@@ -57,6 +59,9 @@ cnetboot_module(framework_infra
         outbox/mysql_outbox_store.cppm
         scheduler/job_scheduler.cppm
         saas/redis_gas_bank.cppm
+        saas/saas_records.cppm
+        saas/mysql_saas_store.cppm
+        storage/s3_object_storage.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)
 

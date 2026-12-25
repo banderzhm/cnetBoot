@@ -33,6 +33,7 @@ set(CNETBOOT_UNIT_TESTS
     framework_saas_platform_spine
     framework_saas_production_adapters
     framework_billing_clearinghouse
+    framework_production_wiring
     identity_sessions
     llm_provider_selection)
 foreach(name IN LISTS CNETBOOT_UNIT_TESTS)
@@ -79,6 +80,10 @@ target_link_libraries(cnetboot_framework_saas_production_adapters_test PRIVATE
 target_link_libraries(cnetboot_framework_billing_clearinghouse_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
     cnetboot::framework_web cnetboot::billing cnetboot::billing_web)
+target_link_libraries(cnetboot_framework_production_wiring_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_core
+    cnetboot::framework_infra cnetboot::framework_web
+    cnetboot::billing cnetboot::tenant cnetboot::tenant_web)
 
 add_executable(cnetboot_chat_mapper_registry_test chat_mapper_registry.cpp)
 target_link_libraries(cnetboot_chat_mapper_registry_test PRIVATE

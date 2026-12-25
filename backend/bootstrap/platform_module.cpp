@@ -37,6 +37,8 @@ import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.controller.api_key_auth_middleware;
+import cnetboot.tenant.controller.oidc_auth_routes;
 import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
@@ -342,15 +344,24 @@ auto platform_module::compose(
           .version = "1.0.0",
       });
   auto saas_drain = std::make_shared<cnetboot::framework::saas::drain_tracker>();
+  auto saas_api_keys = std::make_shared<cnetboot::tenant::api_key_store>();
+  auto saas_workspaces =
+      std::make_shared<cnetboot::framework::saas::workspace_directory>();
   cnetboot::tenant::declare_tenant_control_routes(
       context.routes,
       cnetboot::tenant::tenant_control_context{
           .capsules = saas_capsules,
-          .api_keys = std::make_shared<cnetboot::tenant::api_key_store>(),
+          .api_keys = saas_api_keys,
           .webhooks = std::make_shared<cnetboot::tenant::webhook_dispatcher>(
               cnetboot::tenant::webhook_transport{}),
-          .workspaces = std::make_shared<cnetboot::framework::saas::workspace_directory>(),
+          .workspaces = saas_workspaces,
           .jobs = std::make_shared<cnetboot::framework::saas::async_job_runner>(saas_drain.get()),
+          .openapi = saas_openapi,
+      });
+  cnetboot::tenant::declare_oidc_auth_routes(
+      context.routes,
+      cnetboot::tenant::oidc_auth_context{
+          .workspaces = saas_workspaces,
           .openapi = saas_openapi,
       });
 
@@ -383,6 +394,8 @@ auto platform_module::compose(
 
   context.middleware.push_back(
       cnetboot::framework::tenant::tenant_middleware(*tenant));
+  context.middleware.push_back(
+      cnetboot::tenant::api_key_auth_middleware(saas_api_keys));
   context.middleware.push_back(
       cnetboot::framework::web::distributed_rate_limit_middleware(*edge,
                                                                   rl_store));

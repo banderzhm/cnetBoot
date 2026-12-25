@@ -137,11 +137,17 @@ cnetboot_module(billing
         billing/service/payment_rail.cpp
         billing/service/payment_rails.cpp
         billing/service/settlement_engine.cpp
+        billing/service/mysql_billing_repository.cpp
     MODULES
         billing/domain/money_ledger.cppm
+        billing/domain/billing_records.cppm
         billing/service/payment_rail.cppm
         billing/service/payment_rails.cppm
         billing/service/settlement_engine.cppm
+        billing/service/mysql_billing_repository.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::orm
     DEPENDS
         cnetboot::framework_core)
 
@@ -167,10 +173,15 @@ cnetboot_module(tenant
 cnetboot_module(tenant_web
     SOURCES
         tenant/controller/tenant_control_routes.cpp
+        tenant/controller/api_key_auth_middleware.cpp
+        tenant/controller/oidc_auth_routes.cpp
     MODULES
         tenant/controller/tenant_control_routes.cppm
+        tenant/controller/api_key_auth_middleware.cppm
+        tenant/controller/oidc_auth_routes.cppm
     CNETMOD cnetmod::http
     DEPENDS
         cnetboot::tenant
+        cnetboot::security
         cnetboot::framework_core
         cnetboot::framework_web)

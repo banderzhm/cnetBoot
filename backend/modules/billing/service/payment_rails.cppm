@@ -10,27 +10,56 @@ import cnetboot.billing.service.payment_rail;
 export namespace cnetboot::billing {
 
 
+struct gateway_http_request
+{
+    std::string method;
+    std::string url;
+    header_table headers;
+    std::string body;
+};
+
+
+struct gateway_http_response
+{
+    int status_code{200};
+    std::string body;
+};
+
+
+using gateway_http_transport = std::function<
+    cnetmod::task<std::expected<gateway_http_response, std::string>>(
+        const gateway_http_request&)>;
+
+
 struct stripe_rail_config
 {
+    std::string api_key;
     std::string webhook_secret;
+    std::string api_base_url{"https://api.stripe.com/v1"};
     std::string checkout_base_url{"https://checkout.stripe.com/pay"};
     std::int64_t tolerance_seconds{300};
+    gateway_http_transport transport;
 };
 
 
 struct alipay_rail_config
 {
     std::string app_id;
+    std::string merchant_private_key_pem;
     std::string alipay_public_key_pem;
     std::string gateway_url{"https://openapi.alipay.com/gateway.do"};
+    gateway_http_transport transport;
 };
 
 
 struct wechat_pay_v3_config
 {
     std::string mch_id;
+    std::string app_id;
     std::string api_v3_key; ///< Must be 32 bytes for AEAD_AES_256_GCM.
+    std::string api_base_url{"https://api.mch.weixin.qq.com/v3"};
     std::string native_pay_prefix{"weixin://wxpay/bizpayurl?pr="};
+    gateway_http_transport transport;
 };
 
 

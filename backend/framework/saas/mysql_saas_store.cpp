@@ -1,0 +1,143 @@
+
+module cnetboot.framework.saas.mysql_store;
+
+import std;
+import cnetmod.application;
+import cnetmod.coro.task;
+import cnetmod.json;
+import cnetmod.orm;
+import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.gas_meter;
+import cnetboot.framework.saas.records;
+
+namespace cnetboot::framework::saas {
+namespace {
+
+[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+[[nodiscard]] auto parse_string_array(std::string_view raw) -> std::vector<std::string>
+{
+    std::vector<std::string> out;
+    if (raw.empty())
+        return out;
+    const auto doc = cnetmod::json::parse_document(raw);
+    if (!doc || !doc->is_array())
+        return out;
+    for (const auto& item : doc->get_array())
+        if (item.is_string())
+            out.push_back(item.get<std::string>());
+    return out;
+}
+
+[[nodiscard]] auto write_string_array(const std::vector<std::string>& items) -> std::string
+{
+    auto arr = cnetmod::json::array();
+    for (const auto& item : items)
+        arr.get_array().emplace_back(item);
+    return cnetmod::json::write_document(arr).value_or("[]");
+}
+
+[[nodiscard]] auto write_string_set(const std::set<std::string, std::less<>>& items) -> std::string
+{
+    auto arr = cnetmod::json::array();
+    for (const auto& item : items)
+        arr.get_array().emplace_back(item);
+    return cnetmod::json::write_document(arr).value_or("[]");
+}
+
+} // namespace
+
+mysql_tenant_capsule_sync::mysql_tenant_capsule_sync(
+    cnetmod::application::managed_repository<tenant_capsule_record> capsules,
+    tenant_capsule_store& store) noexcept
+    : capsules_{std::move(capsules)},
+      store_{&store}
+{
+}
+
+auto mysql_tenant_capsule_sync::sync_once()
+    -> cnetmod::task<std::expected<std::size_t, std::string>>
+{
+    cnetmod::orm::query_wrapper<tenant_capsule_record> query;
+    query.eq(&tenant_capsule_record::status, std::string{"active"});
+    const auto rows = co_await capsules_.list(query);
+    if (!rows.ok())
+        co_return std::unexpected{rows.error_msg};
+
+    for (const auto& row : rows.data)
+    {
+        tenant_capsule cap{
+            .tenant_id = row.tenant_id,
+            .plan = row.plan,
+            .version = static_cast<std::uint64_t>(row.version),
+            .allowed_models = parse_string_array(row.allowed_models_json),
+            .allow_thinking = row.allow_thinking != 0,
+            .allow_fast_mode = row.allow_fast_mode != 0,
+            .max_thinking_budget = row.max_thinking_budget,
+            .max_concurrent_streams = static_cast<std::uint32_t>(row.max_concurrent_streams),
+            .gas_exempt = row.gas_exempt != 0,
+            .byok_provider = row.byok_provider,
+        };
+        for (auto& feat : parse_string_array(row.features_json))
+            cap.features.insert(std::move(feat));
+        store_->put(std::move(cap));
+    }
+    co_return rows.data.size();
+}
+
+auto mysql_tenant_capsule_sync::save(const tenant_capsule& cap)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    const auto now = now_ms_clock();
+    tenant_capsule_record row{
+        .tenant_id = cap.tenant_id,
+        .plan = cap.plan,
+        .version = static_cast<std::int64_t>(cap.version),
+        .allowed_models_json = write_string_array(cap.allowed_models),
+        .allow_thinking = cap.allow_thinking ? 1 : 0,
+        .allow_fast_mode = cap.allow_fast_mode ? 1 : 0,
+        .max_thinking_budget = cap.max_thinking_budget,
+        .max_concurrent_streams = static_cast<std::int64_t>(cap.max_concurrent_streams),
+        .gas_exempt = cap.gas_exempt ? 1 : 0,
+        .byok_provider = cap.byok_provider,
+        .features_json = write_string_set(cap.features),
+        .status = "active",
+        .created_at = now,
+        .updated_at = now,
+    };
+
+    const auto res = co_await capsules_.save_or_update(row);
+    if (!res.ok())
+        co_return std::unexpected{res.error_msg};
+    co_return {};
+}
+
+mysql_gas_ledger_writer::mysql_gas_ledger_writer(
+    cnetmod::application::managed_repository<gas_ledger_record> ledger) noexcept
+    : ledger_{std::move(ledger)}
+{
+}
+
+auto mysql_gas_ledger_writer::append(const ledger_entry& entry)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    gas_ledger_record row{
+        .reservation_id = entry.reservation_id,
+        .tenant_id = entry.tenant_id,
+        .debit_account = entry.debit_account,
+        .credit_account = entry.credit_account,
+        .amount = entry.amount,
+        .reference = entry.reference,
+        .settled_at_ms = entry.settled_at_ms,
+    };
+    const auto saved = co_await ledger_.save(row);
+    if (!saved.ok())
+        co_return std::unexpected{saved.error_msg};
+    co_return {};
+}
+
+} // namespace cnetboot::framework::saas

@@ -287,6 +287,37 @@ stripe_payment_rail::stripe_payment_rail(stripe_rail_config config) noexcept
 auto stripe_payment_rail::create_checkout(const checkout_request& req)
     -> cnetmod::task<std::expected<checkout_session, std::string>>
 {
+    if (config_.transport)
+    {
+        const auto body = cnetmod::json::write_document(cnetmod::json::object({
+            {"invoice_id", req.invoice_id},
+            {"tenant_id", req.tenant_id},
+            {"amount_minor", req.amount.minor},
+            {"currency", req.amount.currency},
+            {"success_url", req.return_url},
+        })).value_or("{}");
+        const auto resp = co_await config_.transport(gateway_http_request{
+            .method = "POST",
+            .url = std::format("{}/checkout/sessions", config_.api_base_url),
+            .headers = {
+                {"Authorization", std::format("Bearer {}", config_.api_key)},
+                {"Idempotency-Key", req.idempotency_key},
+                {"Content-Type", "application/json"},
+            },
+            .body = body,
+        });
+        if (!resp || resp->status_code < 200 || resp->status_code >= 300)
+            co_return std::unexpected{resp ? resp->body : resp.error()};
+        const auto doc = cnetmod::json::parse_document(resp->body);
+        if (!doc || !doc->is_object())
+            co_return std::unexpected{"invalid stripe checkout response"};
+        co_return checkout_session{
+            .rail_name = "stripe",
+            .external_payment_id = cnetmod::json::value_or(*doc, "id", std::string{}),
+            .checkout_url = cnetmod::json::value_or(*doc, "url", std::string{}),
+        };
+    }
+
     const auto id = std::format("cs_live_{}_{}", req.invoice_id,
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     co_return checkout_session{
@@ -299,6 +330,34 @@ auto stripe_payment_rail::create_checkout(const checkout_request& req)
 auto stripe_payment_rail::create_refund(const refund_command& cmd)
     -> cnetmod::task<std::expected<refund_receipt, std::string>>
 {
+    if (config_.transport)
+    {
+        const auto body = cnetmod::json::write_document(cnetmod::json::object({
+            {"payment_intent", cmd.external_payment_id},
+            {"amount", cmd.amount.minor},
+            {"reason", cmd.reason},
+        })).value_or("{}");
+        const auto resp = co_await config_.transport(gateway_http_request{
+            .method = "POST",
+            .url = std::format("{}/refunds", config_.api_base_url),
+            .headers = {
+                {"Authorization", std::format("Bearer {}", config_.api_key)},
+                {"Idempotency-Key", cmd.idempotency_key},
+                {"Content-Type", "application/json"},
+            },
+            .body = body,
+        });
+        if (!resp || resp->status_code < 200 || resp->status_code >= 300)
+            co_return std::unexpected{resp ? resp->body : resp.error()};
+        const auto doc = cnetmod::json::parse_document(resp->body);
+        if (!doc || !doc->is_object())
+            co_return std::unexpected{"invalid stripe refund response"};
+        co_return refund_receipt{
+            .external_refund_id = cnetmod::json::value_or(*doc, "id", std::string{}),
+            .settled_immediately = cnetmod::json::value_or(*doc, "status", std::string{}) == "succeeded",
+        };
+    }
+
     co_return refund_receipt{
         .external_refund_id = std::format("re_{}_{}", cmd.refund_id,
             sequence_.fetch_add(1, std::memory_order_relaxed) + 1),
@@ -470,6 +529,37 @@ wechat_pay_v3_rail::wechat_pay_v3_rail(wechat_pay_v3_config config) noexcept
 auto wechat_pay_v3_rail::create_checkout(const checkout_request& req)
     -> cnetmod::task<std::expected<checkout_session, std::string>>
 {
+    if (config_.transport)
+    {
+        const auto body = cnetmod::json::write_document(cnetmod::json::object({
+            {"appid", config_.app_id},
+            {"mchid", config_.mch_id},
+            {"description", req.description},
+            {"out_trade_no", req.invoice_id},
+            {"notify_url", req.notify_url},
+            {"amount", cnetmod::json::object({
+                {"total", req.amount.minor},
+                {"currency", req.amount.currency},
+            })},
+        })).value_or("{}");
+        const auto resp = co_await config_.transport(gateway_http_request{
+            .method = "POST",
+            .url = std::format("{}/pay/transactions/native", config_.api_base_url),
+            .headers = {{"Content-Type", "application/json"}},
+            .body = body,
+        });
+        if (!resp || resp->status_code < 200 || resp->status_code >= 300)
+            co_return std::unexpected{resp ? resp->body : resp.error()};
+        const auto doc = cnetmod::json::parse_document(resp->body);
+        if (!doc || !doc->is_object())
+            co_return std::unexpected{"invalid wechat pay checkout response"};
+        co_return checkout_session{
+            .rail_name = "wechat_pay",
+            .external_payment_id = req.invoice_id,
+            .qr_code_url = cnetmod::json::value_or(*doc, "code_url", std::string{}),
+        };
+    }
+
     const auto prepay_id = std::format("wx_{}_{}", req.invoice_id,
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     co_return checkout_session{

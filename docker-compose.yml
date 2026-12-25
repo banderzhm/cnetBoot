@@ -1,37 +1,49 @@
-# Local development infrastructure for cnetBoot (MySQL 8 + Redis 7).
 services:
   mysql:
-    image: mysql:8.0
-    restart: unless-stopped
+    image: mysql:8.4
     environment:
-      MYSQL_ROOT_PASSWORD: ${CNETBOOT_MYSQL_ROOT_PASSWORD:-cnetboot_root}
+      MYSQL_ROOT_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
       MYSQL_DATABASE: cnetboot
-      MYSQL_USER: cnetboot
-      MYSQL_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
     ports:
       - "3306:3306"
-    volumes:
-      - cnetboot_mysql_data:/var/lib/mysql
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "cnetboot", "-p${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}"]
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}"]
       interval: 5s
-      timeout: 3s
-      retries: 15
+      timeout: 5s
+      retries: 20
 
   redis:
     image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6379:6379"
-    volumes:
-      - cnetboot_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
 
-volumes:
-  cnetboot_mysql_data:
-  cnetboot_redis_data:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${CNETBOOT_S3_ACCESS_KEY:-cnetboot}
+      MINIO_ROOT_PASSWORD: ${CNETBOOT_S3_SECRET_KEY:-cnetboot_minio_secret}
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+
+  cnetboot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      CNETBOOT_JWT_SECRET: ${CNETBOOT_JWT_SECRET:-replace-with-32-byte-production-secret}
+      CNETBOOT_DATABASE_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
+    ports:
+      - "8080:8080"
+      - "8081:8081"
