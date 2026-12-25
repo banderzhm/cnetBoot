@@ -49,6 +49,7 @@ import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.ts_sdk_emitter;
 import cnetboot.framework.security.permission_sync;
 import cnetboot.framework.sql_debug;
+import cnetboot.framework.web.trace_debug;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -440,6 +441,13 @@ auto platform_module::compose(
         co_return;
       });
 
+  const auto *trace_debug_env = std::getenv("CNETBOOT_TRACE_DEBUG");
+  const bool trace_debug_enabled =
+      context.components
+          .get<cnetmod::application::options_monitor<platform_options>>("platform")
+          .current()->trace_debug_log ||
+      (trace_debug_env != nullptr && std::string_view{trace_debug_env} == "1");
+
   // Native cnetmod production edge & observability pipeline (outer -> inner):
   // recover -> request_id -> W3C tracing -> Prometheus metrics -> access_log -> CORS
   context.middleware.push_back(cnetmod::recover());
@@ -458,7 +466,14 @@ auto platform_module::compose(
     context.middleware.push_back(std::move(trace_mw));
   }
   context.middleware.push_back(cnetmod::metrics_middleware(*metrics));
-  context.middleware.push_back(cnetmod::access_log());
+  context.middleware.push_back(cnetmod::access_log({
+      .lv = trace_debug_enabled ? logger::level::info : logger::level::info,
+      .format = trace_debug_enabled ? cnetmod::access_log_format::http
+                                    : cnetmod::access_log_format::brief,
+      .dump = trace_debug_enabled ? cnetmod::access_log_dump::always
+                                  : cnetmod::access_log_dump::error_only,
+      .redact_sensitive_headers = true,
+  }));
   context.middleware.push_back(cnetmod::cors({
       .allow_origins = {"*"},
       .allow_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
@@ -473,6 +488,8 @@ auto platform_module::compose(
       cnetboot::framework::tenant::tenant_middleware(*tenant));
   context.middleware.push_back(
       cnetboot::tenant::api_key_auth_middleware(saas_api_keys));
+  context.middleware.push_back(
+      cnetboot::framework::web::trace_debug_middleware(trace_debug_enabled));
   context.middleware.push_back(
       cnetboot::framework::web::distributed_rate_limit_middleware(*edge,
                                                                   rl_store));

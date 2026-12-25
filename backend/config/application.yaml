@@ -76,6 +76,10 @@ platform:
   # to print executable SQL statements in the console for local troubleshooting.
   sql_debug_log: false
   slow_query_threshold_ms: 200
+  # Set trace_debug_log: true (or env CNETBOOT_TRACE_DEBUG=1) to emit correlated
+  # [TRACE] lines (W3C trace_id, span_id, X-Request-ID, tenant, user, elapsed_us)
+  # and full redacted HTTP access dumps for local testing.
+  trace_debug_log: false
 
 migration:
   enabled: true

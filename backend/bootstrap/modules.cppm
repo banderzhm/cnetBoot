@@ -28,6 +28,7 @@ struct platform_options
     std::string mapper_directory{"mapper"};
     bool sql_debug_log{false};
     std::int64_t slow_query_threshold_ms{200};
+    bool trace_debug_log{false};
 };
 
 

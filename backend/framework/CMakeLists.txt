@@ -121,6 +121,7 @@ cnetboot_module(security
         security/permission_sync.cppm
         security/request_identity.cppm
         security/secret_vault.cppm
+        web/trace_debug.cppm
     CNETMOD
         cnetmod::application
         cnetmod::http

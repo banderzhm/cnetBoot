@@ -23,6 +23,7 @@ import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
 import cnetboot.framework.web.test_client;
+import cnetboot.framework.web.trace_debug;
 import cnetboot.framework.web.ts_sdk_emitter;
 import cnetboot.framework.web.validation;
 import cnetboot.framework.security.permission_sync;
@@ -645,23 +646,49 @@ void check_in_process_e2e_pipeline(checklist& expect)
     std::vector<cnetmod::http::middleware_fn> chain;
     chain.push_back(cnetmod::recover());
     chain.push_back(cnetmod::request_id());
+    if (auto trace_mw = cnetmod::http::tracing::tracing_middleware({
+            .emit_response_traceparent = true,
+            .on_end = [](const cnetmod::http::tracing::completed_span&) {},
+        }))
+    {
+        chain.push_back(std::move(trace_mw));
+    }
     chain.push_back(cnetmod::metrics_middleware(metrics));
     chain.push_back(cnetmod::cors({
         .allow_origins = {"https://app.cnetboot.dev"},
         .allow_headers = {"Content-Type", "X-Tenant-Id"},
     }));
     chain.push_back(cnetboot::framework::tenant::tenant_middleware(tenant_opts));
+    chain.push_back(web::trace_debug_middleware(false));
 
     web::test_client client{routes, std::move(chain)};
 
-    // 1. CORS preflight + X-Request-ID propagation through native cnetmod middleware
+    // 1. CORS preflight + X-Request-ID + W3C traceparent propagation through native cnetmod middleware
     const auto preflight = client.options("/api/v1/demo/flags",
         {{"Origin", "https://app.cnetboot.dev"},
          {"Access-Control-Request-Method", "POST"}});
     expect.check(preflight.status == 204 &&
             !preflight.header("X-Request-ID").empty() &&
+            preflight.header("traceparent").starts_with("00-") &&
             preflight.header("Access-Control-Allow-Origin") == "https://app.cnetboot.dev",
-        "in-process test_client executes native cnetmod CORS + X-Request-ID middleware");
+        "in-process test_client executes native cnetmod CORS + X-Request-ID + W3C traceparent");
+
+    const auto sample_line = web::format_trace_line(
+        {.trace_id = "0123456789abcdef0123456789abcdef",
+         .span_id = "0123456789abcdef",
+         .request_id = "req-42",
+         .tenant_id = "tenant-a",
+         .user_id = 7,
+         .method = "POST",
+         .path = "/api/v1/demo/flags"},
+        200, 1234);
+    expect.check(sample_line.contains("[TRACE]") &&
+            sample_line.contains("trace_id=0123456789abcdef0123456789abcdef") &&
+            sample_line.contains("req_id=req-42") &&
+            sample_line.contains("tenant=tenant-a") &&
+            sample_line.contains("user=7") &&
+            sample_line.contains("elapsed_us=1234"),
+        "trace_debug formats correlated canonical trace line");
 
     // 2. Compile-time validate(dto, v) + RFC 9457 Problem Details
     const auto bad_signup = client.post_json("/api/v1/demo/signup",
