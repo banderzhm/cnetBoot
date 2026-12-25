@@ -84,7 +84,8 @@ void declare_auth_handlers(cnetmod::http::router& routes,
          .operation_id = "authLogin",
          .tag = "auth",
          .is_anonymous = true,
-         .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login)},
+         .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login),
+         .repeat_submit_seconds = 3},
         [deps](cnetmod::http::request_context& req) { return handle_login(req, *deps); });
 
     api.post_json(

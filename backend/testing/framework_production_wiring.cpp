@@ -795,13 +795,20 @@ void check_in_process_e2e_pipeline(checklist& expect)
         const auto payload_a = cnetmod::json::object({{"item", "gpu-cluster"}, {"qty", 1}});
         const auto payload_b = cnetmod::json::object({{"item", "gpu-cluster"}, {"qty", 2}});
 
-        // Repeat submit without Idempotency-Key: same body blocked with 409, different body passes
-        const auto sub1 = idem_client.post_json("/api/v1/demo/submit", payload_a);
-        const auto sub2 = idem_client.post_json("/api/v1/demo/submit", payload_a);
-        const auto sub3 = idem_client.post_json("/api/v1/demo/submit", payload_b);
+        // Repeat submit without Idempotency-Key: same anonymous client blocked with 409,
+        // distinct anonymous client (different User-Agent) is isolated and allowed,
+        // and distinct payload from same client passes.
+        const auto sub1 = idem_client.post_json("/api/v1/demo/submit", payload_a,
+            {{"User-Agent", "BrowserA"}});
+        const auto sub2 = idem_client.post_json("/api/v1/demo/submit", payload_a,
+            {{"User-Agent", "BrowserA"}});
+        const auto sub_other_anon = idem_client.post_json("/api/v1/demo/submit", payload_a,
+            {{"User-Agent", "BrowserB"}});
+        const auto sub3 = idem_client.post_json("/api/v1/demo/submit", payload_b,
+            {{"User-Agent", "BrowserA"}});
         expect.check(sub1.status == 200 && sub2.status == 409 &&
-                sub3.status == 200 && repeat_hits == 2,
-            "repeat_submit_seconds blocks duplicate payload submission with 409 while allowing distinct payloads");
+                sub_other_anon.status == 200 && sub3.status == 200 && repeat_hits == 3,
+            "repeat_submit_seconds blocks anonymous double-click with 409 without blocking other anonymous clients");
 
         // Explicit Idempotency-Key: missing key -> 400, first call -> 200, second call -> replayed 200
         const auto pay_no_key = idem_client.post_json("/api/v1/demo/pay", payload_a);
