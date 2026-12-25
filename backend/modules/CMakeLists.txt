@@ -65,22 +65,29 @@ cnetboot_module(system_web
 cnetboot_module(ai
     SOURCES
         ai/service/model/composed_llm_service.cpp
-        ai/controller/llm_routes.cpp
         ai/service/llm_catalog.cpp
         ai/service/llm_service.cpp
     MODULES
         ai/service/model/composed_llm_service.cppm
         ai/domain/llm_contract.cppm
-        ai/controller/llm_routes.cppm
         ai/service/llm_catalog.cppm
         ai/service/llm_service.cppm
     CNETMOD
         cnetmod::application
-        cnetmod::http
         cnetmod::openai
     DEPENDS
         cnetboot::framework_core
-        cnetboot::framework_infra
+        cnetboot::framework_infra)
+
+cnetboot_module(ai_web
+    SOURCES
+        ai/controller/llm_routes.cpp
+    MODULES
+        ai/controller/llm_routes.cppm
+    CNETMOD cnetmod::http
+    DEPENDS
+        cnetboot::ai
+        cnetboot::framework_core
         cnetboot::framework_web)
 
 cnetboot_module(chat

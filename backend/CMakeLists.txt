@@ -35,6 +35,7 @@ target_link_libraries(cnetboot_server PRIVATE
     cnetboot::system
     cnetboot::system_web
     cnetboot::ai
+    cnetboot::ai_web
     cnetboot::chat
     cnetboot::chat_web)
 
@@ -43,17 +44,30 @@ file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 configure_file(modules/chat/mapper/ChatMapper.xml mapper/ChatMapper.xml COPYONLY)
 
+option(CNETBOOT_RUN_ARCHITECTURE_GATE
+    "Run architecture layering gate automatically on default ALL builds" ON)
+
 add_executable(cnetboot_framework_layering_boundaries_test
     testing/framework_layering_boundaries.cpp)
 target_link_libraries(cnetboot_framework_layering_boundaries_test PRIVATE
     cnetmod::runtime)
-add_custom_target(cnetboot_architecture_gate ALL
-    COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
-    DEPENDS cnetboot_framework_layering_boundaries_test
-    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    COMMENT "Running mandatory cnetBoot architecture gate"
-    VERBATIM
-    USES_TERMINAL)
+if(CNETBOOT_RUN_ARCHITECTURE_GATE)
+    add_custom_target(cnetboot_architecture_gate ALL
+        COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
+        DEPENDS cnetboot_framework_layering_boundaries_test
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Running mandatory cnetBoot architecture gate"
+        VERBATIM
+        USES_TERMINAL)
+else()
+    add_custom_target(cnetboot_architecture_gate
+        COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
+        DEPENDS cnetboot_framework_layering_boundaries_test
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Running cnetBoot architecture gate"
+        VERBATIM
+        USES_TERMINAL)
+endif()
 
 if(BUILD_TESTING)
     add_subdirectory(testing)

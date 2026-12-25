@@ -7,6 +7,17 @@ set(CMAKE_CXX_SCAN_FOR_MODULES ON)
 
 option(CNETBOOT_USE_REDUCED_BMI
     "Enable Clang -fmodules-reduced-bmi to reduce downstream module rebuilds" ON)
+option(CNETBOOT_SHARED_WEB
+    "Build *_web controller modules as shared libraries on Unix for faster incremental HTTP route rebuilds" OFF)
+
+if(CNETBOOT_SHARED_WEB AND UNIX)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    if(APPLE)
+        set(CMAKE_BUILD_RPATH "@loader_path")
+    else()
+        set(CMAKE_BUILD_RPATH "$ORIGIN")
+    endif()
+endif()
 
 if(MSVC)
     # cnetmod's ORM reflection macros require the conforming preprocessor.
@@ -49,7 +60,11 @@ endif()
 function(cnetboot_module name)
     cmake_parse_arguments(ARG "" "" "SOURCES;MODULES;CNETMOD;DEPENDS" ${ARGN})
     set(target "cnetboot_${name}")
-    add_library(${target} STATIC ${ARG_SOURCES})
+    set(_lib_type STATIC)
+    if(CNETBOOT_SHARED_WEB AND UNIX AND name MATCHES "_web$")
+        set(_lib_type SHARED)
+    endif()
+    add_library(${target} ${_lib_type} ${ARG_SOURCES})
     add_library(cnetboot::${name} ALIAS ${target})
     if(ARG_MODULES)
         target_sources(${target} PUBLIC

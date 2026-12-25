@@ -41,7 +41,7 @@ target_link_libraries(cnetboot_framework_error_contract_test PRIVATE
     cnetmod::runtime cnetmod::application cnetboot::framework_core)
 target_link_libraries(cnetboot_framework_pagination_test PRIVATE cnetboot::framework_core)
 target_link_libraries(cnetboot_framework_route_contract_test PRIVATE
-    cnetmod::runtime cnetmod::http cnetboot::system_web cnetboot::ai cnetboot::chat_web)
+    cnetmod::runtime cnetmod::http cnetboot::system_web cnetboot::ai cnetboot::ai_web cnetboot::chat_web)
 target_link_libraries(cnetboot_framework_jwt_test PRIVATE cnetmod::runtime)
 target_link_libraries(cnetboot_framework_sse_frames_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_web)
