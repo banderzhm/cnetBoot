@@ -37,6 +37,8 @@ struct api_route_spec
     std::string permission;   ///< Non-empty attaches RBAC required_permissions + OpenAPI x-permission.
     bool is_anonymous{false}; ///< True attaches allow_anonymous + OpenAPI requires_auth=false.
     int success_status{200};
+    /// Optional explicit endpoint_metadata override (e.g. rate-limited or optional-auth routes).
+    std::optional<cnetmod::http::endpoint_metadata> metadata{};
 };
 
 
@@ -50,6 +52,26 @@ public:
           openapi_{std::move(openapi)},
           capsules_{std::move(capsules)}
     {
+    }
+
+    /// Adapts a coroutine returning task<api_result> into a standard HTTP handler.
+    template <typename Handler>
+    [[nodiscard]] static auto adapt_json(Handler&& handler)
+    {
+        return [fn = std::forward<Handler>(handler)](
+                   cnetmod::http::request_context& req) -> cnetmod::task<void>
+        {
+            respond_expected(req, co_await fn(req));
+        };
+    }
+
+    /// Writes an api_result directly to the HTTP response.
+    static void respond_expected(cnetmod::http::request_context& req, api_result result)
+    {
+        if (!result)
+            respond_error(req, result.error());
+        else
+            respond_document(req, std::move(*result));
     }
 
     /// Registers a typed tenant-scoped POST endpoint with automatic JSON body decoding.
@@ -134,7 +156,83 @@ public:
         return *this;
     }
 
-    /// Escape hatch for raw GET handlers (e.g. /openapi.json or SSE) with unified OpenAPI+RBAC.
+    /// Registers a request-scoped GET endpoint returning task<api_result>.
+    template <typename Handler>
+    auto get_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi("GET", spec);
+        routes_->get(spec.path, adapt_json(std::forward<Handler>(handler)),
+            build_metadata(spec));
+        return *this;
+    }
+
+    /// Registers a request-scoped POST endpoint with automatic JSON body decoding.
+    template <typename BodyDto, typename Handler>
+    auto post_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi("POST", spec);
+        routes_->post(
+            spec.path,
+            [fn = std::forward<Handler>(handler)](
+                cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                const auto body = cnetmod::json::parse_lenient<BodyDto>(
+                    co_await req.read_full_body());
+                if (!body)
+                {
+                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
+                    co_return;
+                }
+                respond_expected(req, co_await fn(req, *body));
+            },
+            build_metadata(spec));
+        return *this;
+    }
+
+    /// Registers a request-scoped POST endpoint without body decoding returning task<api_result>.
+    template <typename Handler>
+    auto post_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi("POST", spec);
+        routes_->post(spec.path, adapt_json(std::forward<Handler>(handler)),
+            build_metadata(spec));
+        return *this;
+    }
+
+    /// Registers a request-scoped PATCH endpoint with automatic JSON body decoding.
+    template <typename BodyDto, typename Handler>
+    auto patch_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi("PATCH", spec);
+        routes_->patch(
+            spec.path,
+            [fn = std::forward<Handler>(handler)](
+                cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                const auto body = cnetmod::json::parse_lenient<BodyDto>(
+                    co_await req.read_full_body());
+                if (!body)
+                {
+                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
+                    co_return;
+                }
+                respond_expected(req, co_await fn(req, *body));
+            },
+            build_metadata(spec));
+        return *this;
+    }
+
+    /// Registers a request-scoped DELETE endpoint returning task<api_result>.
+    template <typename Handler>
+    auto del_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi("DELETE", spec);
+        routes_->del(spec.path, adapt_json(std::forward<Handler>(handler)),
+            build_metadata(spec));
+        return *this;
+    }
+
+    /// Escape hatch for raw GET handlers (e.g. /openapi.json or custom middleware wrappers).
     template <typename Handler>
     auto raw_get(api_route_spec spec, Handler&& handler) -> api_router&
     {
@@ -143,7 +241,7 @@ public:
         return *this;
     }
 
-    /// Escape hatch for raw POST handlers (e.g. signed payment webhooks) with unified OpenAPI+RBAC.
+    /// Escape hatch for raw POST handlers (e.g. signed payment webhooks or SSE streams).
     template <typename Handler>
     auto raw_post(api_route_spec spec, Handler&& handler) -> api_router&
     {
@@ -179,6 +277,8 @@ private:
     [[nodiscard]] static auto build_metadata(const api_route_spec& spec)
         -> cnetmod::http::endpoint_metadata
     {
+        if (spec.metadata)
+            return *spec.metadata;
         if (spec.is_anonymous)
             return anonymous();
         if (!spec.permission.empty())
@@ -217,14 +317,6 @@ private:
                 *capsules, tenant_id))
             return std::move(*issued);
         return std::unexpected{cnetboot::framework::error::error_code::tenant_invalid};
-    }
-
-    static void respond_expected(cnetmod::http::request_context& req, api_result result)
-    {
-        if (!result)
-            respond_error(req, result.error());
-        else
-            respond_document(req, std::move(*result));
     }
 
     cnetmod::http::router* routes_;
