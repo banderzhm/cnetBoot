@@ -17,6 +17,14 @@ struct idempotent_policy
     bool required{false};
 };
 
+/// Automatic payload-fingerprint anti-duplicate submission policy (no client key needed).
+/// Blocks accidental double-clicks and concurrent re-entry with identical payload within
+/// `window_seconds` by returning 409 REQUEST.IDEMPOTENCY_CONFLICT.
+struct repeat_submit_policy
+{
+    std::int64_t window_seconds{5};
+};
+
 struct idempotency_options
 {
     bool enabled{true};
@@ -119,6 +127,10 @@ private:
     cnetmod::http::endpoint_metadata metadata,
     std::int64_t ttl_seconds = 86400,
     bool required = false) -> cnetmod::http::endpoint_metadata;
+
+[[nodiscard]] auto with_repeat_submit(
+    cnetmod::http::endpoint_metadata metadata,
+    std::int64_t window_seconds = 5) -> cnetmod::http::endpoint_metadata;
 
 [[nodiscard]] auto idempotency_middleware(
     std::shared_ptr<idempotency_store> store,

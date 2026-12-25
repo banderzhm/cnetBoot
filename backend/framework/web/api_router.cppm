@@ -18,6 +18,7 @@ import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
+import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
 import cnetboot.framework.web.route_handler;
@@ -62,6 +63,11 @@ struct api_route_spec
     int success_status{200};
     /// Optional explicit endpoint_metadata override (e.g. rate-limited or optional-auth routes).
     std::optional<cnetmod::http::endpoint_metadata> metadata{};
+    /// When > 0, attaches automatic payload-fingerprint anti-repeat-submit protection (409 on duplicate).
+    std::int64_t repeat_submit_seconds{0};
+    /// When > 0, attaches explicit Idempotency-Key protection with completed-response replay.
+    std::int64_t idempotency_ttl_seconds{0};
+    bool require_idempotency_key{false};
 };
 
 class api_router
@@ -440,14 +446,25 @@ private:
     [[nodiscard]] static auto build_metadata(const api_route_spec& spec)
         -> cnetmod::http::endpoint_metadata
     {
+        cnetmod::http::endpoint_metadata meta;
         if (spec.metadata)
-            return *spec.metadata;
-        if (spec.is_anonymous)
-            return anonymous();
-        if (!spec.permission.empty())
-            return cnetmod::http::endpoint_metadata{
+            meta = *spec.metadata;
+        else if (spec.is_anonymous)
+            meta = anonymous();
+        else if (!spec.permission.empty())
+            meta = cnetmod::http::endpoint_metadata{
                 cnetmod::http::required_permissions{.all_of = {spec.permission}}};
-        return {};
+
+        if (spec.repeat_submit_seconds > 0)
+            meta = with_repeat_submit(std::move(meta), spec.repeat_submit_seconds);
+        if (spec.idempotency_ttl_seconds > 0 || spec.require_idempotency_key)
+        {
+            const auto ttl = spec.idempotency_ttl_seconds > 0
+                ? spec.idempotency_ttl_seconds
+                : 86400;
+            meta = with_idempotency(std::move(meta), ttl, spec.require_idempotency_key);
+        }
+        return meta;
     }
 
     template <typename ReqDto, typename RespDto>

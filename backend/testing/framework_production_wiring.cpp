@@ -20,6 +20,7 @@ import cnetboot.framework.storage.path_guard;
 import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.api_router;
+import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
@@ -756,6 +757,64 @@ void check_in_process_e2e_pipeline(checklist& expect)
             metrics_resp.body.contains("http_requests_total") &&
             metrics.requests_total.load() >= 4,
         "native cnetmod metrics_middleware & /metrics handler record live requests");
+
+    // 5. Anti-duplicate submission (automatic fingerprint 409) & explicit Idempotency-Key replay
+    {
+        cnetmod::http::router idem_routes;
+        web::api_router idem_api{idem_routes};
+        int repeat_hits = 0;
+        int idem_hits = 0;
+
+        idem_api.post_json(
+            {.path = "/api/v1/demo/submit",
+             .is_anonymous = true,
+             .repeat_submit_seconds = 10},
+            [&repeat_hits](cnetmod::http::request_context&) -> cnetmod::task<web::api_result>
+            {
+                ++repeat_hits;
+                co_return cnetmod::json::object({{"count", repeat_hits}});
+            });
+
+        idem_api.post_json(
+            {.path = "/api/v1/demo/pay",
+             .is_anonymous = true,
+             .idempotency_ttl_seconds = 60,
+             .require_idempotency_key = true},
+            [&idem_hits](cnetmod::http::request_context&) -> cnetmod::task<web::api_result>
+            {
+                ++idem_hits;
+                co_return cnetmod::json::object({{"chargeSeq", idem_hits}});
+            });
+
+        auto idem_store = std::make_shared<web::in_memory_idempotency_store>();
+        std::vector<cnetmod::http::middleware_fn> idem_chain;
+        idem_chain.push_back(cnetboot::framework::tenant::tenant_middleware(tenant_opts));
+        idem_chain.push_back(web::idempotency_middleware(idem_store));
+        web::test_client idem_client{idem_routes, std::move(idem_chain)};
+
+        const auto payload_a = cnetmod::json::object({{"item", "gpu-cluster"}, {"qty", 1}});
+        const auto payload_b = cnetmod::json::object({{"item", "gpu-cluster"}, {"qty", 2}});
+
+        // Repeat submit without Idempotency-Key: same body blocked with 409, different body passes
+        const auto sub1 = idem_client.post_json("/api/v1/demo/submit", payload_a);
+        const auto sub2 = idem_client.post_json("/api/v1/demo/submit", payload_a);
+        const auto sub3 = idem_client.post_json("/api/v1/demo/submit", payload_b);
+        expect.check(sub1.status == 200 && sub2.status == 409 &&
+                sub3.status == 200 && repeat_hits == 2,
+            "repeat_submit_seconds blocks duplicate payload submission with 409 while allowing distinct payloads");
+
+        // Explicit Idempotency-Key: missing key -> 400, first call -> 200, second call -> replayed 200
+        const auto pay_no_key = idem_client.post_json("/api/v1/demo/pay", payload_a);
+        const auto pay1 = idem_client.post_json("/api/v1/demo/pay", payload_a,
+            {{"Idempotency-Key", "pay-key-001"}});
+        const auto pay2 = idem_client.post_json("/api/v1/demo/pay", payload_a,
+            {{"Idempotency-Key", "pay-key-001"}});
+        expect.check(pay_no_key.status == 400 &&
+                pay1.status == 200 && pay1.header("X-Idempotent-Replayed") == "false" &&
+                pay2.status == 200 && pay2.header("X-Idempotent-Replayed") == "true" &&
+                pay1.body == pay2.body && idem_hits == 1,
+            "require_idempotency_key enforces header and replays cached response without re-executing handler");
+    }
 }
 
 struct pyramid_order_spec

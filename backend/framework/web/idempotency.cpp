@@ -4,7 +4,9 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 import cnetmod.protocol.redis;
+import cnetboot.framework.crypto;
 import cnetboot.framework.error;
+import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
 
 namespace cnetboot::framework::web {
@@ -187,6 +189,15 @@ auto with_idempotency(
     return metadata;
 }
 
+auto with_repeat_submit(
+    cnetmod::http::endpoint_metadata metadata,
+    std::int64_t window_seconds) -> cnetmod::http::endpoint_metadata
+{
+    metadata.add(repeat_submit_policy{
+        .window_seconds = window_seconds > 0 ? window_seconds : 5});
+    return metadata;
+}
+
 auto idempotency_middleware(
     std::shared_ptr<idempotency_store> store,
     idempotency_options options) -> cnetmod::http::middleware_fn
@@ -204,13 +215,78 @@ auto idempotency_middleware(
         const auto* policy = endpoint == nullptr
             ? nullptr
             : endpoint->metadata.find<idempotent_policy>();
-        if (policy == nullptr)
+        const auto* repeat_policy = endpoint == nullptr
+            ? nullptr
+            : endpoint->metadata.find<repeat_submit_policy>();
+        if (policy == nullptr && repeat_policy == nullptr)
         {
             co_await next();
             co_return;
         }
 
+        const auto tenant = cnetboot::framework::tenant::current_tenant(request);
+        const auto auth_header = request.get_header("Authorization");
+        const auto api_key_header = request.get_header("X-API-Key");
+        const auto actor_hash = !auth_header.empty()
+            ? cnetboot::framework::crypto::sha256_hex(auth_header).substr(0, 16)
+            : (!api_key_header.empty()
+                ? cnetboot::framework::crypto::sha256_hex(api_key_header).substr(0, 16)
+                : std::string{"anon"});
+
         const auto raw_key = request.get_header(opts.header_name);
+
+        // Mode A: Automatic payload-fingerprint anti-repeat-submit (no client key required)
+        if (raw_key.empty() && repeat_policy != nullptr &&
+            (policy == nullptr || !policy->required))
+        {
+            const auto body = co_await request.read_full_body();
+            const auto fp = cnetboot::framework::crypto::sha256_hex(body);
+            const auto scope_key = std::format("cnetboot:repeat:{}:{}:{}:{}:{}",
+                tenant.empty() ? "default" : tenant, actor_hash,
+                request.method(), request.path(), fp);
+
+            const auto window = std::chrono::seconds{
+                repeat_policy->window_seconds > 0 ? repeat_policy->window_seconds : 5};
+            const auto claimed = co_await store->claim(scope_key, window);
+            if (!claimed)
+            {
+                respond_error(request,
+                    cnetboot::framework::error::error_code::upstream_unavailable);
+                co_return;
+            }
+            if (claimed->state != idempotency_claim_state::acquired)
+            {
+                respond_error(request,
+                    cnetboot::framework::error::error_code::request_idempotency_conflict,
+                    "Duplicate submission detected; please wait before retrying");
+                co_return;
+            }
+
+            std::exception_ptr captured;
+            try
+            {
+                co_await next();
+            }
+            catch (...)
+            {
+                captured = std::current_exception();
+            }
+            if (captured)
+            {
+                co_await store->abandon(scope_key);
+                std::rethrow_exception(captured);
+            }
+            if (request.resp().status_code() >= 500)
+                co_await store->abandon(scope_key);
+            co_return;
+        }
+
+        // Mode B: Explicit Idempotency-Key (conflict on concurrent in-flight, replay on completed)
+        if (policy == nullptr)
+        {
+            co_await next();
+            co_return;
+        }
         if (raw_key.empty())
         {
             if (policy->required)
@@ -232,9 +308,8 @@ auto idempotency_middleware(
             co_return;
         }
 
-        const auto tenant = request.get_header("X-Tenant-ID");
-        const auto scope_key = std::format("cnetboot:idem:{}:{}:{}:{}",
-            tenant.empty() ? "default" : std::string_view{tenant},
+        const auto scope_key = std::format("cnetboot:idem:{}:{}:{}:{}:{}",
+            tenant.empty() ? "default" : tenant, actor_hash,
             request.method(), request.path(), raw_key);
 
         const auto claimed = co_await store->claim(
