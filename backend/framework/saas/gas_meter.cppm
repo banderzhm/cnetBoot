@@ -21,7 +21,8 @@ struct gas_pricing
     std::int64_t input_per_1k{1};
     std::int64_t output_per_1k{3};
     std::int64_t reasoning_per_1k{4};
-    double fast_mode_multiplier{2.0};
+    /// Fixed-point multiplier in basis points (10000 = 1.0x, 20000 = 2.0x).
+    std::int64_t fast_mode_multiplier_bps{20000};
 
     [[nodiscard]] auto chunk_estimate(std::size_t bytes, bool is_reasoning,
         bool fast_mode) const noexcept -> std::int64_t;

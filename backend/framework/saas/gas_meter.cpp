@@ -14,12 +14,12 @@ namespace {
         std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
-[[nodiscard]] auto scaled(std::int64_t base, double multiplier, bool apply) noexcept
-    -> std::int64_t
+[[nodiscard]] auto scaled_bps(std::int64_t base, std::int64_t multiplier_bps,
+    bool apply) noexcept -> std::int64_t
 {
-    if (!apply || multiplier <= 1.0)
+    if (!apply || multiplier_bps <= 10000)
         return base;
-    return static_cast<std::int64_t>(std::ceil(static_cast<double>(base) * multiplier));
+    return (base * multiplier_bps + 9999) / 10000;
 }
 
 } // namespace
@@ -33,7 +33,7 @@ auto gas_pricing::chunk_estimate(std::size_t bytes, bool is_reasoning,
     const auto approx_tokens = std::max<std::int64_t>(1, static_cast<std::int64_t>((bytes + 3) / 4));
     const auto rate = is_reasoning ? reasoning_per_1k : output_per_1k;
     const auto base = std::max<std::int64_t>(1, (approx_tokens * rate + 999) / 1000);
-    return scaled(base, fast_mode_multiplier, fast_mode);
+    return scaled_bps(base, fast_mode_multiplier_bps, fast_mode);
 }
 
 auto gas_pricing::exact_cost(int tokens_in, int tokens_out, int reasoning_tokens,
@@ -44,7 +44,7 @@ auto gas_pricing::exact_cost(int tokens_in, int tokens_out, int reasoning_tokens
     const auto reason_cost = reasoning_tokens > 0
         ? (static_cast<std::int64_t>(reasoning_tokens) * reasoning_per_1k + 999) / 1000
         : 0;
-    return scaled(in_cost + out_cost + reason_cost, fast_mode_multiplier, fast_mode);
+    return scaled_bps(in_cost + out_cost + reason_cost, fast_mode_multiplier_bps, fast_mode);
 }
 
 gas_lease::gas_lease(gas_bank* bank, gas_reservation reservation) noexcept
