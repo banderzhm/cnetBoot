@@ -12,6 +12,7 @@ cnetboot_module(framework_core
         saas/tenant_capsule.cpp
         saas/gas_meter.cpp
         saas/access_scope.cpp
+        saas/hierarchy_scope.cpp
         saas/tenant_lifecycle.cpp
         saas/event_spine.cpp
         saas/async_job.cpp
@@ -31,6 +32,7 @@ cnetboot_module(framework_core
         saas/gas_meter.cppm
         saas/graceful_drain.cppm
         saas/access_scope.cppm
+        saas/hierarchy_scope.cppm
         saas/tenant_lifecycle.cppm
         saas/event_spine.cppm
         saas/async_job.cppm
@@ -64,6 +66,7 @@ cnetboot_module(framework_infra
         saas/redis_gas_bank.cppm
         saas/saas_records.cppm
         saas/mysql_saas_store.cppm
+        saas/hierarchy_orm_bridge.cppm
         storage/s3_object_storage.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)

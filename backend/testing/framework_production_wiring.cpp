@@ -1,7 +1,10 @@
 
+#include <cnetmod/orm.hpp>
+
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
+import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware;
 import cnetboot.framework.crypto;
@@ -9,6 +12,8 @@ import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
+import cnetboot.framework.saas.hierarchy_scope;
+import cnetboot.framework.saas.hierarchy_orm_bridge;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.tenant;
@@ -55,7 +60,23 @@ struct validated_signup_req
     }
 };
 
+struct pyramid_order_record
+{
+    std::uint64_t id{};
+    std::int64_t tenant_id{};
+    std::int64_t dept_id{};
+    std::int64_t owner_id{};
+    std::string status{"open"};
+};
+
 } // namespace test_models
+
+CNETMOD_MODEL(test_models::pyramid_order_record, "pyramid_order",
+    CNETMOD_FIELD(id, "id", bigint, PK | AUTO_INC),
+    CNETMOD_FIELD(tenant_id, "tenant_id", bigint, TENANT_ID),
+    CNETMOD_FIELD(dept_id, "dept_id", bigint, DATA_PARTITION),
+    CNETMOD_FIELD(owner_id, "owner_id", bigint, DATA_OWNER),
+    CNETMOD_FIELD(status, "status", varchar))
 
 namespace {
 
@@ -686,6 +707,209 @@ void check_in_process_e2e_pipeline(checklist& expect)
         "native cnetmod metrics_middleware & /metrics handler record live requests");
 }
 
+struct pyramid_order_spec
+{
+    using entity = test_models::pyramid_order_record;
+    static constexpr std::string_view base_path = "/api/v1/demo/orders";
+    static constexpr std::string_view tag = "pyramid_order";
+    static constexpr std::string_view perm_prefix = "demo:order";
+    static constexpr auto id_field = &entity::id;
+    static constexpr auto tenant_field = &entity::tenant_id;
+    static constexpr auto dept_field = &entity::dept_id;
+    static constexpr auto owner_field = &entity::owner_id;
+    static constexpr auto readable = web::fields<&entity::id, &entity::tenant_id,
+        &entity::dept_id, &entity::owner_id, &entity::status>;
+    static constexpr auto writable = web::fields<&entity::status>;
+    static constexpr auto filterable = web::fields<&entity::status>;
+};
+
+class in_memory_order_store
+{
+public:
+    void seed(test_models::pyramid_order_record row) { rows_[row.id] = std::move(row); }
+
+    auto list(std::string_view, const web::resource_query& q)
+        -> cnetmod::task<std::expected<
+            cnetboot::framework::pagination::page_result<test_models::pyramid_order_record>,
+            error_code>>
+    {
+        cnetboot::framework::pagination::page_result<test_models::pyramid_order_record> page{
+            .page = q.page.page, .page_size = q.page.page_size};
+        for (const auto& [_, r] : rows_)
+            page.items.push_back(r);
+        page.total = static_cast<std::int64_t>(page.items.size());
+        co_return page;
+    }
+
+    auto find(std::string_view, const std::uint64_t& id)
+        -> cnetmod::task<std::expected<std::optional<test_models::pyramid_order_record>, error_code>>
+    {
+        const auto it = rows_.find(id);
+        if (it == rows_.end())
+            co_return std::optional<test_models::pyramid_order_record>{std::nullopt};
+        co_return std::optional<test_models::pyramid_order_record>{it->second};
+    }
+
+    auto save(test_models::pyramid_order_record row, bool is_create)
+        -> cnetmod::task<std::expected<test_models::pyramid_order_record, error_code>>
+    {
+        if (is_create && row.id == 0)
+            row.id = static_cast<std::uint64_t>(rows_.size() + 1);
+        rows_[row.id] = row;
+        co_return row;
+    }
+
+    auto remove(std::string_view, const std::uint64_t& id)
+        -> cnetmod::task<std::expected<bool, error_code>>
+    {
+        co_return rows_.erase(id) > 0;
+    }
+
+private:
+    std::map<std::uint64_t, test_models::pyramid_order_record> rows_;
+};
+
+void check_dual_axis_pyramid_rls(checklist& expect)
+{
+    saas::hierarchy_directory dir;
+    // Tenant Pyramid: HQ(1) -> East(2) -> Shanghai(3); isolated Other(99)
+    dir.upsert_tenant({.id = 1, .key = "hq", .parent_id = 0});
+    dir.upsert_tenant({.id = 2, .key = "east", .parent_id = 1});
+    dir.upsert_tenant({.id = 3, .key = "shanghai", .parent_id = 2});
+    dir.upsert_tenant({.id = 99, .key = "other", .parent_id = 0});
+    // Dept Pyramid under East(2): SalesRoot(10) -> TeamA(11), TeamB(12)
+    dir.upsert_department({.id = 10, .tenant_id = 2, .parent_id = 0});
+    dir.upsert_department({.id = 11, .tenant_id = 2, .parent_id = 10});
+    dir.upsert_department({.id = 12, .tenant_id = 2, .parent_id = 10});
+
+    // 1. HQ auditor: reads HQ + subsidiaries {1,2,3}, writes only HQ {1}
+    const auto hq_scope = dir.resolve({
+        .user_id = 100,
+        .tenant_id = 1,
+        .data_scope = saas::hierarchy_data_scope::all,
+        .can_read_child_tenants = true,
+        .can_write_child_tenants = false,
+    });
+    expect.check(hq_scope.has_value() &&
+            hq_scope->readable_tenant_ids().size() == 3 &&
+            hq_scope->writable_tenant_ids().size() == 1 &&
+            hq_scope->can_read(2, 11, 501) && !hq_scope->can_write(2, 11, 501) &&
+            !hq_scope->can_read(99, 1, 1),
+        "HQ hierarchy_scope reads subsidiary pyramid but denies cross-tenant writes");
+
+    // 2. Real cnetmod ORM/XML dual-axis SQL interception for HQ SELECT / UPDATE / INSERT
+    const auto hq_select = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+        cnetmod::orm::sql_operation::query,
+        {.sql = "SELECT * FROM pyramid_order WHERE status = ?",
+         .parameters = {cnetmod::orm::param_value::from_string("open")}},
+        *hq_scope);
+    expect.check(hq_select.has_value() &&
+            hq_select->sql.contains("tenant_id") &&
+            hq_select->parameters.size() == 4, // 1 original + 3 readable tenants
+        "cnetmod multi_tenant interceptor injects readable tenant pyramid into SELECT");
+
+    const auto hq_forged_insert = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+        cnetmod::orm::sql_operation::insert,
+        {.sql = "INSERT INTO pyramid_order (tenant_id, dept_id, owner_id, status) VALUES (?, ?, ?, ?)",
+         .parameters = {cnetmod::orm::param_value::from_int(2),
+                    cnetmod::orm::param_value::from_int(11),
+                    cnetmod::orm::param_value::from_int(501),
+                    cnetmod::orm::param_value::from_string("open")}},
+        *hq_scope);
+    expect.check(!hq_forged_insert.has_value(),
+        "cnetmod fail-closed interceptor rejects INSERT targeting non-writable child tenant");
+
+    // 3. Branch director (dept_and_children, read {10,11,12}, write only {10})
+    const auto director_scope = dir.resolve({
+        .user_id = 200,
+        .tenant_id = 2,
+        .dept_id = 10,
+        .data_scope = saas::hierarchy_data_scope::dept_and_children,
+        .can_write_child_depts = false,
+    });
+    const auto dir_select = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+        cnetmod::orm::sql_operation::query,
+        {.sql = "SELECT * FROM pyramid_order WHERE status = ?",
+         .parameters = {cnetmod::orm::param_value::from_string("open")}},
+        *director_scope);
+    expect.check(director_scope.has_value() && dir_select.has_value() &&
+            dir_select->sql.contains("tenant_id") &&
+            dir_select->sql.contains("dept_id") &&
+            dir_select->parameters.size() == 5, // status + tenant(2) + depts(10,11,12)
+        "dual-axis interceptor injects BOTH tenant_id AND dept_id pyramid into SELECT");
+
+    // 4. Regular employee (self_only, user=501)
+    const auto emp_scope = dir.resolve({
+        .user_id = 501,
+        .tenant_id = 2,
+        .dept_id = 11,
+        .data_scope = saas::hierarchy_data_scope::self_only,
+    });
+    const auto emp_select = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+        cnetmod::orm::sql_operation::query,
+        {.sql = "SELECT * FROM pyramid_order WHERE status = ?",
+         .parameters = {cnetmod::orm::param_value::from_string("open")}},
+        *emp_scope);
+    expect.check(emp_scope.has_value() && emp_select.has_value() &&
+            emp_select->sql.contains("tenant_id") &&
+            emp_select->sql.contains("owner_id") &&
+            emp_select->parameters.size() == 3, // status + tenant(2) + owner(501)
+        "dual-axis interceptor injects tenant_id AND owner_id for self_only scope");
+
+    // 5. In-process HTTP test_client + resource_engine dual-axis read/write separation
+    cnetmod::http::router routes;
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put({.tenant_id = "hq", .plan = "enterprise"});
+    capsules->put({.tenant_id = "east", .plan = "enterprise"});
+    capsules->put({.tenant_id = "other", .plan = "pro"});
+
+    auto order_store = std::make_shared<in_memory_order_store>();
+    order_store->seed({.id = 1, .tenant_id = 2, .dept_id = 11, .owner_id = 501, .status = "open"});
+
+    web::api_router api{routes, {}, capsules};
+    web::resource<pyramid_order_spec>(api, order_store).mount();
+
+    const auto other_scope = dir.resolve({
+        .user_id = 900, .tenant_id = 99, .data_scope = saas::hierarchy_data_scope::all});
+    const auto peer_scope = dir.resolve({
+        .user_id = 502, .tenant_id = 2, .dept_id = 11,
+        .data_scope = saas::hierarchy_data_scope::self_only});
+
+    auto bind_scope_mw = [&](saas::hierarchy_scope active) -> cnetmod::http::middleware_fn
+    {
+        return [active = std::move(active)](cnetmod::http::request_context& req,
+                   cnetmod::http::next_fn next) -> cnetmod::task<void>
+        {
+            req.scope().bind(std::make_shared<saas::hierarchy_scope>(active));
+            co_await next();
+        };
+    };
+
+    cnetboot::framework::tenant::tenant_options topts{
+        .enabled = true, .require_header = false,
+        .header_name = "X-Tenant-Id", .default_tenant = "hq"};
+
+    auto make_client = [&](const saas::hierarchy_scope& s)
+    {
+        std::vector<cnetmod::http::middleware_fn> mw;
+        mw.push_back(cnetboot::framework::tenant::tenant_middleware(topts));
+        mw.push_back(bind_scope_mw(s));
+        return web::test_client{routes, std::move(mw)};
+    };
+
+    const auto hq_client = make_client(*hq_scope);
+    const auto hq_get = hq_client.get("/api/v1/demo/orders/1", {{"X-Tenant-Id", "hq"}});
+    const auto hq_patch = hq_client.patch_json("/api/v1/demo/orders/1",
+        cnetmod::json::object({{"status", "tampered"}}), {{"X-Tenant-Id", "hq"}});
+    const auto other_get = make_client(*other_scope).get("/api/v1/demo/orders/1", {{"X-Tenant-Id", "other"}});
+    const auto peer_get = make_client(*peer_scope).get("/api/v1/demo/orders/1", {{"X-Tenant-Id", "east"}});
+    const auto dir_get = make_client(*director_scope).get("/api/v1/demo/orders/1", {{"X-Tenant-Id", "east"}});
+
+    expect.check(hq_get.status == 200 && hq_patch.status == 403 &&
+            other_get.status == 404 && peer_get.status == 404 && dir_get.status == 200,
+        "resource_engine enforces dual-axis HTTP RLS: HQ read=200/write=403, other=404, peer=404, director=200");
+}
+
 } // namespace
 
 auto main() -> int
@@ -696,5 +920,6 @@ auto main() -> int
     check_schema_reflection_and_crypto(expect);
     check_composable_resource_engine(expect);
     check_in_process_e2e_pipeline(expect);
+    check_dual_axis_pyramid_rls(expect);
     return expect.report();
 }

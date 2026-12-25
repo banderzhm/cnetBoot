@@ -64,7 +64,7 @@ Every new business module MUST be designed for multi-tenant B2B SaaS with hierar
    - Every query, update, delete, cache key, object-storage key, and `resource_engine` spec must scope by `tenant_id`. Cross-tenant lookups must return `404` / `403` without leaking record existence.
 2. **Intra-Tenant Pyramid Hierarchy (Department Tree & Data Scope)**:
    - Business records that belong to organizational units (e.g., tickets, chats, assets, reports) must carry `dept_id` and `owner_user_id` (or `created_by`) in addition to `tenant_id`.
-   - Enforce hierarchical visibility via `cnetboot.framework.saas.access_scope` and RBAC `data_scope`:
+   - Enforce hierarchical visibility via `cnetboot.framework.saas.hierarchy_scope` (`hierarchy_directory::resolve`) + `cnetboot.framework.saas.hierarchy_orm_bridge` (`to_orm_tenant_scope`, `to_orm_data_permission_scope`, `apply_dual_axis_rls<Model>`) and `cnetboot.framework.saas.access_scope`:
      - `all`: full tenant visibility (tenant admin);
      - `dept_and_children`: current department plus entire subordinate pyramid subtree;
      - `dept_only`: current department only;
