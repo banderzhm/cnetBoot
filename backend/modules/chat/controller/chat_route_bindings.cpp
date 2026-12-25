@@ -18,7 +18,7 @@ namespace web = cnetboot::framework::web;
 void declare_chat_handlers(cnetmod::http::router &routes,
                            const chat_route_context &services) {
   auto ctx = std::make_shared<chat_route_context>(services);
-  web::api_router api{routes};
+  web::api_router api{routes, ctx->openapi};
 
   api.post_json<cnetboot::chat::dto::chat_session_request>(
       {.path = "/api/v1/chat/sessions",

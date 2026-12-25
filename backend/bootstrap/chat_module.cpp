@@ -14,6 +14,7 @@ import cnetboot.chat.service.chat_service_factory;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.ai.service.llm_service;
+import cnetboot.framework.web.openapi;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -94,7 +95,8 @@ auto chat_module::compose(application::composition_context &context)
               chat::chat_session_record>>(),
           context.components.get<application::repository_factory<
               chat::chat_message_record>>(),
-          context.components.shared<chat::chat_service_factory>()});
+          context.components.shared<chat::chat_service_factory>()},
+      context.components.shared<cnetboot::framework::web::openapi_builder>());
   return {};
 }
 

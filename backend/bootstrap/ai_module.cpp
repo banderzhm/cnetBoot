@@ -8,6 +8,7 @@ import cnetboot.framework.config.llm_settings;
 import cnetboot.ai.controller.llm_routes;
 import cnetboot.ai.service.llm_service;
 import cnetboot.ai.service.model.composed_llm_service;
+import cnetboot.framework.web.openapi;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -55,7 +56,8 @@ auto ai_module::register_components(
 auto ai_module::compose(application::composition_context &context)
     -> std::expected<void, std::string> {
   ai::declare_llm_routes(
-      context.routes, context.components.shared<config::llm_directory>());
+      context.routes, context.components.shared<config::llm_directory>(),
+      context.components.shared<cnetboot::framework::web::openapi_builder>());
   return {};
 }
 

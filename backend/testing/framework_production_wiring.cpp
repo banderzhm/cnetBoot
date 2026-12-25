@@ -14,6 +14,8 @@ import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
+import cnetboot.framework.web.ts_sdk_emitter;
+import cnetboot.framework.security.permission_sync;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
@@ -524,6 +526,30 @@ void check_composable_resource_engine(checklist& expect)
             row.secret_hash == "top_secret" && row.key == "dark_mode" && row.enabled &&
             projected.contains("key") && !projected.contains("secret_hash"),
         "runtime field firewall blocks mass assignment and redacts non-readable fields");
+
+    // Verify route-driven RBAC permission catalog extraction & boot-time security audit
+    const auto catalog = cnetboot::security::extract_permission_catalog(routes);
+    const auto audit = cnetboot::security::verify_route_security(routes);
+    const auto seed_sql = cnetboot::security::render_permission_seed_sql(catalog);
+    expect.check(audit.ok() && audit.total_routes == 7 && audit.rbac_routes == 7 &&
+            catalog.size() == 6 &&
+            seed_sql.contains("INSERT IGNORE INTO sys_menu") &&
+            seed_sql.contains("demo:flag:approve") &&
+            seed_sql.contains("demo:flag:create"),
+        "permission_sync extracts full RBAC catalog and generates idempotent seed SQL");
+
+    // Verify zero-dependency TypeScript SDK emission & interactive /docs renderer
+    const auto ts_sdk = web::emit_typescript_sdk(*openapi);
+    const auto docs_html = web::render_docs_html("cnetBoot SaaS API", "/openapi.json");
+    expect.check(ts_sdk.contains("export class CnetBootClient") &&
+            ts_sdk.contains("export type DemoFlagApproveRequest") &&
+            ts_sdk.contains("reason: string;") &&
+            ts_sdk.contains("force?: boolean;") &&
+            ts_sdk.contains("export type DemoFlagStatsResponse") == false &&
+            ts_sdk.contains("/api/v1/demo/flags/${encodeURIComponent(String(id))}/approve") &&
+            ts_sdk.contains("page?: number;") &&
+            docs_html.contains("/openapi.json"),
+        "ts_sdk_emitter generates strongly-typed TypeScript client and /docs HTML");
 }
 
 } // namespace

@@ -46,6 +46,8 @@ import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
+import cnetboot.framework.web.ts_sdk_emitter;
+import cnetboot.framework.security.permission_sync;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -104,6 +106,14 @@ auto platform_module::register_components(
     cnetmod::application::registration_context &context)
     -> std::expected<void, std::string> {
   const auto options = context.options.current<platform_options>("platform");
+  context.components.singleton<cnetboot::framework::web::openapi_builder>(
+      [](cnetmod::application::component_resolver &) {
+        return std::make_shared<cnetboot::framework::web::openapi_builder>(
+            cnetboot::framework::web::openapi_info{
+                .title = "cnetBoot SaaS API",
+                .version = "1.0.0",
+            });
+      });
   context.components.singleton<cnetmod::orm::mapper_registry>(
       std::string{business_statements},
       [directory = options->mapper_directory](
@@ -338,11 +348,31 @@ auto platform_module::compose(
   auto saas_capsules = std::make_shared<cnetboot::framework::saas::tenant_capsule_store>();
   saas_capsules->put({.tenant_id = tenant->default_tenant, .plan = "enterprise",
                       .allow_thinking = true, .allow_fast_mode = true});
-  auto saas_openapi = std::make_shared<cnetboot::framework::web::openapi_builder>(
-      cnetboot::framework::web::openapi_info{
-          .title = "cnetBoot SaaS API",
-          .version = "1.0.0",
-      });
+  auto saas_openapi =
+      context.components.shared<cnetboot::framework::web::openapi_builder>();
+
+  context.routes.get(
+      "/openapi/client.ts",
+      [openapi = saas_openapi](cnetmod::http::request_context &req)
+          -> cnetmod::task<void> {
+        req.text(cnetmod::http::status::ok,
+                 cnetboot::framework::web::emit_typescript_sdk(*openapi));
+        req.resp().set_header("Content-Type", "text/typescript; charset=utf-8");
+        co_return;
+      },
+      cnetboot::framework::web::anonymous());
+
+  context.routes.get(
+      "/docs",
+      [openapi = saas_openapi](cnetmod::http::request_context &req)
+          -> cnetmod::task<void> {
+        req.text(cnetmod::http::status::ok,
+                 cnetboot::framework::web::render_docs_html(
+                     openapi->info().title, "/openapi.json"));
+        req.resp().set_header("Content-Type", "text/html; charset=utf-8");
+        co_return;
+      },
+      cnetboot::framework::web::anonymous());
   auto saas_drain = std::make_shared<cnetboot::framework::saas::drain_tracker>();
   auto saas_api_keys = std::make_shared<cnetboot::tenant::api_key_store>();
   auto saas_workspaces =

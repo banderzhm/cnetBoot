@@ -14,6 +14,7 @@ import cnetboot.chat.service.chat_service;
 import cnetboot.chat.service.chat_service_factory;
 import cnetboot.framework.error;
 import cnetboot.framework.web.api_router;
+import cnetboot.framework.web.openapi;
 
 export namespace cnetboot::chat {
 
@@ -28,6 +29,7 @@ export namespace cnetboot::chat::detail {
 /** @brief Route dependencies kept as non-owning pointers by registered handlers. */
 struct chat_route_context {
   cnetboot::chat::chat_service_resolver resolve_chat;
+  std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi{};
 };
 
 enum class chat_context_status {

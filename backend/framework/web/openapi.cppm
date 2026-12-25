@@ -48,6 +48,10 @@ public:
 
     auto add_operation(openapi_operation op) -> openapi_builder&;
 
+    [[nodiscard]] auto info() const noexcept -> const openapi_info& { return info_; }
+    [[nodiscard]] auto operations() const noexcept
+        -> const std::vector<openapi_operation>& { return operations_; }
+
     [[nodiscard]] auto build_document() const -> cnetmod::json::document;
 
 private:

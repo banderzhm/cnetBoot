@@ -15,9 +15,10 @@ namespace web = cnetboot::framework::web;
 
 void declare_authorization_routes(
     cnetmod::http::router& routes,
-    std::shared_ptr<authorization_service> service)
+    std::shared_ptr<authorization_service> service,
+    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi)
 {
-    web::api_router api{routes};
+    web::api_router api{routes, std::move(openapi)};
     api.raw_get(
         {.path = "/api/system/users/:id/authorization",
          .summary = "Query roles and permissions for a user",

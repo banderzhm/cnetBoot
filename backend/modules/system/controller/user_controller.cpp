@@ -16,12 +16,13 @@ namespace cnetboot::system {
 namespace web = cnetboot::framework::web;
 
 void declare_user_routes(cnetmod::http::router& routes,
-    user_service_resolver resolve_service)
+    user_service_resolver resolve_service,
+    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi)
 {
     if (!resolve_service)
         throw std::invalid_argument{"user routes require a service resolver"};
 
-    web::api_router api{routes};
+    web::api_router api{routes, std::move(openapi)};
     api.get_json(
         {.path = "/api/system/users",
          .summary = "List users with pagination and optional username filter",

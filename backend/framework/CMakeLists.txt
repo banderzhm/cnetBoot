@@ -79,6 +79,7 @@ cnetboot_module(framework_web
         web/idempotency.cpp
         web/validation.cpp
         web/openapi.cpp
+        web/ts_sdk_emitter.cpp
         tenant/tenant_context.cpp
         health/readiness_probe.cpp
     MODULES
@@ -92,6 +93,7 @@ cnetboot_module(framework_web
         web/validation.cppm
         web/schema_reflect.cppm
         web/openapi.cppm
+        web/ts_sdk_emitter.cppm
         web/api_router.cppm
         web/resource_engine.cppm
         tenant/tenant_context.cppm
@@ -104,12 +106,14 @@ cnetboot_module(security
     SOURCES
         security/jwt_security.cpp
         security/authorization.cpp
+        security/permission_sync.cpp
         security/request_identity.cpp
         security/secret_vault.cpp
     MODULES
         security/current_user.cppm
         security/jwt_security.cppm
         security/authorization.cppm
+        security/permission_sync.cppm
         security/request_identity.cppm
         security/secret_vault.cppm
     CNETMOD

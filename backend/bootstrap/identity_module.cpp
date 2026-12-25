@@ -14,6 +14,7 @@ import cnetboot.framework.security.authorization;
 import cnetboot.framework.security.current_user;
 import cnetboot.framework.security.jwt_security;
 import cnetboot.framework.web.rate_limit;
+import cnetboot.framework.web.openapi;
 import cnetboot.system.controller.auth_controller;
 import cnetboot.system.controller.authorization_controller;
 import cnetboot.system.controller.user_controller;
@@ -260,18 +261,21 @@ auto identity_module::compose(application::composition_context& context)
     }));
     context.middleware.push_back(security::authorization_middleware());
 
+    auto openapi = components.shared<cnetboot::framework::web::openapi_builder>();
     auto authentication = std::make_shared<system::auth_service>(context.runtime,
         users, sessions, components.shared<system::login_guard>(),
         components.get<decoy_password>().encoded);
     system::declare_auth_routes(context.routes, system::auth_route_dependencies{
         .service = std::move(authentication),
         .edge = edge,
+        .openapi = openapi,
     });
     system::declare_user_routes(context.routes,
         user_service_resolver_fn{
             components.get<application::repository_factory<system::sys_user>>(),
-            components.shared<system::user_service_factory>()});
-    system::declare_authorization_routes(context.routes, std::move(authorization));
+            components.shared<system::user_service_factory>()},
+        openapi);
+    system::declare_authorization_routes(context.routes, std::move(authorization), openapi);
     return {};
 }
 

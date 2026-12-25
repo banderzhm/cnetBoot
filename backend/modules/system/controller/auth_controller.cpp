@@ -76,7 +76,7 @@ void declare_auth_handlers(cnetmod::http::router& routes,
     auth_route_dependencies dependencies)
 {
     auto deps = std::make_shared<auth_route_dependencies>(std::move(dependencies));
-    web::api_router api{routes};
+    web::api_router api{routes, deps->openapi};
 
     api.post_json(
         {.path = "/api/auth/login",
