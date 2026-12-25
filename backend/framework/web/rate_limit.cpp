@@ -6,6 +6,7 @@ import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware.rate_limiter;
 import cnetmod.protocol.redis;
 import cnetboot.framework.error;
+import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
 
 namespace cnetboot::framework::web {
@@ -100,10 +101,10 @@ namespace {
         const auto policy_name = declared->policy == rate_limit_policy::login
             ? std::string_view{"login"}
             : std::string_view{"ai"};
-        const auto tenant = request.get_header("X-Tenant-ID");
+        const auto tenant = cnetboot::framework::tenant::current_tenant(request);
         const auto ip = client_ip(request, *opts);
         const auto key = std::format("cnetboot:rl:{}:{}:{}",
-            tenant.empty() ? "default" : std::string_view{tenant},
+            tenant.empty() ? "default" : tenant,
             policy_name, ip);
 
         const auto decision = co_await store->allow(key, rule.rate_per_second, rule.burst);

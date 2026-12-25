@@ -240,7 +240,7 @@ auto idempotency_middleware(
         {
             // Anonymous callers (e.g. login / public forms): isolate by client IP + User-Agent
             // so rapid double-clicks from one user never block another anonymous user.
-            const auto ip = cnetmod::http::resolve_client_ip(request, {});
+            const auto ip = cnetmod::http::resolve_client_ip(request, opts.trusted_proxies);
             const auto ua = request.get_header("User-Agent");
             actor_hash = cnetboot::framework::crypto::sha256_hex(
                 std::format("{}|{}", ip, ua)).substr(0, 16);

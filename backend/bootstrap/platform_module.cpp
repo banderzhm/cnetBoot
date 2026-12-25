@@ -494,7 +494,11 @@ auto platform_module::compose(
       cnetboot::framework::web::distributed_rate_limit_middleware(*edge,
                                                                   rl_store));
   context.middleware.push_back(
-      cnetboot::framework::web::idempotency_middleware(idem_store));
+      cnetboot::framework::web::idempotency_middleware(
+          idem_store,
+          cnetboot::framework::web::idempotency_options{
+              .trusted_proxies = edge->trusted_proxies,
+          }));
   context.middleware.push_back(cnetmod::body_limit(request_body_limit));
   return {};
 }

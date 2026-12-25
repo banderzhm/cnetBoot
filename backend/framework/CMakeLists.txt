@@ -104,7 +104,7 @@ cnetboot_module(framework_web
         web/test_client.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
-    CNETMOD cnetmod::http cnetmod::redis
+    CNETMOD cnetmod::http cnetmod::redis cnetmod::reflection
     DEPENDS cnetboot::framework_core)
 
 # Tier 4: Authentication, RBAC authorization, and request principal binding.

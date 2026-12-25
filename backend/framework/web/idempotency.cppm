@@ -32,6 +32,7 @@ struct idempotency_options
     std::int64_t in_progress_ttl_seconds{60};
     std::int64_t completed_ttl_seconds{86400};
     std::size_t max_key_length{128};
+    std::vector<std::string> trusted_proxies{};
 };
 
 struct cached_idempotent_response
