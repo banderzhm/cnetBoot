@@ -159,6 +159,7 @@ cnetboot_module(billing_web
     CNETMOD cnetmod::http
     DEPENDS
         cnetboot::billing
+        cnetboot::security
         cnetboot::framework_core
         cnetboot::framework_web)
 

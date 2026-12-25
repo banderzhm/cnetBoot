@@ -10,6 +10,7 @@ import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
+import cnetboot.framework.security.authorization;
 import cnetboot.framework.tenant;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.billing.domain.money_ledger;
@@ -150,7 +151,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
                 {"qrCodeUrl", result->session.qr_code_url},
             }));
             co_return;
-        });
+        },
+        cnetboot::security::requires_permission("billing:checkout:create"));
 
     routes.post(
         "/api/v1/billing/refunds",
@@ -188,7 +190,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
                 {"externalRefundId", refund->external_refund_id},
             }));
             co_return;
-        });
+        },
+        cnetboot::security::requires_permission("billing:refund:create"));
 
     routes.get(
         "/api/v1/billing/invoices/:id",
@@ -213,7 +216,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
                 {"rail", inv->rail_name},
             }));
             co_return;
-        });
+        },
+        cnetboot::security::requires_permission("billing:invoice:read"));
 
     routes.post(
         "/api/v1/billing/webhooks/:rail",

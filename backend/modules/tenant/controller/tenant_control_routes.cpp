@@ -10,6 +10,7 @@ import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
+import cnetboot.framework.security.authorization;
 import cnetboot.framework.tenant;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
@@ -187,7 +188,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     {"expiresAtMs", issued.record.expires_at_ms},
                 }));
                 co_return;
-            });
+            },
+            cnetboot::security::requires_permission("saas:apikey:create"));
 
         routes.del(
             "/api/v1/saas/api-keys/:id",
@@ -208,7 +210,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 }
                 respond_document(req, cnetmod::json::object({{"revoked", true}}));
                 co_return;
-            });
+            },
+            cnetboot::security::requires_permission("saas:apikey:delete"));
     }
 
     if (context.capsules && context.webhooks)
@@ -261,7 +264,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     {"enabled", true},
                 }));
                 co_return;
-            });
+            },
+            cnetboot::security::requires_permission("saas:webhook:create"));
     }
 
     if (context.capsules && context.workspaces)
@@ -304,7 +308,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     {"expiresAtMs", invite.expires_at_ms},
                 }));
                 co_return;
-            });
+            },
+            cnetboot::security::requires_permission("saas:workspace:invite"));
     }
 
     if (context.capsules && context.jobs)
@@ -335,7 +340,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     {"errorMessage", found->error_message},
                 }));
                 co_return;
-            });
+            },
+            cnetboot::security::requires_permission("saas:job:read"));
     }
 }
 

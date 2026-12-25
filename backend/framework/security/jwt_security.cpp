@@ -357,11 +357,22 @@ auto jwt_security(jwt_security_options options) -> cnetmod::http::middleware_fn
     };
 
     // Route policy comes from endpoint metadata; unmatched paths reach the
-    // router and answer 404 or 405.
-    return cnetmod::jwt_auth({
+    // router and answer 404 or 405. If an upstream middleware (such as
+    // api_key_auth_middleware) already bound a verified current_user, honor it.
+    auto inner = cnetmod::jwt_auth({
         .authenticate_async = std::move(authenticate),
         .on_failure = std::move(on_failure),
     });
+    return [inner = std::move(inner)](cnetmod::http::request_context& request,
+               cnetmod::http::next_fn next) -> cnetmod::task<void>
+    {
+        if (request.scope().find<current_user>() != nullptr)
+        {
+            co_await next();
+            co_return;
+        }
+        co_await inner(request, std::move(next));
+    };
 }
 
 } // namespace cnetboot::security

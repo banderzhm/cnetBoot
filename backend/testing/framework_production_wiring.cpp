@@ -11,6 +11,11 @@ import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.web.openapi;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
+import cnetboot.billing.service.settlement_engine;
+import cnetboot.billing.controller.billing_routes;
+import cnetboot.framework.saas.async_job;
+import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.controller.oidc_auth_routes;
 
 namespace {
@@ -180,6 +185,49 @@ void check_payment_http_transport_and_oidc(checklist& expect)
     expect.check(spec_json.contains("\"/api/v1/auth/oidc/{provider}/authorize\"") &&
             spec_json.contains("\"/api/v1/auth/oidc/{provider}/callback\""),
         "OIDC/SSO routes register cleanly in OpenAPI 3.1");
+
+    // Verify RBAC required_permissions metadata on all tenant & billing control routes.
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    auto rails = std::make_shared<billing::payment_rail_registry>();
+    auto engine = std::make_shared<billing::billing_engine>(*rails, capsules.get());
+    tenant::declare_tenant_control_routes(router, {
+        .capsules = capsules,
+        .api_keys = std::make_shared<tenant::api_key_store>(),
+        .webhooks = std::make_shared<tenant::webhook_dispatcher>(tenant::webhook_transport{}),
+        .workspaces = std::make_shared<saas::workspace_directory>(),
+        .jobs = std::make_shared<saas::async_job_runner>(),
+        .openapi = openapi,
+    });
+    billing::declare_billing_routes(router, {
+        .capsules = capsules,
+        .rails = rails,
+        .engine = engine,
+        .openapi = openapi,
+    });
+
+    auto has_perm = [&](cnetmod::http::http_method method, std::string_view pattern,
+                        std::string_view expected_perm) -> bool
+    {
+        for (const auto& ep : router.endpoints())
+        {
+            if (ep->method != method || ep->pattern != pattern)
+                continue;
+            const auto* perms = ep->metadata.find<cnetmod::http::required_permissions>();
+            return perms != nullptr &&
+                std::ranges::contains(perms->all_of, std::string{expected_perm});
+        }
+        return false;
+    };
+
+    expect.check(has_perm(cnetmod::http::http_method::POST, "/api/v1/saas/api-keys", "saas:apikey:create") &&
+            has_perm(cnetmod::http::http_method::DELETE_, "/api/v1/saas/api-keys/:id", "saas:apikey:delete") &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/saas/webhooks", "saas:webhook:create") &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/saas/workspaces/invites", "saas:workspace:invite") &&
+            has_perm(cnetmod::http::http_method::GET, "/api/v1/saas/jobs/:id", "saas:job:read") &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/billing/checkout", "billing:checkout:create") &&
+            has_perm(cnetmod::http::http_method::POST, "/api/v1/billing/refunds", "billing:refund:create") &&
+            has_perm(cnetmod::http::http_method::GET, "/api/v1/billing/invoices/:id", "billing:invoice:read"),
+        "every tenant and billing control-plane route enforces RBAC required_permissions");
 }
 
 } // namespace
