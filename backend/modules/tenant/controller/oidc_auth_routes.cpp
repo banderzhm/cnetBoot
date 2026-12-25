@@ -23,6 +23,12 @@ struct oidc_callback_body
 {
     std::optional<std::string> code;
     std::optional<std::string> state;
+
+    void validate(web::validator& v) const
+    {
+        v.required("code", code.value_or(""))
+            .required("state", state.value_or(""));
+    }
 };
 
 } // namespace
@@ -93,11 +99,6 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
             if (it == ctx->providers.end())
                 co_return std::unexpected{error_code::request_not_found};
 
-            web::validator v;
-            v.required("code", body.code.value_or(""))
-                .required("state", body.state.value_or(""));
-            if (!v.finish())
-                co_return std::unexpected{error_code::request_invalid_argument};
             if (!ctx->states->consume(provider_name, *body.state))
                 co_return std::unexpected{error_code::auth_token_invalid};
             if (!ctx->exchange_code || !ctx->workspaces)

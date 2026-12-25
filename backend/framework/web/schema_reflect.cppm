@@ -118,4 +118,166 @@ template <typename T>
     }
 }
 
+namespace detail {
+
+template <typename FieldT>
+[[nodiscard]] auto decode_pfr_field(FieldT& target, const cnetmod::json::document& node) -> bool
+{
+    using Clean = std::remove_cvref_t<FieldT>;
+    if constexpr (is_optional_v<Clean>)
+    {
+        if (node.is_null())
+        {
+            target.reset();
+            return true;
+        }
+        using Inner = typename unwrap_optional<Clean>::type;
+        Inner value{};
+        if (!decode_pfr_field(value, node))
+            return false;
+        target = std::move(value);
+        return true;
+    }
+    else if constexpr (std::same_as<Clean, cnetmod::json::document>)
+    {
+        target = node;
+        return true;
+    }
+    else if constexpr (is_vector_v<Clean>)
+    {
+        if (!node.is_array())
+            return false;
+        using Elem = typename unwrap_vector<Clean>::type;
+        target.clear();
+        target.reserve(node.get_array().size());
+        for (const auto& item : node.get_array())
+        {
+            Elem elem{};
+            if (!decode_pfr_field(elem, item))
+                return false;
+            target.push_back(std::move(elem));
+        }
+        return true;
+    }
+    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> ||
+        std::floating_point<Clean> || std::same_as<Clean, std::string>)
+    {
+        auto parsed = cnetmod::json::from_document<Clean>(node);
+        if (!parsed)
+            return false;
+        target = std::move(*parsed);
+        return true;
+    }
+    else if constexpr (std::is_aggregate_v<Clean> && !std::is_array_v<Clean>)
+    {
+        if (!node.is_object())
+            return false;
+        bool ok = true;
+        constexpr std::size_t count = boost::pfr::tuple_size_v<Clean>;
+        [&]<std::size_t... Is>(std::index_sequence<Is...>)
+        {
+            (([&]
+            {
+                if (!ok)
+                    return;
+                using SubT = std::remove_cvref_t<boost::pfr::tuple_element_t<Is, Clean>>;
+                const std::string name{boost::pfr::get_name<Is, Clean>()};
+                if (!node.contains(name))
+                {
+                    if constexpr (!is_optional_v<SubT>)
+                        ok = false;
+                    return;
+                }
+                ok = decode_pfr_field(boost::pfr::get<Is>(target), node[name]);
+            }()), ...);
+        }(std::make_index_sequence<count>{});
+        return ok;
+    }
+    else
+    {
+        auto parsed = cnetmod::json::from_document<Clean>(node);
+        if (!parsed)
+            return false;
+        target = std::move(*parsed);
+        return true;
+    }
+}
+
+} // namespace detail
+
+/// Zero-macro JSON body decoder: uses cnetmod::json::parse_lenient first, falling back
+/// to compile-time PFR aggregate decoding when the DTO has no CNETMOD_JSON macro.
+template <typename BodyDto>
+[[nodiscard]] auto decode_request_body(std::string_view raw) -> std::optional<BodyDto>
+{
+    if (auto decoded = cnetmod::json::parse_lenient<BodyDto>(raw))
+        return std::move(*decoded);
+
+    if constexpr (std::is_aggregate_v<BodyDto> && !std::is_array_v<BodyDto>)
+    {
+        auto doc = cnetmod::json::parse_document(raw);
+        if (!doc)
+            return std::nullopt;
+        BodyDto out{};
+        if (detail::decode_pfr_field(out, *doc))
+            return out;
+    }
+    return std::nullopt;
+}
+
+namespace detail {
+
+template <typename FieldT>
+[[nodiscard]] auto encode_pfr_field(const FieldT& value) -> cnetmod::json::document
+{
+    using Clean = std::remove_cvref_t<FieldT>;
+    if constexpr (is_optional_v<Clean>)
+    {
+        if (!value.has_value())
+            return cnetmod::json::document(nullptr);
+        return encode_pfr_field(*value);
+    }
+    else if constexpr (std::same_as<Clean, cnetmod::json::document>)
+    {
+        return value;
+    }
+    else if constexpr (is_vector_v<Clean>)
+    {
+        auto arr = cnetmod::json::array();
+        arr.get_array().reserve(value.size());
+        for (const auto& item : value)
+            arr.get_array().push_back(encode_pfr_field(item));
+        return arr;
+    }
+    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> ||
+        std::floating_point<Clean> || std::same_as<Clean, std::string>)
+    {
+        return cnetmod::json::document(value);
+    }
+    else if constexpr (std::is_aggregate_v<Clean> && !std::is_array_v<Clean>)
+    {
+        auto obj = cnetmod::json::object();
+        constexpr std::size_t count = boost::pfr::tuple_size_v<Clean>;
+        [&]<std::size_t... Is>(std::index_sequence<Is...>)
+        {
+            ((obj[std::string{boost::pfr::get_name<Is, Clean>()}] =
+                  encode_pfr_field(boost::pfr::get<Is>(value))), ...);
+        }(std::make_index_sequence<count>{});
+        return obj;
+    }
+    else
+    {
+        return cnetmod::json::document(nullptr);
+    }
+}
+
+} // namespace detail
+
+/// Zero-macro JSON response encoder for arbitrary C++23 aggregate DTOs.
+template <typename RespDto>
+[[nodiscard]] auto encode_response_body(const RespDto& value) -> cnetmod::json::document
+{
+    return detail::encode_pfr_field(value);
+}
+
 } // namespace cnetboot::framework::web

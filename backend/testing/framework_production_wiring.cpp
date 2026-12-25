@@ -3,6 +3,7 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetmod.protocol.http.middleware;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
@@ -10,11 +11,14 @@ import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
+import cnetboot.framework.tenant;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
+import cnetboot.framework.web.test_client;
 import cnetboot.framework.web.ts_sdk_emitter;
+import cnetboot.framework.web.validation;
 import cnetboot.framework.security.permission_sync;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
@@ -24,6 +28,34 @@ import cnetboot.framework.saas.async_job;
 import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.controller.oidc_auth_routes;
+
+namespace test_models {
+
+struct demo_approve_req
+{
+    std::string reason;
+    std::optional<bool> force;
+};
+
+struct demo_approve_resp
+{
+    std::uint64_t id{};
+    bool approved{true};
+};
+
+struct validated_signup_req
+{
+    std::string email;
+    std::int64_t seats{};
+
+    void validate(cnetboot::framework::web::validator& v) const
+    {
+        v.email("email", email)
+            .range("seats", seats, 1, 1000);
+    }
+};
+
+} // namespace test_models
 
 namespace {
 
@@ -358,17 +390,9 @@ struct demo_flag_spec
         web::fields<&entity::key, &entity::enabled>;
 };
 
-struct demo_approve_req
-{
-    std::string reason;
-    std::optional<bool> force;
-};
-
-struct demo_approve_resp
-{
-    std::uint64_t id{};
-    bool approved{true};
-};
+using test_models::demo_approve_req;
+using test_models::demo_approve_resp;
+using test_models::validated_signup_req;
 
 struct demo_stats_resp
 {
@@ -552,6 +576,116 @@ void check_composable_resource_engine(checklist& expect)
         "ts_sdk_emitter generates strongly-typed TypeScript client and /docs HTML");
 }
 
+void check_in_process_e2e_pipeline(checklist& expect)
+{
+    cnetmod::http::router routes;
+    auto openapi = std::make_shared<web::openapi_builder>();
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put({.tenant_id = "tenant-a", .plan = "pro"});
+    capsules->put({.tenant_id = "tenant-b", .plan = "pro"});
+
+    auto store = std::make_shared<in_memory_flag_store>();
+    cnetmod::metrics_collector metrics;
+    web::api_router api{routes, openapi, capsules};
+
+    routes.get("/metrics", cnetmod::metrics_handler(metrics));
+
+    api.post_json<validated_signup_req>(
+        {.path = "/api/v1/demo/signup",
+         .summary = "Validated signup",
+         .operation_id = "demoSignup",
+         .tag = "demo",
+         .is_anonymous = true},
+        [](cnetmod::http::request_context&, const validated_signup_req& req)
+            -> cnetmod::task<web::api_result>
+        {
+            co_return cnetmod::json::object({{"email", req.email}, {"seats", req.seats}});
+        });
+
+    web::resource<demo_flag_spec>(api, store)
+        .member_action<demo_approve_req>(
+            "POST", "/:id/approve", "approve",
+            [](const saas::tenant_scope&, const demo_flag_record& entity,
+               const demo_approve_req&)
+                -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
+            {
+                co_return demo_approve_resp{.id = entity.id, .approved = true};
+            })
+        .mount();
+
+    cnetboot::framework::tenant::tenant_options tenant_opts{
+        .enabled = true,
+        .require_header = false,
+        .header_name = "X-Tenant-Id",
+        .default_tenant = "tenant-a",
+    };
+
+    std::vector<cnetmod::http::middleware_fn> chain;
+    chain.push_back(cnetmod::recover());
+    chain.push_back(cnetmod::request_id());
+    chain.push_back(cnetmod::metrics_middleware(metrics));
+    chain.push_back(cnetmod::cors({
+        .allow_origins = {"https://app.cnetboot.dev"},
+        .allow_headers = {"Content-Type", "X-Tenant-Id"},
+    }));
+    chain.push_back(cnetboot::framework::tenant::tenant_middleware(tenant_opts));
+
+    web::test_client client{routes, std::move(chain)};
+
+    // 1. CORS preflight + X-Request-ID propagation through native cnetmod middleware
+    const auto preflight = client.options("/api/v1/demo/flags",
+        {{"Origin", "https://app.cnetboot.dev"},
+         {"Access-Control-Request-Method", "POST"}});
+    expect.check(preflight.status == 204 &&
+            !preflight.header("X-Request-ID").empty() &&
+            preflight.header("Access-Control-Allow-Origin") == "https://app.cnetboot.dev",
+        "in-process test_client executes native cnetmod CORS + X-Request-ID middleware");
+
+    // 2. Compile-time validate(dto, v) + RFC 9457 Problem Details
+    const auto bad_signup = client.post_json("/api/v1/demo/signup",
+        cnetmod::json::object({{"email", "not-an-email"}, {"seats", 0}}));
+    const auto bad_json = bad_signup.json();
+    expect.check(bad_signup.status == 400 &&
+            bad_signup.header("Content-Type").contains("application/problem+json") &&
+            bad_json && bad_json->contains("errors") &&
+            (*bad_json)["errors"].get_array().size() == 2,
+        "api_router auto-runs validate(dto, v) and responds with RFC 9457 Problem Details");
+
+    // 3. End-to-end resource_engine CRUD + tenant RLS cross-tenant 404 + member_action
+    const auto created = client.post_json("/api/v1/demo/flags",
+        cnetmod::json::object({
+            {"key", "ai_fast_mode"},
+            {"enabled", true},
+            {"tenant_id", "tenant-evil"},
+            {"secret_hash", "leaked"},
+        }),
+        {{"X-Tenant-Id", "tenant-a"}});
+    const auto created_json = created.json();
+    expect.check(created.status == 200 && created_json &&
+            created_json->contains("id") && !created_json->contains("secret_hash"),
+        "resource_engine POST creates entity under tenant-a and redacts non-readable fields");
+
+    const auto cross_tenant = client.get("/api/v1/demo/flags/1",
+        {{"X-Tenant-Id", "tenant-b"}});
+    expect.check(cross_tenant.status == 404,
+        "resource_engine enforces tenant RLS: tenant-b receives 404 for tenant-a entity");
+
+    const auto approved = client.post_json("/api/v1/demo/flags/1/approve",
+        cnetmod::json::object({{"reason", "canary passed"}}),
+        {{"X-Tenant-Id", "tenant-a"}});
+    const auto approved_json = approved.json();
+    expect.check(approved.status == 200 && approved_json &&
+            cnetmod::json::from_document<bool>((*approved_json)["approved"]).value_or(false),
+        "resource_engine member_action executes with RLS entity preloading");
+
+    // 4. Native cnetmod Prometheus /metrics endpoint
+    const auto metrics_resp = client.get("/metrics");
+    expect.check(metrics_resp.status == 200 &&
+            metrics_resp.body.contains("http_requests_total") &&
+            metrics.requests_total.load() >= 4,
+        "native cnetmod metrics_middleware & /metrics handler record live requests");
+}
+
 } // namespace
 
 auto main() -> int
@@ -561,5 +695,6 @@ auto main() -> int
     check_payment_http_transport_and_oidc(expect);
     check_schema_reflection_and_crypto(expect);
     check_composable_resource_engine(expect);
+    check_in_process_e2e_pipeline(expect);
     return expect.report();
 }

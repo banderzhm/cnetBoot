@@ -8,7 +8,7 @@ import cnetmod.coro.cancel;
 import cnetmod.coro.task;
 import cnetmod.orm;
 import cnetmod.protocol.http;
-import cnetmod.protocol.http.middleware.body_limit;
+import cnetmod.protocol.http.middleware;
 import cnetmod.protocol.mysql;
 import cnetmod.protocol.redis;
 import cnetboot.chat.mapper.chat_mapper;
@@ -106,6 +106,10 @@ auto platform_module::register_components(
     cnetmod::application::registration_context &context)
     -> std::expected<void, std::string> {
   const auto options = context.options.current<platform_options>("platform");
+  context.components.singleton<cnetmod::metrics_collector>(
+      [](cnetmod::application::component_resolver &) {
+        return std::make_shared<cnetmod::metrics_collector>();
+      });
   context.components.singleton<cnetboot::framework::web::openapi_builder>(
       [](cnetmod::application::component_resolver &) {
         return std::make_shared<cnetboot::framework::web::openapi_builder>(
@@ -338,6 +342,9 @@ auto platform_module::compose(
             .detail = std::format("dead_letter={}", *dlq)};
       });
 
+  auto metrics = context.components.shared<cnetmod::metrics_collector>();
+  context.routes.get("/metrics", cnetmod::metrics_handler(*metrics),
+                     cnetboot::framework::web::anonymous());
   context.routes.get("/health/live",
                      cnetboot::framework::health::liveness_handler(),
                      cnetboot::framework::web::anonymous());
@@ -422,6 +429,35 @@ auto platform_module::compose(
         co_return;
       });
 
+  // Native cnetmod production edge & observability pipeline (outer -> inner):
+  // recover -> request_id -> W3C tracing -> Prometheus metrics -> access_log -> CORS
+  context.middleware.push_back(cnetmod::recover());
+  context.middleware.push_back(cnetmod::request_id());
+  if (auto trace_mw = cnetmod::http::tracing::tracing_middleware({
+          .emit_response_traceparent = true,
+          .on_end = [](const cnetmod::http::tracing::completed_span &span) {
+            const auto us = std::chrono::duration_cast<std::chrono::microseconds>(
+                span.elapsed).count();
+            logger::debug{"trace_id={} span_id={} {} {} status={} elapsed_us={}",
+                          span.context.trace_id, span.context.span_id,
+                          span.method, span.path, span.status_code, us};
+          },
+      }))
+  {
+    context.middleware.push_back(std::move(trace_mw));
+  }
+  context.middleware.push_back(cnetmod::metrics_middleware(*metrics));
+  context.middleware.push_back(cnetmod::access_log());
+  context.middleware.push_back(cnetmod::cors({
+      .allow_origins = {"*"},
+      .allow_methods = {"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
+      .allow_headers = {"Content-Type", "Authorization", "X-API-Key",
+                        "X-Tenant-Id", "Idempotency-Key", "X-Request-ID",
+                        "traceparent"},
+      .expose_headers = {"X-Request-ID", "traceparent"},
+  }));
+
+  // Application SaaS & security pipeline:
   context.middleware.push_back(
       cnetboot::framework::tenant::tenant_middleware(*tenant));
   context.middleware.push_back(

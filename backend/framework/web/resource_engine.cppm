@@ -157,12 +157,12 @@ template <typename FieldT>
     if constexpr (is_optional_v<Clean>)
     {
         if (!value.has_value())
-            return cnetmod::json::document{nullptr};
+            return cnetmod::json::document(nullptr);
         return field_to_document(*value);
     }
     else
     {
-        return cnetmod::json::document{value};
+        return cnetmod::json::document(value);
     }
 }
 
@@ -493,7 +493,7 @@ public:
                         respond_error(req, cnetboot::framework::error::error_code::request_not_found);
                         co_return;
                     }
-                    const auto body = cnetmod::json::parse_lenient<ReqDto>(
+                    const auto body = decode_request_body<ReqDto>(
                         co_await req.read_full_body());
                     if (!body)
                     {

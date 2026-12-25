@@ -22,6 +22,7 @@ import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.schema_reflect;
+import cnetboot.framework.web.validation;
 
 export namespace cnetboot::framework::web {
 
@@ -103,6 +104,59 @@ public:
         return build_metadata(spec);
     }
 
+    /// Writes an RFC 9457 Problem Details JSON response for validation failures.
+    static void respond_validation_problem(cnetmod::http::request_context& req,
+        const validation_result& vr)
+    {
+        auto field_errors = cnetmod::json::array();
+        for (const auto& e : vr.errors())
+        {
+            field_errors.get_array().push_back(cnetmod::json::object({
+                {"field", e.field},
+                {"rule", e.rule},
+                {"message", e.message},
+            }));
+        }
+        auto problem = cnetmod::json::object({
+            {"type", "urn:cnetboot:error:request.invalid_argument"},
+            {"title", "Validation Failed"},
+            {"status", 400},
+            {"code", "REQUEST.INVALID_ARGUMENT"},
+            {"detail", "One or more request fields failed validation"},
+            {"errors", std::move(field_errors)},
+        });
+        respond_document(req, std::move(problem), cnetmod::http::status::bad_request);
+        req.resp().set_header("Content-Type", "application/problem+json; charset=utf-8");
+    }
+
+    /// Runs compile-time `dto.validate(validator&)` or ADL `validate(dto, validator&)` if defined.
+    template <typename BodyDto>
+    [[nodiscard]] static auto run_dto_validation(cnetmod::http::request_context& req,
+        const BodyDto& body) -> bool
+    {
+        if constexpr (requires(const BodyDto& b, validator& v) { b.validate(v); })
+        {
+            validator v;
+            body.validate(v);
+            if (auto checked = v.finish(); !checked)
+            {
+                respond_validation_problem(req, checked.error());
+                return false;
+            }
+        }
+        else if constexpr (requires(const BodyDto& b, validator& v) { validate(b, v); })
+        {
+            validator v;
+            validate(body, v);
+            if (auto checked = v.finish(); !checked)
+            {
+                respond_validation_problem(req, checked.error());
+                return false;
+            }
+        }
+        return true;
+    }
+
     /// Writes any std::expected<T, error_code> to the HTTP response:
     /// - json::document -> respond_document
     /// - void           -> {"success": true}
@@ -126,7 +180,13 @@ public:
         }
         else
         {
-            respond_json(req, *result, status);
+            if (const auto encoded = cnetmod::json::write(*result))
+                req.json(status, *encoded);
+            else if constexpr (std::is_aggregate_v<std::remove_cvref_t<T>> &&
+                !std::is_array_v<std::remove_cvref_t<T>>)
+                respond_document(req, encode_response_body(*result), status);
+            else
+                respond_serialization_failure(req, encoded.error().message());
         }
     }
 
@@ -165,13 +225,15 @@ public:
                     respond_error(req, scope.error());
                     co_return;
                 }
-                const auto body = cnetmod::json::parse_lenient<BodyDto>(
+                const auto body = decode_request_body<BodyDto>(
                     co_await req.read_full_body());
                 if (!body)
                 {
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
+                if (!run_dto_validation(req, *body))
+                    co_return;
                 respond_expected(req, co_await fn(*scope, *body), status);
             },
             meta);
@@ -263,13 +325,15 @@ public:
             [status, fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
-                const auto body = cnetmod::json::parse_lenient<BodyDto>(
+                const auto body = decode_request_body<BodyDto>(
                     co_await req.read_full_body());
                 if (!body)
                 {
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
+                if (!run_dto_validation(req, *body))
+                    co_return;
                 respond_expected(req, co_await fn(req, *body), status);
             },
             build_metadata(spec));
@@ -303,13 +367,15 @@ public:
             [status, fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
-                const auto body = cnetmod::json::parse_lenient<BodyDto>(
+                const auto body = decode_request_body<BodyDto>(
                     co_await req.read_full_body());
                 if (!body)
                 {
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
+                if (!run_dto_validation(req, *body))
+                    co_return;
                 respond_expected(req, co_await fn(req, *body), status);
             },
             build_metadata(spec));
