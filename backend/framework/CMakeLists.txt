@@ -4,6 +4,7 @@
 cnetboot_module(framework_core
     SOURCES
         error/error_code.cpp
+        crypto.cpp
         time.cpp
         migration/schema_migrator.cpp
         outbox/outbox.cpp
@@ -18,6 +19,7 @@ cnetboot_module(framework_core
         storage/object_storage.cpp
     MODULES
         error/error_code.cppm
+        crypto.cppm
         encoding.cppm
         pagination.cppm
         time.cppm
@@ -88,6 +90,7 @@ cnetboot_module(framework_web
         web/rate_limit.cppm
         web/idempotency.cppm
         web/validation.cppm
+        web/schema_reflect.cppm
         web/openapi.cppm
         web/api_router.cppm
         tenant/tenant_context.cppm

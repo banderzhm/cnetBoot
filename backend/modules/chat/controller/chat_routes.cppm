@@ -9,7 +9,6 @@ import cnetmod.protocol.http;
 import cnetboot.chat.controller.chat_route_context;
 import cnetboot.chat.service.chat_service;
 import cnetboot.chat.service.chat_service_factory;
-import cnetboot.framework.web.route_handler;
 
 export namespace cnetboot::chat {
 

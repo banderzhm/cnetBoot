@@ -122,7 +122,8 @@ auto normalize_reference_context(
 auto handle_session_create(cnetmod::http::request_context &context,
                            const cnetboot::chat::dto::chat_session_request &body,
                            const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<
+        web::typed_api_result<cnetboot::chat::dto::chat_session_response>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
@@ -141,8 +142,7 @@ auto handle_session_create(cnetmod::http::request_context &context,
       co_await (*scope)->service.create_session(request, actor_from(context));
   if (!created)
     co_return std::unexpected{created.error()};
-  co_return cnetboot::chat::dto::to_document(
-      cnetboot::chat::dto::project(*created));
+  co_return cnetboot::chat::dto::project(*created);
 }
 
 auto handle_session_list(cnetmod::http::request_context &context,
@@ -173,7 +173,8 @@ auto handle_session_list(cnetmod::http::request_context &context,
 
 auto handle_session_read(cnetmod::http::request_context &context,
                          const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<
+        web::typed_api_result<cnetboot::chat::dto::chat_session_response>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
@@ -185,14 +186,14 @@ auto handle_session_read(cnetmod::http::request_context &context,
   const auto found = co_await (*scope)->service.find_session(*id);
   if (!found)
     co_return std::unexpected{found.error()};
-  co_return cnetboot::chat::dto::to_document(
-      cnetboot::chat::dto::project(*found));
+  co_return cnetboot::chat::dto::project(*found);
 }
 
 auto handle_session_update(cnetmod::http::request_context &context,
                            const cnetboot::chat::dto::chat_session_request &body,
                            const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<
+        web::typed_api_result<cnetboot::chat::dto::chat_session_response>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
@@ -223,13 +224,12 @@ auto handle_session_update(cnetmod::http::request_context &context,
       *id, patch, actor_from(context));
   if (!updated)
     co_return std::unexpected{updated.error()};
-  co_return cnetboot::chat::dto::to_document(
-      cnetboot::chat::dto::project(*updated));
+  co_return cnetboot::chat::dto::project(*updated);
 }
 
 auto handle_session_delete(cnetmod::http::request_context &context,
                            const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<web::typed_api_result<void>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
@@ -242,7 +242,7 @@ auto handle_session_delete(cnetmod::http::request_context &context,
       co_await (*scope)->service.remove_session(*id, actor_from(context));
   if (!removed)
     co_return std::unexpected{removed.error()};
-  co_return cnetmod::json::object({{"success", true}});
+  co_return {};
 }
 
 auto handle_message_list(cnetmod::http::request_context &context,

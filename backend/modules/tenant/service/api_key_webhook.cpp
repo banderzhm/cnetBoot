@@ -3,6 +3,7 @@ module cnetboot.tenant.service.api_key_webhook;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
@@ -15,120 +16,12 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 using cnetboot::framework::constant_time_equal;
 using cnetboot::framework::to_hex;
+using cnetboot::framework::crypto::hmac_sha256_hex;
+using cnetboot::framework::crypto::sha256_bytes;
 
 [[nodiscard]] auto system_now_ms() noexcept -> std::int64_t
 {
     return cnetboot::framework::now_ms();
-}
-
-// Compact RFC 6234 SHA-256 + RFC 2104 HMAC-SHA256 (zero external dependencies).
-[[nodiscard]] auto sha256_bytes(std::string_view input) -> std::array<std::uint8_t, 32>
-{
-    static constexpr std::array<std::uint32_t, 64> k{
-        0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-        0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-        0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-        0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-        0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-        0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-        0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-        0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
-    };
-
-    std::array<std::uint32_t, 8> h{
-        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
-        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u,
-    };
-
-    const std::uint64_t bit_len = static_cast<std::uint64_t>(input.size()) * 8u;
-    std::vector<std::uint8_t> msg(input.size());
-    for (std::size_t i = 0; i < input.size(); ++i)
-        msg[i] = static_cast<std::uint8_t>(input[i]);
-    msg.push_back(0x80u);
-    while ((msg.size() % 64u) != 56u)
-        msg.push_back(0u);
-    for (int shift = 56; shift >= 0; shift -= 8)
-        msg.push_back(static_cast<std::uint8_t>((bit_len >> shift) & 0xFFu));
-
-    auto rotr = [](std::uint32_t x, unsigned n) noexcept -> std::uint32_t
-    {
-        return (x >> n) | (x << (32u - n));
-    };
-
-    for (std::size_t chunk = 0; chunk < msg.size(); chunk += 64u)
-    {
-        std::array<std::uint32_t, 64> w{};
-        for (std::size_t i = 0; i < 16u; ++i)
-        {
-            const std::size_t j = chunk + i * 4u;
-            w[i] = (static_cast<std::uint32_t>(msg[j]) << 24u) |
-                (static_cast<std::uint32_t>(msg[j + 1]) << 16u) |
-                (static_cast<std::uint32_t>(msg[j + 2]) << 8u) |
-                static_cast<std::uint32_t>(msg[j + 3]);
-        }
-        for (std::size_t i = 16u; i < 64u; ++i)
-        {
-            const auto s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
-            const auto s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
-        }
-
-        auto [a, b, c, d, e, f, g, hh] = h;
-        for (std::size_t i = 0; i < 64u; ++i)
-        {
-            const auto s1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
-            const auto ch = (e & f) ^ ((~e) & g);
-            const auto temp1 = hh + s1 + ch + k[i] + w[i];
-            const auto s0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
-            const auto maj = (a & b) ^ (a & c) ^ (b & c);
-            const auto temp2 = s0 + maj;
-
-            hh = g; g = f; f = e; e = d + temp1;
-            d = c; c = b; b = a; a = temp1 + temp2;
-        }
-        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
-        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
-    }
-
-    std::array<std::uint8_t, 32> digest{};
-    for (std::size_t i = 0; i < 8u; ++i)
-    {
-        digest[i * 4 + 0] = static_cast<std::uint8_t>((h[i] >> 24u) & 0xFFu);
-        digest[i * 4 + 1] = static_cast<std::uint8_t>((h[i] >> 16u) & 0xFFu);
-        digest[i * 4 + 2] = static_cast<std::uint8_t>((h[i] >> 8u) & 0xFFu);
-        digest[i * 4 + 3] = static_cast<std::uint8_t>(h[i] & 0xFFu);
-    }
-    return digest;
-}
-
-[[nodiscard]] auto hmac_sha256_hex(std::string_view key, std::string_view data) -> std::string
-{
-    std::array<std::uint8_t, 64> block{};
-    if (key.size() > 64u)
-    {
-        const auto hashed = sha256_bytes(key);
-        std::ranges::copy(hashed, block.begin());
-    }
-    else
-    {
-        for (std::size_t i = 0; i < key.size(); ++i)
-            block[i] = static_cast<std::uint8_t>(key[i]);
-    }
-
-    std::string inner;
-    inner.reserve(64u + data.size());
-    for (const auto b : block)
-        inner.push_back(static_cast<char>(b ^ 0x36u));
-    inner.append(data);
-    const auto inner_hash = sha256_bytes(inner);
-
-    std::string outer;
-    outer.reserve(64u + 32u);
-    for (const auto b : block)
-        outer.push_back(static_cast<char>(b ^ 0x5Cu));
-    for (const auto b : inner_hash)
-        outer.push_back(static_cast<char>(b));
-    return to_hex(sha256_bytes(outer));
 }
 
 [[nodiscard]] auto random_hex(std::size_t bytes) -> std::string

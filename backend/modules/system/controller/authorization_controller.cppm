@@ -2,7 +2,6 @@ export module cnetboot.system.controller.authorization_controller;
 
 import std;
 import cnetmod.protocol.http;
-import cnetboot.framework.web.route_handler;
 import cnetboot.system.service.authorization_service;
 
 export namespace cnetboot::system {

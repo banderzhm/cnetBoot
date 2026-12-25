@@ -3,12 +3,15 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
+import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.schema_reflect;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
@@ -230,6 +233,101 @@ void check_payment_http_transport_and_oidc(checklist& expect)
         "every tenant and billing control-plane route enforces RBAC required_permissions");
 }
 
+struct demo_create_req
+{
+    std::string name;
+    std::int64_t quota{};
+    std::optional<std::string> note;
+    std::vector<std::string> tags;
+};
+
+struct demo_create_resp
+{
+    std::uint64_t id{};
+    bool active{true};
+    std::string name;
+};
+
+void check_schema_reflection_and_crypto(checklist& expect)
+{
+    namespace crypto = cnetboot::framework::crypto;
+
+    // 1. Unified BoringSSL crypto primitives
+    expect.check(
+        crypto::sha256_hex("abc") ==
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        "crypto::sha256_hex matches NIST test vector");
+    expect.check(
+        crypto::hmac_sha256_hex("key", "The quick brown fox jumps over the lazy dog") ==
+            "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8",
+        "crypto::hmac_sha256_hex matches RFC 2104 test vector");
+
+    const std::vector<std::uint8_t> raw{'c', 'n', 'e', 't', 'B', 'o', 'o', 't'};
+    const auto b64 = crypto::base64_encode(raw);
+    const auto decoded = crypto::base64_decode(b64);
+    expect.check(b64 == "Y25ldEJvb3Q=" && decoded && *decoded == raw,
+        "crypto::base64_encode/decode round-trips cleanly");
+
+    // 2. Compile-time OpenAPI 3.1 schema reflection via api_router
+    cnetmod::http::router routes;
+    auto openapi = std::make_shared<web::openapi_builder>();
+    web::api_router api{routes, openapi};
+
+    api.post_json<demo_create_req>(
+        {.path = "/api/v1/demo/items",
+         .summary = "Create demo item",
+         .operation_id = "createDemoItem",
+         .tag = "demo",
+         .permission = "demo:item:create"},
+        [](cnetmod::http::request_context&, const demo_create_req& req)
+            -> cnetmod::task<web::typed_api_result<demo_create_resp>>
+        {
+            co_return demo_create_resp{.id = 1, .active = true, .name = req.name};
+        });
+
+    auto str_of = [](const cnetmod::json::document& node) -> std::string
+    {
+        return cnetmod::json::from_document<std::string>(node).value_or("");
+    };
+
+    const auto doc = openapi->build_document();
+    const auto& post_op = doc["paths"]["/api/v1/demo/items"]["post"];
+    const auto& req_schema =
+        post_op["requestBody"]["content"]["application/json"]["schema"];
+    const auto& resp_schema =
+        post_op["responses"]["200"]["content"]["application/json"]["schema"];
+
+    expect.check(str_of(req_schema["type"]) == "object" &&
+            str_of(req_schema["properties"]["name"]["type"]) == "string" &&
+            str_of(req_schema["properties"]["quota"]["type"]) == "integer" &&
+            str_of(req_schema["properties"]["note"]["type"]) == "string" &&
+            str_of(req_schema["properties"]["tags"]["type"]) == "array" &&
+            str_of(req_schema["properties"]["tags"]["items"]["type"]) == "string",
+        "api_router reflects requestBody JSON Schema from C++23 aggregate DTO");
+
+    // Optional field 'note' must NOT appear in required, while name/quota/tags MUST.
+    bool has_name = false;
+    bool has_quota = false;
+    bool has_tags = false;
+    bool has_note = false;
+    for (const auto& entry : req_schema["required"].get_array())
+    {
+        const auto s = str_of(entry);
+        if (s == "name") has_name = true;
+        if (s == "quota") has_quota = true;
+        if (s == "tags") has_tags = true;
+        if (s == "note") has_note = true;
+    }
+    expect.check(has_name && has_quota && has_tags && !has_note,
+        "schema_reflect marks only non-optional fields as required");
+
+    expect.check(str_of(resp_schema["type"]) == "object" &&
+            str_of(resp_schema["properties"]["id"]["type"]) == "integer" &&
+            str_of(resp_schema["properties"]["active"]["type"]) == "boolean" &&
+            str_of(resp_schema["properties"]["name"]["type"]) == "string",
+        "api_router reflects 200 response JSON Schema from coroutine typed_api_result<T>");
+}
+
 } // namespace
 
 auto main() -> int
@@ -237,5 +335,6 @@ auto main() -> int
     checklist expect;
     check_s3_sigv4_storage(expect);
     check_payment_http_transport_and_oidc(expect);
+    check_schema_reflection_and_crypto(expect);
     return expect.report();
 }

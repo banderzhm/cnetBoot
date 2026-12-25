@@ -36,6 +36,8 @@ struct openapi_operation
     std::string permission;
     bool requires_auth{true};
     int success_status{200};
+    std::optional<cnetmod::json::document> request_schema{};
+    std::optional<cnetmod::json::document> response_schema{};
 };
 
 

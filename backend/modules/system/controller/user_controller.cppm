@@ -3,7 +3,6 @@ export module cnetboot.system.controller.user_controller;
 import std;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
-import cnetboot.framework.web.route_handler;
 import cnetboot.system.service.user_service;
 
 export namespace cnetboot::system {

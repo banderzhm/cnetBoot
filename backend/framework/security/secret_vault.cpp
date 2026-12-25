@@ -3,11 +3,11 @@ module;
 
 #include <openssl/evp.h>
 #include <openssl/rand.h>
-#include <openssl/sha.h>
 
 module cnetboot.framework.security.secret_vault;
 
 import std;
+import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
@@ -51,10 +51,8 @@ auto secret_vault::add_passphrase_key(std::string key_id, std::string_view secre
 {
     if (secret.empty())
         return std::unexpected{"passphrase secret must not be empty"};
-    std::array<std::byte, 32> derived{};
-    SHA256(reinterpret_cast<const unsigned char*>(secret.data()), secret.size(),
-        reinterpret_cast<unsigned char*>(derived.data()));
-    return add_key(std::move(key_id), derived, make_primary);
+    const auto digest = cnetboot::framework::crypto::sha256_bytes(secret);
+    return add_key(std::move(key_id), std::as_bytes(std::span{digest}), make_primary);
 }
 
 auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,

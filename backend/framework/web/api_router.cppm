@@ -4,8 +4,9 @@ module;
 
 /**
  * @brief Single-source-of-truth typed API router unifying runtime HTTP routing,
- *        RBAC required_permissions, OpenAPI 3.1 metadata, tenant_scope extraction,
- *        JSON body decoding, and std::expected response serialization.
+ *        RBAC required_permissions, compile-time OpenAPI 3.1 schema reflection,
+ *        tenant_scope extraction, JSON body decoding, and std::expected response
+ *        serialization.
  */
 export module cnetboot.framework.web.api_router;
 
@@ -20,13 +21,34 @@ import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
 import cnetboot.framework.web.route_handler;
+import cnetboot.framework.web.schema_reflect;
 
 export namespace cnetboot::framework::web {
 
+template <typename T>
+using typed_api_result = std::expected<T, cnetboot::framework::error::error_code>;
 
-using api_result = std::expected<cnetmod::json::document,
-    cnetboot::framework::error::error_code>;
+using api_result = typed_api_result<cnetmod::json::document>;
 
+namespace detail {
+
+template <typename T>
+struct task_expected_value
+{
+    using type = void;
+};
+
+template <typename V, typename E>
+struct task_expected_value<cnetmod::task<std::expected<V, E>>>
+{
+    using type = V;
+};
+
+template <typename TaskT>
+using task_expected_value_t =
+    typename task_expected_value<std::remove_cvref_t<TaskT>>::type;
+
+} // namespace detail
 
 struct api_route_spec
 {
@@ -41,7 +63,6 @@ struct api_route_spec
     std::optional<cnetmod::http::endpoint_metadata> metadata{};
 };
 
-
 class api_router
 {
 public:
@@ -54,36 +75,59 @@ public:
     {
     }
 
-    /// Adapts a coroutine returning task<api_result> into a standard HTTP handler.
-    template <typename Handler>
-    [[nodiscard]] static auto adapt_json(Handler&& handler)
+    /// Writes any std::expected<T, error_code> to the HTTP response:
+    /// - json::document -> respond_document
+    /// - void           -> {"success": true}
+    /// - typed DTO      -> respond_json<T> (direct JSON serialization)
+    template <typename T>
+    static void respond_expected(cnetmod::http::request_context& req,
+        typed_api_result<T> result, int status = cnetmod::http::status::ok)
     {
-        return [fn = std::forward<Handler>(handler)](
+        if (!result)
+        {
+            respond_error(req, result.error());
+            return;
+        }
+        if constexpr (std::same_as<std::remove_cvref_t<T>, void>)
+        {
+            respond_document(req, cnetmod::json::object({{"success", true}}), status);
+        }
+        else if constexpr (std::same_as<std::remove_cvref_t<T>, cnetmod::json::document>)
+        {
+            respond_document(req, std::move(*result), status);
+        }
+        else
+        {
+            respond_json(req, *result, status);
+        }
+    }
+
+    /// Adapts a coroutine returning task<expected<T, error_code>> into a standard HTTP handler.
+    template <typename Handler>
+    [[nodiscard]] static auto adapt_json(Handler&& handler,
+        int status = cnetmod::http::status::ok)
+    {
+        return [fn = std::forward<Handler>(handler), status](
                    cnetmod::http::request_context& req) -> cnetmod::task<void>
         {
-            respond_expected(req, co_await fn(req));
+            respond_expected(req, co_await fn(req), status);
         };
     }
 
-    /// Writes an api_result directly to the HTTP response.
-    static void respond_expected(cnetmod::http::request_context& req, api_result result)
-    {
-        if (!result)
-            respond_error(req, result.error());
-        else
-            respond_document(req, std::move(*result));
-    }
-
-    /// Registers a typed tenant-scoped POST endpoint with automatic JSON body decoding.
+    /// Registers a typed tenant-scoped POST endpoint with automatic JSON body decoding
+    /// and compile-time OpenAPI request/response schema reflection.
     template <typename BodyDto, typename Handler>
     auto post(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("POST", spec);
+        using RespT = detail::task_expected_value_t<std::invoke_result_t<
+            Handler&, const cnetboot::framework::saas::tenant_scope&, const BodyDto&>>;
+        record_openapi<BodyDto, RespT>("POST", spec);
         const auto meta = build_metadata(spec);
+        const auto status = spec.success_status;
         auto capsules = capsules_;
         routes_->post(
             spec.path,
-            [capsules = std::move(capsules),
+            [capsules = std::move(capsules), status,
              fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
@@ -100,22 +144,26 @@ public:
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
-                respond_expected(req, co_await fn(*scope, *body));
+                respond_expected(req, co_await fn(*scope, *body), status);
             },
             meta);
         return *this;
     }
 
-    /// Registers a tenant-scoped GET endpoint returning task<api_result>.
+    /// Registers a tenant-scoped GET endpoint returning task<expected<RespT, error_code>>.
     template <typename Handler>
     auto get(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("GET", spec);
+        using RespT = detail::task_expected_value_t<std::invoke_result_t<
+            Handler&, const cnetboot::framework::saas::tenant_scope&,
+            cnetmod::http::request_context&>>;
+        record_openapi<void, RespT>("GET", spec);
         const auto meta = build_metadata(spec);
+        const auto status = spec.success_status;
         auto capsules = capsules_;
         routes_->get(
             spec.path,
-            [capsules = std::move(capsules),
+            [capsules = std::move(capsules), status,
              fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
@@ -125,22 +173,26 @@ public:
                     respond_error(req, scope.error());
                     co_return;
                 }
-                respond_expected(req, co_await fn(*scope, req));
+                respond_expected(req, co_await fn(*scope, req), status);
             },
             meta);
         return *this;
     }
 
-    /// Registers a tenant-scoped DELETE endpoint returning task<api_result>.
+    /// Registers a tenant-scoped DELETE endpoint returning task<expected<RespT, error_code>>.
     template <typename Handler>
     auto del(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("DELETE", spec);
+        using RespT = detail::task_expected_value_t<std::invoke_result_t<
+            Handler&, const cnetboot::framework::saas::tenant_scope&,
+            cnetmod::http::request_context&>>;
+        record_openapi<void, RespT>("DELETE", spec);
         const auto meta = build_metadata(spec);
+        const auto status = spec.success_status;
         auto capsules = capsules_;
         routes_->del(
             spec.path,
-            [capsules = std::move(capsules),
+            [capsules = std::move(capsules), status,
              fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
@@ -150,30 +202,37 @@ public:
                     respond_error(req, scope.error());
                     co_return;
                 }
-                respond_expected(req, co_await fn(*scope, req));
+                respond_expected(req, co_await fn(*scope, req), status);
             },
             meta);
         return *this;
     }
 
-    /// Registers a request-scoped GET endpoint returning task<api_result>.
+    /// Registers a request-scoped GET endpoint returning task<expected<RespT, error_code>>.
     template <typename Handler>
     auto get_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("GET", spec);
-        routes_->get(spec.path, adapt_json(std::forward<Handler>(handler)),
+        using RespT = detail::task_expected_value_t<
+            std::invoke_result_t<Handler&, cnetmod::http::request_context&>>;
+        record_openapi<void, RespT>("GET", spec);
+        routes_->get(spec.path,
+            adapt_json(std::forward<Handler>(handler), spec.success_status),
             build_metadata(spec));
         return *this;
     }
 
-    /// Registers a request-scoped POST endpoint with automatic JSON body decoding.
+    /// Registers a request-scoped POST endpoint with automatic JSON body decoding
+    /// and compile-time OpenAPI request/response schema reflection.
     template <typename BodyDto, typename Handler>
     auto post_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("POST", spec);
+        using RespT = detail::task_expected_value_t<std::invoke_result_t<
+            Handler&, cnetmod::http::request_context&, const BodyDto&>>;
+        record_openapi<BodyDto, RespT>("POST", spec);
+        const auto status = spec.success_status;
         routes_->post(
             spec.path,
-            [fn = std::forward<Handler>(handler)](
+            [status, fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
                 const auto body = cnetmod::json::parse_lenient<BodyDto>(
@@ -183,30 +242,37 @@ public:
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
-                respond_expected(req, co_await fn(req, *body));
+                respond_expected(req, co_await fn(req, *body), status);
             },
             build_metadata(spec));
         return *this;
     }
 
-    /// Registers a request-scoped POST endpoint without body decoding returning task<api_result>.
+    /// Registers a request-scoped POST endpoint without body decoding.
     template <typename Handler>
     auto post_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("POST", spec);
-        routes_->post(spec.path, adapt_json(std::forward<Handler>(handler)),
+        using RespT = detail::task_expected_value_t<
+            std::invoke_result_t<Handler&, cnetmod::http::request_context&>>;
+        record_openapi<void, RespT>("POST", spec);
+        routes_->post(spec.path,
+            adapt_json(std::forward<Handler>(handler), spec.success_status),
             build_metadata(spec));
         return *this;
     }
 
-    /// Registers a request-scoped PATCH endpoint with automatic JSON body decoding.
+    /// Registers a request-scoped PATCH endpoint with automatic JSON body decoding
+    /// and compile-time OpenAPI request/response schema reflection.
     template <typename BodyDto, typename Handler>
     auto patch_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("PATCH", spec);
+        using RespT = detail::task_expected_value_t<std::invoke_result_t<
+            Handler&, cnetmod::http::request_context&, const BodyDto&>>;
+        record_openapi<BodyDto, RespT>("PATCH", spec);
+        const auto status = spec.success_status;
         routes_->patch(
             spec.path,
-            [fn = std::forward<Handler>(handler)](
+            [status, fn = std::forward<Handler>(handler)](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
                 const auto body = cnetmod::json::parse_lenient<BodyDto>(
@@ -216,18 +282,21 @@ public:
                     respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
                     co_return;
                 }
-                respond_expected(req, co_await fn(req, *body));
+                respond_expected(req, co_await fn(req, *body), status);
             },
             build_metadata(spec));
         return *this;
     }
 
-    /// Registers a request-scoped DELETE endpoint returning task<api_result>.
+    /// Registers a request-scoped DELETE endpoint returning task<expected<RespT, error_code>>.
     template <typename Handler>
     auto del_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("DELETE", spec);
-        routes_->del(spec.path, adapt_json(std::forward<Handler>(handler)),
+        using RespT = detail::task_expected_value_t<
+            std::invoke_result_t<Handler&, cnetmod::http::request_context&>>;
+        record_openapi<void, RespT>("DELETE", spec);
+        routes_->del(spec.path,
+            adapt_json(std::forward<Handler>(handler), spec.success_status),
             build_metadata(spec));
         return *this;
     }
@@ -236,7 +305,7 @@ public:
     template <typename Handler>
     auto raw_get(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("GET", spec);
+        record_openapi<void, void>("GET", spec);
         routes_->get(spec.path, std::forward<Handler>(handler), build_metadata(spec));
         return *this;
     }
@@ -245,7 +314,7 @@ public:
     template <typename Handler>
     auto raw_post(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi("POST", spec);
+        record_openapi<void, void>("POST", spec);
         routes_->post(spec.path, std::forward<Handler>(handler), build_metadata(spec));
         return *this;
     }
@@ -287,6 +356,7 @@ private:
         return {};
     }
 
+    template <typename ReqDto, typename RespDto>
     void record_openapi(std::string_view method, const api_route_spec& spec) const
     {
         if (!openapi_)
@@ -302,6 +372,11 @@ private:
         };
         if (!spec.tag.empty())
             op.tags.push_back(spec.tag);
+        if constexpr (!std::same_as<ReqDto, void>)
+            op.request_schema = json_schema_for<ReqDto>();
+        if constexpr (!std::same_as<RespDto, void> &&
+            !std::same_as<std::remove_cvref_t<RespDto>, cnetmod::json::document>)
+            op.response_schema = json_schema_for<RespDto>();
         openapi_->add_operation(std::move(op));
     }
 

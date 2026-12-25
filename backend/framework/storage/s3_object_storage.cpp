@@ -1,14 +1,9 @@
 
-module;
-
-#include <openssl/evp.h>
-#include <openssl/hmac.h>
-#include <openssl/sha.h>
-
 module cnetboot.framework.storage.s3_object_storage;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
@@ -19,36 +14,18 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 using cnetboot::framework::to_hex;
-
-[[nodiscard]] auto sha256_hex(std::span<const std::byte> data) -> std::string
-{
-    std::array<std::uint8_t, 32> digest{};
-    SHA256(reinterpret_cast<const unsigned char*>(data.data()), data.size(), digest.data());
-    return to_hex(digest);
-}
-
-[[nodiscard]] auto sha256_hex(std::string_view text) -> std::string
-{
-    return sha256_hex(std::as_bytes(std::span{text}));
-}
+using cnetboot::framework::crypto::sha256_hex;
 
 [[nodiscard]] auto hmac_raw(std::span<const std::uint8_t> key, std::string_view data)
     -> std::array<std::uint8_t, 32>
 {
-    std::array<std::uint8_t, 32> mac{};
-    unsigned int mac_len = 0;
-    HMAC(EVP_sha256(),
-        key.data(), static_cast<int>(key.size()),
-        reinterpret_cast<const unsigned char*>(data.data()), data.size(),
-        mac.data(), &mac_len);
-    return mac;
+    return cnetboot::framework::crypto::hmac_sha256(key, data);
 }
 
 [[nodiscard]] auto hmac_raw(std::string_view key, std::string_view data)
     -> std::array<std::uint8_t, 32>
 {
-    return hmac_raw(std::span<const std::uint8_t>{
-        reinterpret_cast<const std::uint8_t*>(key.data()), key.size()}, data);
+    return cnetboot::framework::crypto::hmac_sha256(key, data);
 }
 
 [[nodiscard]] auto extract_host(std::string_view endpoint) -> std::string

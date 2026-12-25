@@ -3,7 +3,6 @@ module;
 
 #include <openssl/bio.h>
 #include <openssl/evp.h>
-#include <openssl/hmac.h>
 #include <openssl/pem.h>
 
 module cnetboot.billing.service.payment_rails;
@@ -11,6 +10,7 @@ module cnetboot.billing.service.payment_rails;
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
+import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
@@ -23,6 +23,9 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 using cnetboot::framework::constant_time_equal;
 using cnetboot::framework::to_hex;
+using cnetboot::framework::crypto::base64_decode;
+using cnetboot::framework::crypto::base64_encode;
+using cnetboot::framework::crypto::hmac_sha256_hex;
 
 struct bio_deleter { void operator()(BIO* b) const noexcept { BIO_free(b); } };
 struct pkey_deleter { void operator()(EVP_PKEY* k) const noexcept { EVP_PKEY_free(k); } };
@@ -37,42 +40,6 @@ using cipher_ctx_ptr = std::unique_ptr<EVP_CIPHER_CTX, cipher_ctx_deleter>;
 [[nodiscard]] auto now_sec_clock() noexcept -> std::int64_t
 {
     return cnetboot::framework::now_sec();
-}
-
-[[nodiscard]] auto base64_encode(std::span<const std::uint8_t> bytes) -> std::string
-{
-    if (bytes.empty())
-        return {};
-    std::string out(((bytes.size() + 2) / 3) * 4, '\0');
-    const int written = EVP_EncodeBlock(
-        reinterpret_cast<unsigned char*>(out.data()),
-        bytes.data(), static_cast<int>(bytes.size()));
-    if (written < 0)
-        return {};
-    out.resize(static_cast<std::size_t>(written));
-    return out;
-}
-
-[[nodiscard]] auto base64_decode(std::string_view b64) -> std::optional<std::vector<std::uint8_t>>
-{
-    if (b64.empty())
-        return std::vector<std::uint8_t>{};
-    if (b64.size() % 4 != 0)
-        return std::nullopt;
-    std::size_t padding = 0;
-    if (b64.ends_with("==")) padding = 2;
-    else if (b64.ends_with("=")) padding = 1;
-
-    std::vector<std::uint8_t> out((b64.size() / 4) * 3);
-    const int written = EVP_DecodeBlock(
-        out.data(),
-        reinterpret_cast<const unsigned char*>(b64.data()),
-        static_cast<int>(b64.size()));
-    if (written < 0)
-        return std::nullopt;
-    const auto final_len = static_cast<std::size_t>(written) - padding;
-    out.resize(final_len);
-    return out;
 }
 
 [[nodiscard]] auto find_header(const header_table& headers, std::string_view target)
@@ -96,17 +63,6 @@ using cipher_ctx_ptr = std::unique_ptr<EVP_CIPHER_CTX, cipher_ctx_deleter>;
             return v;
     }
     return {};
-}
-
-[[nodiscard]] auto hmac_sha256_hex(std::string_view key, std::string_view data) -> std::string
-{
-    std::array<std::uint8_t, 32> mac{};
-    unsigned int mac_len = 0;
-    HMAC(EVP_sha256(),
-        key.data(), static_cast<int>(key.size()),
-        reinterpret_cast<const unsigned char*>(data.data()), data.size(),
-        mac.data(), &mac_len);
-    return to_hex(std::span<const std::uint8_t>{mac.data(), mac_len});
 }
 
 [[nodiscard]] auto verify_rsa_sha256(std::string_view public_key_pem,

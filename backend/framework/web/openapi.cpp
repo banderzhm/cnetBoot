@@ -60,8 +60,16 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
             {"401", cnetmod::json::object({{"description", "Unauthorized"}})},
             {"403", cnetmod::json::object({{"description", "Forbidden"}})},
         });
-        responses[std::to_string(op.success_status)] =
-            cnetmod::json::object({{"description", "Success"}});
+        auto success_resp = cnetmod::json::object({{"description", "Success"}});
+        if (op.response_schema)
+        {
+            success_resp["content"] = cnetmod::json::object({
+                {"application/json", cnetmod::json::object({
+                    {"schema", *op.response_schema},
+                })},
+            });
+        }
+        responses[std::to_string(op.success_status)] = std::move(success_resp);
 
         auto op_obj = cnetmod::json::object({
             {"summary", op.summary},
@@ -69,6 +77,17 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
             {"tags", std::move(tags)},
             {"responses", std::move(responses)},
         });
+        if (op.request_schema)
+        {
+            op_obj["requestBody"] = cnetmod::json::object({
+                {"required", true},
+                {"content", cnetmod::json::object({
+                    {"application/json", cnetmod::json::object({
+                        {"schema", *op.request_schema},
+                    })},
+                })},
+            });
+        }
         if (!params.get_array().empty())
             op_obj["parameters"] = std::move(params);
         if (!op.permission.empty())
