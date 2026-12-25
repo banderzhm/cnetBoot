@@ -207,8 +207,9 @@ Always respect the three-tier persistence hierarchy:
    - Use `cnetmod::mysql::with_params(...)` only when neither ORM nor XML can express the query.
    - Never concatenate untrusted strings into SQL and never use raw SQL for standard entity CRUD/upserts.
 
-**Migrations & timestamps**:
+**Migrations, dialects & timestamps**:
 - Migrations are append-only (`V00x__<name>.sql`); never rewrite released migration history.
+- Keep SQL portable across **both MySQL (`?`) and PostgreSQL (`$1..$N`)**: always pass the active `cnetmod::orm::sql_dialect` into `apply_dual_axis_rls` (single-table ORM/XML queries) or `apply_join_dual_axis_rls` (multi-table `LEFT JOIN` / `GROUP BY` / reporting XML queries with explicit table aliases and NULL-safe `LEFT JOIN` tenant guards), avoid vendor-only SQL hacks in shared XML mappers, and test complex JOIN / `GROUP BY` / `HAVING` / window queries under both dialects.
 - Store MySQL `DATETIME(6)` as UTC wall-clock values or `BIGINT` UTC epoch milliseconds (`now_ms()`); avoid session-time-zone SQL functions.
 
 ## Platform Extensibility Contracts
@@ -314,6 +315,17 @@ For fast incremental iteration in WSL2 after initial configure:
 ```bash
 cmake --build backend/build-clang -j8 && ctest --test-dir backend/build-clang --output-on-failure -j8
 ```
+
+### Build Acceleration Policy (Shared in Dev, Static in Release)
+
+`backend/cmake/Toolchain.cmake` provides built-in build acceleration that MUST be preserved:
+
+- **Development (fast incremental HTTP iteration on Linux/WSL2/macOS)**: enable `-DCNETBOOT_SHARED_WEB=ON` so all `*_web` controller targets build as **shared libraries (`.so`/`.dylib`)** with `$ORIGIN` RPATH — editing an HTTP route relinks only that controller shared library in ~1-2 seconds instead of relinking the entire server binary.
+- **Production / Release packaging**: keep `-DCNETBOOT_SHARED_WEB=OFF` (the default) so all modules link **statically** into a single self-contained `cnetboot_server` binary for Docker / bare-metal deployment.
+- **Always-on Clang/Ninja optimizations**:
+  - `-DCNETBOOT_USE_REDUCED_BMI=ON` (Clang 19+ `-fmodules-reduced-bmi`) minimizes downstream BMI cascades.
+  - Automatic fast linker detection (`mold` preferred, `lld` fallback) paired with Ninja `compile_pool` / `link_pool` job pools.
+  - Never disable these options or merge `*_web` controller sources back into core `cnetboot_<ctx>` targets.
 
 Install prefixes are `3rdparty/windows/` and `3rdparty/wsl-clang/`; build/install output is never committed. Real MySQL/Redis and tenant/security changes require real-service success, failure, timeout, concurrency, revocation, deletion, cross-tenant, and hierarchy tests. Report skipped tests explicitly.
 

@@ -86,4 +86,193 @@ template <cnetmod::orm::Model T>
     return dept_interceptor.apply(operation, std::move(statement));
 }
 
+namespace detail {
+
+[[nodiscard]] inline auto find_clause_case_insensitive(std::string_view sql,
+    std::string_view needle) -> std::size_t
+{
+    if (needle.empty() || sql.size() < needle.size())
+        return std::string_view::npos;
+    int paren_depth = 0;
+    bool in_single_quote = false;
+    for (std::size_t i = 0; i + needle.size() <= sql.size(); ++i)
+    {
+        const char ch = sql[i];
+        if (ch == '\'')
+        {
+            in_single_quote = !in_single_quote;
+            continue;
+        }
+        if (in_single_quote)
+            continue;
+        if (ch == '(') { ++paren_depth; continue; }
+        if (ch == ')') { if (paren_depth > 0) --paren_depth; continue; }
+        if (paren_depth != 0)
+            continue;
+
+        bool match = true;
+        for (std::size_t j = 0; j < needle.size(); ++j)
+        {
+            if (std::toupper(static_cast<unsigned char>(sql[i + j])) !=
+                std::toupper(static_cast<unsigned char>(needle[j])))
+            {
+                match = false;
+                break;
+            }
+        }
+        if (match)
+            return i;
+    }
+    return std::string_view::npos;
+}
+
+[[nodiscard]] inline auto next_placeholder(cnetmod::orm::sql_dialect dialect,
+    std::size_t& pg_index) -> std::string
+{
+    if (dialect == cnetmod::orm::sql_dialect::postgresql)
+        return std::format("${}", ++pg_index);
+    return "?";
+}
+
+[[nodiscard]] inline auto build_in_predicate(std::string_view qualified_col,
+    std::span<const std::int64_t> ids, cnetmod::orm::sql_dialect dialect,
+    std::size_t& pg_index, std::vector<cnetmod::orm::param_value>& params) -> std::string
+{
+    if (ids.empty())
+        return "1 = 0";
+    if (ids.size() == 1)
+    {
+        params.push_back(cnetmod::orm::param_value::from_int(ids.front()));
+        return std::format("{} = {}", qualified_col, next_placeholder(dialect, pg_index));
+    }
+    std::string expr = std::format("{} IN (", qualified_col);
+    for (std::size_t i = 0; i < ids.size(); ++i)
+    {
+        if (i > 0)
+            expr.append(", ");
+        params.push_back(cnetmod::orm::param_value::from_int(ids[i]));
+        expr.append(next_placeholder(dialect, pg_index));
+    }
+    expr.push_back(')');
+    return expr;
+}
+
+} // namespace detail
+
+struct join_rls_target
+{
+    std::string primary_alias;                      ///< Alias of the primary table (e.g. "o")
+    std::string tenant_column{"tenant_id"};
+    std::string dept_column{"dept_id"};
+    std::string owner_column{"owner_id"};
+    /// Optional joined table aliases that also hold tenant_id.
+    /// Wrapped as `(alias.tenant_id IS NULL OR alias.tenant_id IN (...))` to preserve LEFT JOIN semantics.
+    std::vector<std::string> left_joined_tenant_aliases{};
+};
+
+/**
+ * @brief Explicit multi-table JOIN dual-axis RLS injector for complex XML / reporting queries
+ *        across BOTH MySQL (`?`) and PostgreSQL (`$1..$N`) dialects.
+ *
+ * Injects tenant + department/owner predicates strictly before top-level
+ * GROUP BY / HAVING / ORDER BY / LIMIT / OFFSET clauses, preserving LEFT JOIN nullability.
+ */
+[[nodiscard]] inline auto apply_join_dual_axis_rls(
+    cnetmod::orm::intercepted_statement statement,
+    const hierarchy_scope& scope,
+    const join_rls_target& target,
+    cnetmod::orm::sql_dialect dialect = cnetmod::orm::sql_dialect::mysql)
+    -> std::expected<cnetmod::orm::intercepted_statement, std::string>
+{
+    if (target.primary_alias.empty())
+        return std::unexpected{"join_rls_target::primary_alias must not be empty"};
+
+    std::size_t pg_index = statement.parameters.size();
+    std::vector<std::string> predicates;
+
+    // 1. Primary table tenant pyramid predicate
+    const auto primary_tenant_col = std::format("{}.{}", target.primary_alias, target.tenant_column);
+    predicates.push_back(detail::build_in_predicate(
+        primary_tenant_col, scope.readable_tenant_ids(), dialect, pg_index, statement.parameters));
+
+    // 2. Joined tenant tables (NULL-safe so LEFT JOIN does not silently degrade to INNER JOIN)
+    for (const auto& alias : target.left_joined_tenant_aliases)
+    {
+        if (alias.empty())
+            continue;
+        const auto col = std::format("{}.{}", alias, target.tenant_column);
+        const auto in_expr = detail::build_in_predicate(
+            col, scope.readable_tenant_ids(), dialect, pg_index, statement.parameters);
+        predicates.push_back(std::format("({} IS NULL OR {})", col, in_expr));
+    }
+
+    // 3. Primary table department / owner pyramid predicate
+    switch (scope.data_scope())
+    {
+    case hierarchy_data_scope::all:
+        break;
+    case hierarchy_data_scope::dept_and_children:
+    case hierarchy_data_scope::dept_only:
+    case hierarchy_data_scope::custom:
+    {
+        const auto col = std::format("{}.{}", target.primary_alias, target.dept_column);
+        predicates.push_back(detail::build_in_predicate(
+            col, scope.readable_dept_ids(), dialect, pg_index, statement.parameters));
+        break;
+    }
+    case hierarchy_data_scope::self_only:
+    {
+        const auto col = std::format("{}.{}", target.primary_alias, target.owner_column);
+        statement.parameters.push_back(cnetmod::orm::param_value::from_int(scope.user_id()));
+        predicates.push_back(std::format("{} = {}", col,
+            detail::next_placeholder(dialect, pg_index)));
+        break;
+    }
+    }
+
+    std::string combined;
+    for (std::size_t i = 0; i < predicates.size(); ++i)
+    {
+        if (i > 0)
+            combined.append(" AND ");
+        combined.append(predicates[i]);
+    }
+
+    // Locate top-level tail clause boundary (GROUP BY / HAVING / ORDER BY / LIMIT / OFFSET)
+    std::size_t insert_pos = statement.sql.size();
+    for (const std::string_view tail :
+         {" GROUP BY ", " HAVING ", " ORDER BY ", " LIMIT ", " OFFSET "})
+    {
+        const auto pos = detail::find_clause_case_insensitive(statement.sql, tail);
+        if (pos != std::string_view::npos && pos < insert_pos)
+            insert_pos = pos;
+    }
+
+    const auto where_pos = detail::find_clause_case_insensitive(
+        std::string_view{statement.sql}.substr(0, insert_pos), " WHERE ");
+
+    std::string rewritten;
+    rewritten.reserve(statement.sql.size() + combined.size() + 32);
+    if (where_pos != std::string_view::npos)
+    {
+        const auto cond_start = where_pos + 7; // after " WHERE "
+        rewritten.append(statement.sql.substr(0, cond_start));
+        rewritten.push_back('(');
+        rewritten.append(statement.sql.substr(cond_start, insert_pos - cond_start));
+        rewritten.append(") AND (");
+        rewritten.append(combined);
+        rewritten.push_back(')');
+        rewritten.append(statement.sql.substr(insert_pos));
+    }
+    else
+    {
+        rewritten.append(statement.sql.substr(0, insert_pos));
+        rewritten.append(" WHERE ");
+        rewritten.append(combined);
+        rewritten.append(statement.sql.substr(insert_pos));
+    }
+    statement.sql = std::move(rewritten);
+    return statement;
+}
+
 } // namespace cnetboot::framework::saas

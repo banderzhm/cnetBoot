@@ -908,6 +908,134 @@ void check_dual_axis_pyramid_rls(checklist& expect)
     expect.check(hq_get.status == 200 && hq_patch.status == 403 &&
             other_get.status == 404 && peer_get.status == 404 && dir_get.status == 200,
         "resource_engine enforces dual-axis HTTP RLS: HQ read=200/write=403, other=404, peer=404, director=200");
+
+    // 6. Complex SQL stress suite across BOTH MySQL (?) and PostgreSQL ($1..$N) dialects:
+    //    JOINs with aliases, GROUP BY + HAVING + aggregates, window functions, UPDATE/DELETE, INSERT.
+    {
+        // 6a. Single-table interceptor fail-closed rejects multi-table JOINs without explicit join target;
+        //     apply_join_dual_axis_rls handles MySQL LEFT JOIN + alias + COALESCE + ORDER BY + LIMIT safely!
+        const cnetmod::orm::intercepted_statement mysql_join_stmt{
+            .sql = "SELECT o.id, o.status, COALESCE(d.dept_name, '') AS dept_name "
+                   "FROM pyramid_order o "
+                   "LEFT JOIN sys_dept d ON d.dept_id = o.dept_id AND d.deleted = 0 "
+                   "WHERE o.status = ? "
+                   "ORDER BY o.id DESC LIMIT ? OFFSET ?",
+            .parameters = {cnetmod::orm::param_value::from_string("open"),
+                           cnetmod::orm::param_value::from_int(20),
+                           cnetmod::orm::param_value::from_int(0)},
+        };
+        const auto single_table_reject = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::query, mysql_join_stmt,
+            *director_scope, cnetmod::orm::sql_dialect::mysql);
+        expect.check(!single_table_reject.has_value(),
+            "single-table apply_dual_axis_rls fail-closed rejects implicit multi-table JOINs");
+
+        const auto mysql_join = saas::apply_join_dual_axis_rls(
+            mysql_join_stmt, *director_scope,
+            {.primary_alias = "o", .left_joined_tenant_aliases = {"d"}},
+            cnetmod::orm::sql_dialect::mysql);
+        const bool join_order_ok = mysql_join.has_value() &&
+            mysql_join->sql.find("o.tenant_id") < mysql_join->sql.find("ORDER BY") &&
+            mysql_join->sql.find("d.tenant_id IS NULL OR d.tenant_id") < mysql_join->sql.find("ORDER BY") &&
+            mysql_join->sql.find("o.dept_id") < mysql_join->sql.find("ORDER BY") &&
+            mysql_join->sql.contains("LIMIT ? OFFSET ?") &&
+            mysql_join->parameters.size() == 8; // 3 original + 1 o.tenant + 1 d.tenant + 3 depts
+        expect.check(join_order_ok,
+            "MySQL LEFT JOIN + alias + COALESCE + ORDER BY + LIMIT preserves LEFT JOIN and injects RLS before ORDER BY");
+
+        // 6b. MySQL: GROUP BY + HAVING + COUNT/SUM/CASE aggregates
+        const auto mysql_agg = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::query,
+            {.sql = "SELECT o.dept_id, COUNT(*) AS cnt, "
+                    "SUM(CASE WHEN o.status = ? THEN 1 ELSE 0 END) AS open_cnt "
+                    "FROM pyramid_order o "
+                    "WHERE o.deleted = 0 "
+                    "GROUP BY o.dept_id "
+                    "HAVING COUNT(*) > ? "
+                    "ORDER BY cnt DESC",
+             .parameters = {cnetmod::orm::param_value::from_string("open"),
+                            cnetmod::orm::param_value::from_int(5)}},
+            *director_scope, cnetmod::orm::sql_dialect::mysql);
+        const bool agg_ok = mysql_agg.has_value() &&
+            mysql_agg->sql.find("tenant_id") < mysql_agg->sql.find("GROUP BY") &&
+            mysql_agg->sql.find("dept_id") < mysql_agg->sql.find("GROUP BY") &&
+            mysql_agg->sql.contains("HAVING COUNT(*) > ?") &&
+            mysql_agg->parameters.size() == 6; // 2 original + 1 tenant + 3 depts
+        expect.check(agg_ok,
+            "MySQL GROUP BY + HAVING + SUM(CASE) injects RLS strictly before GROUP BY");
+
+        // 6c. MySQL: Window function (ROW_NUMBER() OVER (PARTITION BY ...))
+        const auto mysql_win = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::query,
+            {.sql = "SELECT o.id, ROW_NUMBER() OVER (PARTITION BY o.dept_id ORDER BY o.id DESC) AS rn "
+                    "FROM pyramid_order o "
+                    "WHERE o.status = ?",
+             .parameters = {cnetmod::orm::param_value::from_string("open")}},
+            *director_scope, cnetmod::orm::sql_dialect::mysql);
+        expect.check(mysql_win.has_value() &&
+                mysql_win->sql.contains("OVER (PARTITION BY o.dept_id ORDER BY o.id DESC)") &&
+                mysql_win->sql.contains("tenant_id") &&
+                mysql_win->parameters.size() == 5,
+            "MySQL window function OVER (PARTITION BY ...) preserves syntax with dual-axis RLS");
+
+        // 6d. PostgreSQL ($1..$N): LEFT JOIN + GROUP BY + ORDER BY + LIMIT/OFFSET
+        const auto pg_agg = saas::apply_join_dual_axis_rls(
+            {.sql = "SELECT o.dept_id, COUNT(*) AS total "
+                    "FROM pyramid_order o "
+                    "LEFT JOIN sys_dept d ON d.dept_id = o.dept_id "
+                    "WHERE o.status = $1 "
+                    "GROUP BY o.dept_id "
+                    "ORDER BY total DESC LIMIT $2 OFFSET $3",
+             .parameters = {cnetmod::orm::param_value::from_string("open"),
+                            cnetmod::orm::param_value::from_int(20),
+                            cnetmod::orm::param_value::from_int(0)}},
+            *director_scope,
+            {.primary_alias = "o", .left_joined_tenant_aliases = {"d"}},
+            cnetmod::orm::sql_dialect::postgresql);
+        const bool pg_ok = pg_agg.has_value() &&
+            !pg_agg->sql.contains('?') &&
+            pg_agg->sql.contains("$4") && pg_agg->sql.contains("$8") &&
+            pg_agg->sql.find("o.tenant_id") < pg_agg->sql.find("GROUP BY") &&
+            pg_agg->sql.find("d.tenant_id IS NULL OR d.tenant_id") < pg_agg->sql.find("GROUP BY") &&
+            pg_agg->sql.find("o.dept_id") < pg_agg->sql.find("GROUP BY") &&
+            pg_agg->parameters.size() == 8;
+        expect.check(pg_ok,
+            "PostgreSQL JOIN + GROUP BY + LIMIT uses $4..$8 placeholders (zero '?') before GROUP BY");
+
+        // 6e. PostgreSQL UPDATE read/write split (director writes only dept 10, not child 11/12)
+        const auto pg_update = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::update,
+            {.sql = "UPDATE pyramid_order SET status = $1 WHERE id = $2",
+             .parameters = {cnetmod::orm::param_value::from_string("closed"),
+                            cnetmod::orm::param_value::from_int(1)}},
+            *director_scope, cnetmod::orm::sql_dialect::postgresql);
+        expect.check(pg_update.has_value() &&
+                !pg_update->sql.contains('?') &&
+                pg_update->sql.contains("tenant_id") &&
+                pg_update->sql.contains("dept_id") &&
+                pg_update->parameters.size() == 4, // status, id, tenant(2), writable_dept(10) only!
+            "PostgreSQL UPDATE enforces writable-only dept set (read/write split, $N placeholders)");
+
+        // 6f. PostgreSQL INSERT: valid own dept passes; forged child dept rejected fail-closed
+        const auto pg_insert_ok = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::insert,
+            {.sql = "INSERT INTO pyramid_order (tenant_id, dept_id, owner_id, status) VALUES ($1, $2, $3, $4)",
+             .parameters = {cnetmod::orm::param_value::from_int(2),
+                            cnetmod::orm::param_value::from_int(10),
+                            cnetmod::orm::param_value::from_int(200),
+                            cnetmod::orm::param_value::from_string("open")}},
+            *director_scope, cnetmod::orm::sql_dialect::postgresql);
+        const auto pg_insert_forged_dept = saas::apply_dual_axis_rls<test_models::pyramid_order_record>(
+            cnetmod::orm::sql_operation::insert,
+            {.sql = "INSERT INTO pyramid_order (tenant_id, dept_id, owner_id, status) VALUES ($1, $2, $3, $4)",
+             .parameters = {cnetmod::orm::param_value::from_int(2),
+                            cnetmod::orm::param_value::from_int(11), // readable child, NOT writable!
+                            cnetmod::orm::param_value::from_int(200),
+                            cnetmod::orm::param_value::from_string("open")}},
+            *director_scope, cnetmod::orm::sql_dialect::postgresql);
+        expect.check(pg_insert_ok.has_value() && !pg_insert_forged_dept.has_value(),
+            "PostgreSQL INSERT allows writable dept 10 and fail-closed rejects non-writable child dept 11");
+    }
 }
 
 } // namespace
