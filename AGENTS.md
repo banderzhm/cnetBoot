@@ -101,6 +101,7 @@ recover -> request_id -> tracing -> metrics -> access_log -> cors
 ## Production Security, Idempotency & Portability Invariants
 
 - **Idempotency & concurrency**: All state-mutating payment, checkout, refund, webhook, and external-creation endpoints must support `Idempotency-Key` (`idempotency_middleware`) and use `distributed_lock_manager` where concurrent re-entry could double-charge or corrupt state.
+- **Path traversal & file-access defense**: Never join user-supplied filenames or keys directly onto `std::filesystem::path`. All local file and S3 object keys MUST pass `cnetboot.framework.storage.path_guard` (`is_safe_tenant_segment`, `is_safe_object_key`, `resolve_confined_path`), enforcing strict ASCII whitelist `[A-Za-z0-9._/-]`, canonical root confinement, and symlink/device-file rejection.
 - **Zero secret leakage**: Never log tokens, API keys, webhook secrets, or passwords; never store plaintext third-party credentials in DB (use `secret_vault` AES-256-GCM or `CNETBOOT_` env vars).
 - **SQL & Trace console debug logging**: Enable `platform.sql_debug_log: true` (`CNETBOOT_SQL_DEBUG=1`) for SQL debug/slow-query logging (`cnetboot.framework.sql_debug::format_executable_sql`), and `platform.trace_debug_log: true` (`CNETBOOT_TRACE_DEBUG=1`) for correlated `[TRACE]` lines (`cnetboot.framework.web.trace_debug`: W3C `trace_id`, `span_id`, `X-Request-ID`, `tenant`, `user`, `elapsed_us`) plus full redacted HTTP access dumps.
 - **Portability**: Never hardcode personal machine paths in `CMakePresets.json`, scripts, tests, or docs.

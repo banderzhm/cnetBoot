@@ -8,6 +8,7 @@ import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.storage.path_guard;
 
 namespace cnetboot::framework::storage {
 namespace {
@@ -42,12 +43,6 @@ using cnetboot::framework::crypto::sha256_hex;
     const auto now = std::chrono::system_clock::now();
     return std::format("{:%Y%m%dT%H%M%SZ}",
         std::chrono::floor<std::chrono::seconds>(now));
-}
-
-[[nodiscard]] auto is_safe_key(std::string_view key) noexcept -> bool
-{
-    return !key.empty() && key.front() != '/' && key.front() != '\\' &&
-        !key.contains("..") && !key.contains('\\') && !key.contains('\0');
 }
 
 } // namespace
@@ -103,7 +98,8 @@ auto s3_object_storage::object_uri(
     const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view key) const -> std::expected<std::string, error_code>
 {
-    if (!is_safe_key(key) || config_.bucket.empty())
+    if (!is_safe_tenant_segment(scope.tenant_id()) || !is_safe_object_key(key) ||
+        config_.bucket.empty())
         return std::unexpected{error_code::request_invalid_argument};
     if (config_.path_style)
         return std::format("/{}/{}/{}", config_.bucket, scope.tenant_id(), key);

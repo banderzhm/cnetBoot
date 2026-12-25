@@ -37,6 +37,7 @@ cnetboot_module(framework_core
         saas/event_spine.cppm
         saas/async_job.cppm
         saas/realtime_hub.cppm
+        storage/path_guard.cppm
         storage/object_storage.cppm
         cache/tiered_cache.cppm)
 

@@ -5,20 +5,12 @@ import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.storage.path_guard;
 
 namespace cnetboot::framework::storage {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
-
-[[nodiscard]] auto is_safe_object_key(std::string_view key) noexcept -> bool
-{
-    if (key.empty() || key.front() == '/' || key.front() == '\\')
-        return false;
-    if (key.contains("..") || key.contains('\\') || key.contains('\0'))
-        return false;
-    return true;
-}
 
 } // namespace
 
@@ -31,9 +23,7 @@ auto local_object_storage::resolve_path(
     const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view key) const -> std::expected<std::filesystem::path, error_code>
 {
-    if (!is_safe_object_key(key))
-        return std::unexpected{error_code::request_invalid_argument};
-    return root_dir_ / std::string{scope.tenant_id()} / std::string{key};
+    return resolve_confined_path(root_dir_, scope.tenant_id(), key);
 }
 
 auto local_object_storage::put(const cnetboot::framework::saas::tenant_scope& scope,
@@ -85,8 +75,13 @@ auto local_object_storage::get(const cnetboot::framework::saas::tenant_scope& sc
         co_return std::unexpected{path.error()};
 
     std::error_code ec;
-    if (!std::filesystem::exists(*path, ec))
+    const auto st = std::filesystem::symlink_status(*path, ec);
+    if (ec || st.type() == std::filesystem::file_type::not_found)
         co_return std::unexpected{error_code::request_not_found};
+    if (st.type() == std::filesystem::file_type::symlink)
+        co_return std::unexpected{error_code::auth_forbidden};
+    if (st.type() != std::filesystem::file_type::regular)
+        co_return std::unexpected{error_code::request_invalid_argument};
 
     std::ifstream in{*path, std::ios::binary | std::ios::ate};
     if (!in)

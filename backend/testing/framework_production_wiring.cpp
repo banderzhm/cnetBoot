@@ -16,6 +16,7 @@ import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.hierarchy_orm_bridge;
 import cnetboot.framework.sql_debug;
 import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.storage.path_guard;
 import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.api_router;
@@ -1102,6 +1103,65 @@ void check_dual_axis_pyramid_rls(checklist& expect)
     }
 }
 
+void check_path_traversal_defense(checklist& expect)
+{
+    // 1. Strict whitelist rejects all classic path-injection / encoding / CRLF / Windows device vectors
+    const std::array<std::string_view, 12> malicious_keys{
+        "../etc/passwd",
+        "a/../../etc/shadow",
+        "%2e%2e%2fetc/passwd",
+        "C:\\Windows\\win.ini",
+        "file.txt::$DATA",
+        "reports/2026\r\nX-Injected: 1",
+        "/etc/passwd",
+        "docs//secret.txt",
+        "docs/./secret.txt",
+        "CON.txt",
+        "sub/NUL",
+        "a/b/c/d/e/f/g/h/i/j/k/l/m/n/o/p/q/too_deep.txt",
+    };
+    bool all_rejected = true;
+    for (const auto key : malicious_keys)
+    {
+        if (storage::is_safe_object_key(key))
+            all_rejected = false;
+    }
+    const std::string nul_key = std::string{"valid"} + '\0' + ".txt";
+    expect.check(all_rejected && !storage::is_safe_object_key(nul_key) &&
+            !storage::is_safe_tenant_segment("../evil") &&
+            !storage::is_safe_tenant_segment("tenant/a") &&
+            storage::is_safe_tenant_segment("tenant_a-1") &&
+            storage::is_safe_object_key("invoices/2026/inv_001.pdf"),
+        "path_guard rejects all 13 path-injection vectors and accepts clean tenant/object keys");
+
+    // 2. Real filesystem symlink escape defense
+    std::error_code ec;
+    const auto base = std::filesystem::temp_directory_path(ec) / "cnetboot_path_guard_test";
+    std::filesystem::remove_all(base, ec);
+    const auto storage_root = base / "storage";
+    const auto tenant_dir = storage_root / "tenant-a";
+    const auto outside_secret = base / "outside_secret.txt";
+    std::filesystem::create_directories(tenant_dir, ec);
+    {
+        std::ofstream out{outside_secret};
+        out << "TOP_SECRET_OUTSIDE_ROOT";
+    }
+    const auto evil_link = tenant_dir / "escape.txt";
+    std::filesystem::create_symlink(outside_secret, evil_link, ec);
+    if (!ec)
+    {
+        const auto resolved = storage::resolve_confined_path(
+            storage_root, "tenant-a", "escape.txt");
+        expect.check(!resolved.has_value() && resolved.error() == error_code::auth_forbidden,
+            "resolve_confined_path blocks symlink escape outside tenant root");
+    }
+    const auto safe_resolved = storage::resolve_confined_path(
+        storage_root, "tenant-a", "docs/report.pdf");
+    expect.check(safe_resolved.has_value(),
+        "resolve_confined_path accepts legitimate confined tenant object path");
+    std::filesystem::remove_all(base, ec);
+}
+
 } // namespace
 
 auto main() -> int
@@ -1113,5 +1173,6 @@ auto main() -> int
     check_composable_resource_engine(expect);
     check_in_process_e2e_pipeline(expect);
     check_dual_axis_pyramid_rls(expect);
+    check_path_traversal_defense(expect);
     return expect.report();
 }
