@@ -72,6 +72,10 @@ services:
     pool_timeout_ms: 500
 platform:
   mapper_directory: mapper
+  # Set sql_debug_log: true (or env CNETBOOT_SQL_DEBUG=1) with logging.level: debug
+  # to print executable SQL statements in the console for local troubleshooting.
+  sql_debug_log: false
+  slow_query_threshold_ms: 200
 
 migration:
   enabled: true

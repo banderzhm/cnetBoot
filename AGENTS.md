@@ -102,6 +102,7 @@ recover -> request_id -> tracing -> metrics -> access_log -> cors
 
 - **Idempotency & concurrency**: All state-mutating payment, checkout, refund, webhook, and external-creation endpoints must support `Idempotency-Key` (`idempotency_middleware`) and use `distributed_lock_manager` where concurrent re-entry could double-charge or corrupt state.
 - **Zero secret leakage**: Never log tokens, API keys, webhook secrets, or passwords; never store plaintext third-party credentials in DB (use `secret_vault` AES-256-GCM or `CNETBOOT_` env vars).
+- **SQL console debug logging**: Enable `platform.sql_debug_log: true` in `backend/config/application.yaml` (or set `CNETBOOT_SQL_DEBUG=1` with `logging.level: debug`) to activate `cnetmod::orm::global_performance_interceptor()` for all queries and slow-query alerts. Use `cnetboot.framework.sql_debug` (`format_executable_sql`, `log_sql_debug`) to render copy-pasteable MySQL/PostgreSQL SQL with bound parameters for local reproduction.
 - **Portability**: Never hardcode personal machine paths in `CMakePresets.json`, scripts, tests, or docs.
 
 ## Canonical Web & Controller Patterns (Mandatory)

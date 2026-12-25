@@ -188,12 +188,13 @@ struct join_rls_target
         return std::unexpected{"join_rls_target::primary_alias must not be empty"};
 
     std::size_t pg_index = statement.parameters.size();
+    std::vector<cnetmod::orm::param_value> injected_params;
     std::vector<std::string> predicates;
 
     // 1. Primary table tenant pyramid predicate
     const auto primary_tenant_col = std::format("{}.{}", target.primary_alias, target.tenant_column);
     predicates.push_back(detail::build_in_predicate(
-        primary_tenant_col, scope.readable_tenant_ids(), dialect, pg_index, statement.parameters));
+        primary_tenant_col, scope.readable_tenant_ids(), dialect, pg_index, injected_params));
 
     // 2. Joined tenant tables (NULL-safe so LEFT JOIN does not silently degrade to INNER JOIN)
     for (const auto& alias : target.left_joined_tenant_aliases)
@@ -202,7 +203,7 @@ struct join_rls_target
             continue;
         const auto col = std::format("{}.{}", alias, target.tenant_column);
         const auto in_expr = detail::build_in_predicate(
-            col, scope.readable_tenant_ids(), dialect, pg_index, statement.parameters);
+            col, scope.readable_tenant_ids(), dialect, pg_index, injected_params);
         predicates.push_back(std::format("({} IS NULL OR {})", col, in_expr));
     }
 
@@ -217,13 +218,13 @@ struct join_rls_target
     {
         const auto col = std::format("{}.{}", target.primary_alias, target.dept_column);
         predicates.push_back(detail::build_in_predicate(
-            col, scope.readable_dept_ids(), dialect, pg_index, statement.parameters));
+            col, scope.readable_dept_ids(), dialect, pg_index, injected_params));
         break;
     }
     case hierarchy_data_scope::self_only:
     {
         const auto col = std::format("{}.{}", target.primary_alias, target.owner_column);
-        statement.parameters.push_back(cnetmod::orm::param_value::from_int(scope.user_id()));
+        injected_params.push_back(cnetmod::orm::param_value::from_int(scope.user_id()));
         predicates.push_back(std::format("{} = {}", col,
             detail::next_placeholder(dialect, pg_index)));
         break;
@@ -246,6 +247,33 @@ struct join_rls_target
         const auto pos = detail::find_clause_case_insensitive(statement.sql, tail);
         if (pos != std::string_view::npos && pos < insert_pos)
             insert_pos = pos;
+    }
+
+    // Insert bound parameters at the exact positional index for MySQL `?` placeholders
+    // (before any HAVING / ORDER BY / LIMIT ? OFFSET ? parameters), or append for PG `$N`.
+    if (dialect == cnetmod::orm::sql_dialect::mysql)
+    {
+        std::size_t prefix_qmarks = 0;
+        bool in_sq = false;
+        for (std::size_t i = 0; i < insert_pos; ++i)
+        {
+            if (statement.sql[i] == '\'')
+                in_sq = !in_sq;
+            else if (!in_sq && statement.sql[i] == '?')
+                ++prefix_qmarks;
+        }
+        const auto clamped = std::min(prefix_qmarks, statement.parameters.size());
+        statement.parameters.insert(
+            statement.parameters.begin() + static_cast<std::ptrdiff_t>(clamped),
+            std::make_move_iterator(injected_params.begin()),
+            std::make_move_iterator(injected_params.end()));
+    }
+    else
+    {
+        statement.parameters.insert(
+            statement.parameters.end(),
+            std::make_move_iterator(injected_params.begin()),
+            std::make_move_iterator(injected_params.end()));
     }
 
     const auto where_pos = detail::find_clause_case_insensitive(

@@ -48,6 +48,7 @@ import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.ts_sdk_emitter;
 import cnetboot.framework.security.permission_sync;
+import cnetboot.framework.sql_debug;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -106,6 +107,16 @@ auto platform_module::register_components(
     cnetmod::application::registration_context &context)
     -> std::expected<void, std::string> {
   const auto options = context.options.current<platform_options>("platform");
+  const auto *sql_debug_env = std::getenv("CNETBOOT_SQL_DEBUG");
+  const bool sql_debug_enabled = options->sql_debug_log ||
+      (sql_debug_env != nullptr && std::string_view{sql_debug_env} == "1");
+  cnetboot::framework::configure_sql_debug_logging(
+      sql_debug_enabled, options->slow_query_threshold_ms);
+  if (sql_debug_enabled)
+  {
+    logger::info{"cnetboot: SQL debug console logging enabled (slow_threshold={}ms)",
+                 options->slow_query_threshold_ms};
+  }
   context.components.singleton<cnetmod::metrics_collector>(
       [](cnetmod::application::component_resolver &) {
         return std::make_shared<cnetmod::metrics_collector>();

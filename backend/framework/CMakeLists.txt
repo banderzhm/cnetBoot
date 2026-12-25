@@ -67,6 +67,7 @@ cnetboot_module(framework_infra
         saas/saas_records.cppm
         saas/mysql_saas_store.cppm
         saas/hierarchy_orm_bridge.cppm
+        saas/sql_debug.cppm
         storage/s3_object_storage.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)

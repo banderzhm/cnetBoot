@@ -14,6 +14,7 @@ import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.hierarchy_orm_bridge;
+import cnetboot.framework.sql_debug;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.tenant;
@@ -1035,6 +1036,20 @@ void check_dual_axis_pyramid_rls(checklist& expect)
             *director_scope, cnetmod::orm::sql_dialect::postgresql);
         expect.check(pg_insert_ok.has_value() && !pg_insert_forged_dept.has_value(),
             "PostgreSQL INSERT allows writable dept 10 and fail-closed rejects non-writable child dept 11");
+
+        // 6g. Console executable SQL debug renderer (MySQL `?` & PostgreSQL `$1..$N`)
+        const auto mysql_exec = cnetboot::framework::format_executable_sql(
+            *mysql_join, cnetmod::orm::sql_dialect::mysql);
+        const auto pg_exec = cnetboot::framework::format_executable_sql(
+            *pg_agg, cnetmod::orm::sql_dialect::postgresql);
+        expect.check(!mysql_exec.contains('?') &&
+                mysql_exec.contains("'open'") &&
+                mysql_exec.contains("LIMIT 20 OFFSET 0") &&
+                mysql_exec.contains("o.dept_id IN (10, 11, 12)") &&
+                !pg_exec.contains("$1") && !pg_exec.contains("$4") &&
+                pg_exec.contains("'open'") &&
+                pg_exec.contains("o.dept_id IN (10, 11, 12)"),
+            "format_executable_sql renders copy-pasteable SQL for both MySQL and PostgreSQL");
     }
 }
 
