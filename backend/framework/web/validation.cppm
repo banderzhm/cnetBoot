@@ -42,6 +42,9 @@ public:
     auto one_of(std::string_view field, std::string_view value,
         std::initializer_list<std::string_view> allowed) -> validator&;
     auto email(std::string_view field, std::string_view value) -> validator&;
+    /// Custom domain rule or cross-field invariant check (fails when condition is false).
+    auto check(std::string_view field, std::string_view rule,
+        bool condition, std::string message) -> validator&;
 
     [[nodiscard]] auto finish() -> std::expected<void, validation_result>;
 

@@ -93,6 +93,14 @@ auto validator::email(std::string_view field, std::string_view value) -> validat
     return *this;
 }
 
+auto validator::check(std::string_view field, std::string_view rule,
+    bool condition, std::string message) -> validator&
+{
+    if (!condition)
+        result_.add(std::string{field}, std::string{rule}, std::move(message));
+    return *this;
+}
+
 auto validator::finish() -> std::expected<void, validation_result>
 {
     if (!result_.ok())

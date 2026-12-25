@@ -77,24 +77,31 @@ Never call `routes.get/post/patch/del` directly for standard JSON endpoints, nev
   - Return `cnetmod::task<web::typed_api_result<MyRespDto>>` directly — `api_router` serializes aggregate DTOs automatically (via `cnetmod::json::write` with zero-macro PFR fallback) and reflects both `ReqDto` and `RespDto` into OpenAPI 3.1 JSON Schema at compile time.
   - Return `cnetmod::task<web::typed_api_result<void>>` for delete/ack endpoints — automatically responds `{"success": true}`.
 
-### 2. Zero-macro DTO validation (`dto.validate(v)`) + RFC 9457
+### 2. Extensible zero-macro DTO validation (`dto.validate(v)`) + RFC 9457
 
-Put a `void validate(cnetboot::framework::web::validator& v) const` member function directly on request DTOs:
+Put a `void validate(cnetboot::framework::web::validator& v) const` member function directly on request DTOs. Built-in rules (`required`, `length`, `range`, `one_of`, `email`) can be freely extended with custom domain rules or cross-field invariants via `v.check(field, rule, condition, message)`:
 
 ```cpp
 struct signup_request
 {
     std::string email;
     std::int64_t seats{};
+    std::int64_t start_at_ms{};
+    std::int64_t end_at_ms{};
 
     void validate(cnetboot::framework::web::validator& v) const
     {
-        v.email("email", email).range("seats", seats, 1, 1000);
+        v.email("email", email)
+            .range("seats", seats, 1, 1000)
+            .check("end_at_ms", "after_start", end_at_ms > start_at_ms,
+                "end_at_ms must be greater than start_at_ms");
     }
 };
 ```
 
-`api_router` automatically detects and runs `dto.validate(v)` after JSON decoding and responds with HTTP `400` + `Content-Type: application/problem+json` (RFC 9457 Problem Details with field-level `errors`). Do not write free `validate()` functions inside anonymous namespaces (C++23 module ADL cannot see them).
+- `api_router` automatically detects and runs `dto.validate(v)` after JSON decoding and responds with HTTP `400` + `Content-Type: application/problem+json` (RFC 9457 Problem Details with field-level `errors: [{field, rule, message}]`).
+- Reusable custom validators should be small helper functions taking `(validator&, ...)` inside the owning module or `framework/web/validation` — never scatter ad-hoc `if (...) respond_error(...)` checks across controllers.
+- Do not write free `validate()` functions inside anonymous namespaces (C++23 module ADL cannot see them).
 
 ### 3. Composable declarative CRUD (`cnetboot.framework.web.resource_engine`)
 
@@ -133,6 +140,36 @@ web::resource<flag_spec>(api, store)
   - `GET /openapi/client.ts` (zero-dependency strongly-typed TypeScript SDK via `emit_typescript_sdk`)
   - `GET /docs` (interactive API reference via `render_docs_html`)
 - Use `cnetboot.framework.security.permission_sync` (`extract_permission_catalog`, `verify_route_security`, `render_permission_seed_sql`, `sync_permissions`) so RBAC permissions stay synchronized with registered routes.
+
+## Persistence Citizen Hierarchy (Strict Priority)
+
+Always respect the three-tier persistence hierarchy:
+
+1. **First-class citizen — `CNETMOD_MODEL` ORM Entities + `managed_repository<T>`**:
+   - Define entities in `modules/<ctx>/domain/*_record.cppm` with `CNETMOD_MODEL` / `CNETMOD_FIELD`.
+   - Use `managed_repository<T>` (`save`, `save_or_update`, `find_by_id`, `list(query_wrapper)`).
+   - Always pass compile-time member pointers to `query_wrapper`: `query.eq(&Record::tenant_id, tid)` — string column names are deprecated.
+2. **Second-class citizen — XML Mappers (`mapper/*.xml` + `mapper_registry`)**:
+   - Use XML mappers when semantics exceed single-table ORM (multi-table JOINs, complex aggregations, window functions, complex dynamic filters).
+   - Never duplicate predicates already injected by ORM/tenant/logical-deletion interceptors.
+   - Pairs seamlessly with `resource_engine` via `.override_list(...)` or a custom `resource_store`.
+3. **Third-class citizen (last resort only) — Parameterized Raw SQL**:
+   - Use `cnetmod::mysql::with_params(...)` only when neither ORM nor XML can express the query.
+   - Never concatenate untrusted strings into SQL and never use raw SQL for standard entity CRUD/upserts.
+
+**Migrations & timestamps**:
+- Migrations are append-only (`V00x__<name>.sql`); never rewrite released migration history.
+- Store MySQL `DATETIME(6)` as UTC wall-clock values or `BIGINT` UTC epoch milliseconds (`now_ms()`); avoid session-time-zone SQL functions.
+
+## Platform Extensibility Contracts
+
+When extending the platform with new integrations or cross-cutting capabilities, plug into the existing seams instead of inventing parallel mechanisms:
+
+- **AI Providers (`modules/ai/service/model/provider_dialect`)**: Implement a `provider_dialect` and register it in `provider_dialect_registry`. Never hardcode provider allow-lists or brittle legacy model-name heuristics. Support `thinking` / `reasoning_effort` / `service_tier` (fast mode) declaratively; stream via `cnetmod::async_generator<std::variant<...>>` and `sse_writer`.
+- **Payment Rails (`modules/billing/service/payment_rail`)**: Implement `payment_rail` with an injectable `http_transport` for deterministic testing. Verify real cryptographic signatures via `cnetboot.framework.crypto` / BoringSSL, feed all push webhooks and pull reconciliations through `billing_engine::ingest_fact` / `reconcile_open_invoices`, and record all balances in `money_ledger` using **strict `std::int64_t` integer minor units** (zero floating-point math).
+- **Object Storage & Secrets**: Persist blobs through `cnetboot.framework.storage.object_storage` (`s3_object_storage` with AWS SigV4). Protect tenant credentials/BYOK keys via `cnetboot.framework.security.secret_vault` (AES-256-GCM with tenant-bound AAD and `rewrap` key rotation).
+- **Async Events, Realtime & Graceful Shutdown**: Publish domain events through `event_spine` + transactional `outbox`; fan out cross-instance live updates via `realtime_hub`; run background work through `async_job_runner` wired to `drain_tracker` for zero-drop graceful shutdown.
+- **Error Codes (4-file contract)**: Adding a new error code must update (1) `error_code.cppm` enum, (2) `error_code.cpp` registry, (3) `backend/contracts/error_codes.yaml`, and (4) error contract tests together.
 
 ## Reuse Shared Primitives — Never Re-Implement
 
