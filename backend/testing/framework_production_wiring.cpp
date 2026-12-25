@@ -690,6 +690,28 @@ void check_in_process_e2e_pipeline(checklist& expect)
             sample_line.contains("elapsed_us=1234"),
         "trace_debug formats correlated canonical trace line");
 
+    // Verify sequential request timeline ([REQ#0001][0] >>> -> [1] SQL -> [2] <<<) & redaction
+    {
+        web::request_debug_journal j{1, true, 512};
+        j.enable_capture(true);
+        const auto s0 = j.format_step(">>>",
+            "POST /api/auth/login | body=" +
+                web::sanitize_debug_payload(R"({"username":"alice","password":"super_secret_123"})"));
+        const auto s1 = j.format_step("SQL",
+            "SELECT * FROM sys_user WHERE user_name = 'alice'", 320);
+        const auto s2 = j.format_step("<<<",
+            "200 | body=" +
+                web::sanitize_debug_payload(R"({"accessToken":"jwt_secret_xyz","expiresIn":3600})"),
+            980);
+        expect.check(s0.starts_with("[REQ#0001][0] >>> ") &&
+                !s0.contains("super_secret_123") && s0.contains("\"password\":\"***\"") &&
+                s1.starts_with("[REQ#0001][1] SQL (320 us) SELECT") &&
+                s2.starts_with("[REQ#0001][2] <<< (980 us) 200") &&
+                !s2.contains("jwt_secret_xyz") && s2.contains("\"accessToken\":\"***\"") &&
+                j.captured_lines().size() == 3,
+            "request_debug_journal numbers request -> SQL -> response sequentially and redacts secrets");
+    }
+
     // 2. Compile-time validate(dto, v) + RFC 9457 Problem Details
     const auto bad_signup = client.post_json("/api/v1/demo/signup",
         cnetmod::json::object({{"email", "not-an-email"}, {"seats", 0}}));
