@@ -3,7 +3,7 @@ module;
 
 #include <cnetmod/json_codec.hpp>
 
-module cnetboot.framework.web.saas_control_routes;
+module cnetboot.tenant.controller.tenant_control_routes;
 
 import std;
 import cnetmod.coro.task;
@@ -13,19 +13,24 @@ import cnetboot.framework.error;
 import cnetboot.framework.tenant;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
-import cnetboot.framework.saas.api_key_webhook;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.validation;
+import cnetboot.tenant.service.api_key_webhook;
 
-namespace cnetboot::framework::web {
+namespace cnetboot::tenant {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
+namespace web = cnetboot::framework::web;
+using web::anonymous;
+using web::respond_document;
+using web::respond_error;
+using web::validator;
 
 struct create_api_key_body
 {
@@ -74,8 +79,8 @@ struct create_invite_body
 
 } // namespace
 
-void declare_saas_control_routes(cnetmod::http::router& routes,
-    saas_control_context context)
+void declare_tenant_control_routes(cnetmod::http::router& routes,
+    tenant_control_context context)
 {
     if (context.openapi)
     {
@@ -235,7 +240,7 @@ void declare_saas_control_routes(cnetmod::http::router& routes,
                     co_return;
                 }
 
-                saas::webhook_subscription sub{
+                webhook_subscription sub{
                     .subscription_id = std::format("whsub-{}", scope->tenant_id()),
                     .endpoint_url = *body->endpointUrl,
                     .signing_secret = *body->signingSecret,
@@ -334,4 +339,4 @@ void declare_saas_control_routes(cnetmod::http::router& routes,
     }
 }
 
-} // namespace cnetboot::framework::web
+} // namespace cnetboot::tenant

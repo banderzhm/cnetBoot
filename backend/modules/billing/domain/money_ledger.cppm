@@ -1,9 +1,9 @@
 
-export module cnetboot.framework.billing.money_ledger;
+export module cnetboot.billing.domain.money_ledger;
 
 import std;
 
-export namespace cnetboot::framework::billing {
+export namespace cnetboot::billing {
 
 
 /// Integer minor-unit monetary value (e.g. CNY fen, USD cents). Never uses floating point.
@@ -53,4 +53,4 @@ private:
     std::atomic<std::uint64_t> sequence_{0};
 };
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

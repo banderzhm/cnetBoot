@@ -3,7 +3,7 @@ module;
 
 #include <cnetmod/json_codec.hpp>
 
-module cnetboot.framework.web.billing_routes;
+module cnetboot.billing.controller.billing_routes;
 
 import std;
 import cnetmod.coro.task;
@@ -12,21 +12,26 @@ import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.tenant;
 import cnetboot.framework.saas.tenant_capsule;
-import cnetboot.framework.billing.money_ledger;
-import cnetboot.framework.billing.payment_rail;
-import cnetboot.framework.billing.settlement_engine;
+import cnetboot.billing.domain.money_ledger;
+import cnetboot.billing.service.payment_rail;
+import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.validation;
 
-namespace cnetboot::framework::web {
+namespace cnetboot::billing {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
-namespace billing = cnetboot::framework::billing;
+namespace web = cnetboot::framework::web;
+namespace billing = cnetboot::billing;
+using web::anonymous;
+using web::respond_document;
+using web::respond_error;
+using web::validator;
 
 struct checkout_body
 {
@@ -243,4 +248,4 @@ void declare_billing_routes(cnetmod::http::router& routes,
         anonymous());
 }
 
-} // namespace cnetboot::framework::web
+} // namespace cnetboot::billing

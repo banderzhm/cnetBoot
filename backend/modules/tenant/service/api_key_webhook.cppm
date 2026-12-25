@@ -1,12 +1,17 @@
 
-export module cnetboot.framework.saas.api_key_webhook;
+export module cnetboot.tenant.service.api_key_webhook;
 
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.event_spine;
 
-export namespace cnetboot::framework::saas {
+export namespace cnetboot::tenant {
+
+using cnetboot::framework::saas::tenant_scope;
+using cnetboot::framework::saas::tenant_capsule_store;
+using cnetboot::framework::saas::event_reactor;
 
 
 struct api_key_record
@@ -107,4 +112,9 @@ private:
     webhook_transport transport_;
 };
 
-} // namespace cnetboot::framework::saas
+
+[[nodiscard]] auto make_webhook_reactor(webhook_dispatcher& dispatcher,
+    const tenant_capsule_store& capsules, std::string topic_pattern = "*")
+    -> event_reactor;
+
+} // namespace cnetboot::tenant

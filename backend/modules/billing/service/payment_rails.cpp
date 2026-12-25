@@ -6,16 +6,16 @@ module;
 #include <openssl/hmac.h>
 #include <openssl/pem.h>
 
-module cnetboot.framework.billing.payment_rails;
+module cnetboot.billing.service.payment_rails;
 
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetboot.framework.error;
-import cnetboot.framework.billing.money_ledger;
-import cnetboot.framework.billing.payment_rail;
+import cnetboot.billing.domain.money_ledger;
+import cnetboot.billing.service.payment_rail;
 
-namespace cnetboot::framework::billing {
+namespace cnetboot::billing {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
@@ -545,4 +545,4 @@ auto wechat_pay_v3_rail::query_status(std::string_view, std::string_view)
     co_return std::optional<payment_fact>{};
 }
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

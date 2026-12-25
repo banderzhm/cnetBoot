@@ -1,5 +1,5 @@
 
-module cnetboot.framework.billing.settlement_engine;
+module cnetboot.billing.service.settlement_engine;
 
 import std;
 import cnetmod.coro.task;
@@ -7,10 +7,10 @@ import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.event_spine;
-import cnetboot.framework.billing.money_ledger;
-import cnetboot.framework.billing.payment_rail;
+import cnetboot.billing.domain.money_ledger;
+import cnetboot.billing.service.payment_rail;
 
-namespace cnetboot::framework::billing {
+namespace cnetboot::billing {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
@@ -439,4 +439,4 @@ auto billing_engine::find_subscription(const saas::tenant_scope& scope,
     return it->second;
 }
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

@@ -1,9 +1,9 @@
 
-module cnetboot.framework.billing.payment_rail;
+module cnetboot.billing.service.payment_rail;
 
 import std;
 
-namespace cnetboot::framework::billing {
+namespace cnetboot::billing {
 
 void payment_rail_registry::register_rail(std::shared_ptr<payment_rail> rail)
 {
@@ -31,4 +31,4 @@ auto payment_rail_registry::names() const -> std::vector<std::string>
     return result;
 }
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

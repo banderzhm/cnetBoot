@@ -1,12 +1,12 @@
 
-export module cnetboot.framework.billing.payment_rail;
+export module cnetboot.billing.service.payment_rail;
 
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
-import cnetboot.framework.billing.money_ledger;
+import cnetboot.billing.domain.money_ledger;
 
-export namespace cnetboot::framework::billing {
+export namespace cnetboot::billing {
 
 
 enum class payment_fact_kind
@@ -123,4 +123,4 @@ private:
     std::map<std::string, std::shared_ptr<payment_rail>, std::less<>> rails_;
 };
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

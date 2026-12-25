@@ -6,13 +6,13 @@ import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
-import cnetboot.framework.saas.api_key_webhook;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.realtime_hub;
 import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.web.openapi;
-import cnetboot.framework.web.saas_control_routes;
+import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.controller.tenant_control_routes;
 
 namespace {
 
@@ -151,10 +151,11 @@ void check_control_routes_and_openapi(checklist& expect)
 {
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
-    web::declare_saas_control_routes(router, web::saas_control_context{
+    cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
         .capsules = std::make_shared<saas::tenant_capsule_store>(),
-        .api_keys = std::make_shared<saas::api_key_store>(),
-        .webhooks = std::make_shared<saas::webhook_dispatcher>(saas::webhook_transport{}),
+        .api_keys = std::make_shared<cnetboot::tenant::api_key_store>(),
+        .webhooks = std::make_shared<cnetboot::tenant::webhook_dispatcher>(
+            cnetboot::tenant::webhook_transport{}),
         .workspaces = std::make_shared<saas::workspace_directory>(),
         .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = openapi,

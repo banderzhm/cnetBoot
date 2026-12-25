@@ -1,9 +1,9 @@
 
-module cnetboot.framework.billing.money_ledger;
+module cnetboot.billing.domain.money_ledger;
 
 import std;
 
-namespace cnetboot::framework::billing {
+namespace cnetboot::billing {
 namespace {
 
 [[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
@@ -67,4 +67,4 @@ auto billing_ledger::is_balanced(std::string_view currency) const -> bool
     return total == 0;
 }
 
-} // namespace cnetboot::framework::billing
+} // namespace cnetboot::billing

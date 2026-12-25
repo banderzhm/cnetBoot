@@ -103,7 +103,7 @@ auto main() -> int
             "the architecture gate must execute as part of every default build");
     }
 
-    const std::set<std::string> allowed_modules{"ai", "chat", "system"};
+    const std::set<std::string> allowed_modules{"ai", "billing", "chat", "system", "tenant"};
     for (const auto& entry : std::filesystem::directory_iterator{modules})
         if (entry.is_directory())
             expect.require(allowed_modules.contains(entry.path().filename().string()),

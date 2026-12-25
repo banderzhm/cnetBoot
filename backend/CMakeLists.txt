@@ -37,7 +37,11 @@ target_link_libraries(cnetboot_server PRIVATE
     cnetboot::ai
     cnetboot::ai_web
     cnetboot::chat
-    cnetboot::chat_web)
+    cnetboot::chat_web
+    cnetboot::billing
+    cnetboot::billing_web
+    cnetboot::tenant
+    cnetboot::tenant_web)
 
 configure_file(config/application.yaml application.yaml COPYONLY)
 file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")

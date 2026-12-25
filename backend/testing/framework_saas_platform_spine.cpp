@@ -6,7 +6,7 @@ import cnetmod.json;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
-import cnetboot.framework.saas.api_key_webhook;
+import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.async_job;
@@ -19,6 +19,7 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
+namespace tenant_mod = cnetboot::tenant;
 namespace storage = cnetboot::framework::storage;
 namespace web = cnetboot::framework::web;
 
@@ -173,9 +174,9 @@ void check_lifecycle_event_spine_and_jobs(checklist& expect)
 
     // 2. Unified event spine fanning out to Audit Diff + Signed Webhook + Realtime + failing reactor.
     std::vector<std::string> audit_diffs;
-    std::vector<saas::webhook_delivery> webhooks;
-    saas::webhook_dispatcher wh_dispatcher{
-        [&webhooks](const saas::webhook_delivery& d) -> cnetmod::task<bool>
+    std::vector<tenant_mod::webhook_delivery> webhooks;
+    tenant_mod::webhook_dispatcher wh_dispatcher{
+        [&webhooks](const tenant_mod::webhook_delivery& d) -> cnetmod::task<bool>
         {
             webhooks.push_back(d);
             co_return true;
@@ -197,7 +198,7 @@ void check_lifecycle_event_spine_and_jobs(checklist& expect)
             co_return true;
         },
     });
-    spine.add_reactor(saas::make_webhook_reactor(wh_dispatcher, capsules, "order.*"));
+    spine.add_reactor(tenant_mod::make_webhook_reactor(wh_dispatcher, capsules, "order.*"));
     spine.add_reactor({
         .name = "flaky_email",
         .topic_pattern = "order.created",

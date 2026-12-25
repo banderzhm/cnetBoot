@@ -3,7 +3,7 @@ import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
-import cnetboot.framework.saas.api_key_webhook;
+import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.cache.tiered_cache;
@@ -12,6 +12,7 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
+namespace tenant_mod = cnetboot::tenant;
 namespace storage = cnetboot::framework::storage;
 namespace cache = cnetboot::framework::cache;
 
@@ -51,7 +52,7 @@ void check_api_keys_and_webhooks(checklist& expect)
     const auto acme = make_scope("acme");
     const auto globex = make_scope("globex");
 
-    saas::api_key_store keys;
+    tenant_mod::api_key_store keys;
     const auto issued = keys.issue(acme, "prod-sdk", {"chat:write", "models:read"}, 60'000);
     expect.check(issued.plaintext.starts_with("cnb_live_") &&
             issued.record.tenant_id == "acme" &&
@@ -75,20 +76,20 @@ void check_api_keys_and_webhooks(checklist& expect)
         "revoked API key no longer authenticates");
 
     // Signed webhook dispatch with strict tenant isolation.
-    std::vector<saas::webhook_delivery> deliveries;
-    saas::webhook_dispatcher dispatcher{
-        [&deliveries](const saas::webhook_delivery& delivery) -> cnetmod::task<bool>
+    std::vector<tenant_mod::webhook_delivery> deliveries;
+    tenant_mod::webhook_dispatcher dispatcher{
+        [&deliveries](const tenant_mod::webhook_delivery& delivery) -> cnetmod::task<bool>
         {
             deliveries.push_back(delivery);
             co_return true;
         }};
-    dispatcher.register_subscription(acme, saas::webhook_subscription{
+    dispatcher.register_subscription(acme, tenant_mod::webhook_subscription{
         .subscription_id = "sub-1",
         .endpoint_url = "https://acme.example/hook",
         .signing_secret = "whsec_test_secret_123",
         .events = {"ai.usage.settled"},
     });
-    dispatcher.register_subscription(globex, saas::webhook_subscription{
+    dispatcher.register_subscription(globex, tenant_mod::webhook_subscription{
         .subscription_id = "sub-2",
         .endpoint_url = "https://globex.example/hook",
         .signing_secret = "whsec_other",
@@ -101,10 +102,10 @@ void check_api_keys_and_webhooks(checklist& expect)
             deliveries[0].tenant_id == "acme" &&
             deliveries[0].signature.starts_with("v1="),
         "webhook dispatches only to matching tenant and event");
-    expect.check(saas::verify_webhook_signature("whsec_test_secret_123",
+    expect.check(tenant_mod::verify_webhook_signature("whsec_test_secret_123",
             deliveries[0].timestamp_sec, deliveries[0].payload, deliveries[0].signature),
         "HMAC-SHA256 webhook signature verifies");
-    expect.check(!saas::verify_webhook_signature("whsec_wrong",
+    expect.check(!tenant_mod::verify_webhook_signature("whsec_wrong",
             deliveries[0].timestamp_sec, deliveries[0].payload, deliveries[0].signature),
         "wrong secret fails HMAC-SHA256 verification");
 }

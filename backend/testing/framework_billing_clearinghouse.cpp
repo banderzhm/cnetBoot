@@ -12,18 +12,18 @@ import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.event_spine;
-import cnetboot.framework.billing.money_ledger;
-import cnetboot.framework.billing.payment_rail;
-import cnetboot.framework.billing.payment_rails;
-import cnetboot.framework.billing.settlement_engine;
+import cnetboot.billing.domain.money_ledger;
+import cnetboot.billing.service.payment_rail;
+import cnetboot.billing.service.payment_rails;
+import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.web.openapi;
-import cnetboot.framework.web.billing_routes;
+import cnetboot.billing.controller.billing_routes;
 
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
-namespace billing = cnetboot::framework::billing;
+namespace billing = cnetboot::billing;
 namespace web = cnetboot::framework::web;
 
 class checklist
@@ -319,7 +319,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     // 6. Billing HTTP routes & OpenAPI 3.1 registration.
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
-    web::declare_billing_routes(router, {
+    billing::declare_billing_routes(router, {
         .capsules = capsules,
         .rails = rails,
         .engine = engine,

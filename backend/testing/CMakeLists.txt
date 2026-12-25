@@ -70,15 +70,15 @@ target_link_libraries(cnetboot_framework_saas_gas_metering_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::openai
     cnetboot::ai cnetboot::framework_core cnetboot::framework_infra)
 target_link_libraries(cnetboot_framework_saas_commercial_suite_test PRIVATE
-    cnetmod::runtime cnetboot::framework_core)
+    cnetmod::runtime cnetboot::framework_core cnetboot::tenant)
 target_link_libraries(cnetboot_framework_saas_platform_spine_test PRIVATE
-    cnetmod::runtime cnetboot::framework_core cnetboot::framework_web)
+    cnetmod::runtime cnetboot::framework_core cnetboot::framework_web cnetboot::tenant)
 target_link_libraries(cnetboot_framework_saas_production_adapters_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
-    cnetboot::framework_web cnetboot::security)
+    cnetboot::framework_web cnetboot::security cnetboot::tenant cnetboot::tenant_web)
 target_link_libraries(cnetboot_framework_billing_clearinghouse_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
-    cnetboot::framework_web cnetboot::security)
+    cnetboot::framework_web cnetboot::billing cnetboot::billing_web)
 
 add_executable(cnetboot_chat_mapper_registry_test chat_mapper_registry.cpp)
 target_link_libraries(cnetboot_chat_mapper_registry_test PRIVATE

@@ -1,4 +1,4 @@
-# Business bounded contexts: system, ai, and chat.
+# Business bounded contexts: system, ai, chat, billing, and tenant.
 
 cnetboot_module(system
     SOURCES
@@ -130,3 +130,47 @@ cnetboot_module(chat_web
         cnetboot::framework_core
         cnetboot::framework_web
         cnetboot::security)
+
+cnetboot_module(billing
+    SOURCES
+        billing/domain/money_ledger.cpp
+        billing/service/payment_rail.cpp
+        billing/service/payment_rails.cpp
+        billing/service/settlement_engine.cpp
+    MODULES
+        billing/domain/money_ledger.cppm
+        billing/service/payment_rail.cppm
+        billing/service/payment_rails.cppm
+        billing/service/settlement_engine.cppm
+    DEPENDS
+        cnetboot::framework_core)
+
+cnetboot_module(billing_web
+    SOURCES
+        billing/controller/billing_routes.cpp
+    MODULES
+        billing/controller/billing_routes.cppm
+    CNETMOD cnetmod::http
+    DEPENDS
+        cnetboot::billing
+        cnetboot::framework_core
+        cnetboot::framework_web)
+
+cnetboot_module(tenant
+    SOURCES
+        tenant/service/api_key_webhook.cpp
+    MODULES
+        tenant/service/api_key_webhook.cppm
+    DEPENDS
+        cnetboot::framework_core)
+
+cnetboot_module(tenant_web
+    SOURCES
+        tenant/controller/tenant_control_routes.cpp
+    MODULES
+        tenant/controller/tenant_control_routes.cppm
+    CNETMOD cnetmod::http
+    DEPENDS
+        cnetboot::tenant
+        cnetboot::framework_core
+        cnetboot::framework_web)

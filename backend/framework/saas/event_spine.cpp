@@ -4,7 +4,6 @@ module cnetboot.framework.saas.event_spine;
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.saas.tenant_capsule;
-import cnetboot.framework.saas.api_key_webhook;
 
 namespace cnetboot::framework::saas {
 namespace {
@@ -65,23 +64,6 @@ auto event_spine::publish(const tenant_scope& scope, tenant_event event)
             report.failed_reactors.push_back(reactor.name);
     }
     co_return report;
-}
-
-auto make_webhook_reactor(webhook_dispatcher& dispatcher,
-    const tenant_capsule_store& capsules, std::string topic_pattern) -> event_reactor
-{
-    return event_reactor{
-        .name = "signed_webhooks",
-        .topic_pattern = std::move(topic_pattern),
-        .handler = [&dispatcher, &capsules](const tenant_event& event) -> cnetmod::task<bool>
-        {
-            const auto scope = tenant_scope_issuer::issue_from_store(capsules, event.tenant_id);
-            if (!scope)
-                co_return true;
-            (void)co_await dispatcher.dispatch(*scope, event.event_type, event.payload_json);
-            co_return true;
-        },
-    };
 }
 
 } // namespace cnetboot::framework::saas

@@ -27,23 +27,23 @@ import cnetboot.framework.outbox.mysql;
 import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
-import cnetboot.framework.saas.api_key_webhook;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.realtime_hub;
 import cnetboot.framework.saas.redis_gas_bank;
-import cnetboot.framework.billing.payment_rail;
-import cnetboot.framework.billing.settlement_engine;
+import cnetboot.billing.service.payment_rail;
+import cnetboot.billing.service.settlement_engine;
+import cnetboot.billing.controller.billing_routes;
+import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.framework.tenant;
-import cnetboot.framework.web.billing_routes;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
-import cnetboot.framework.web.saas_control_routes;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -342,26 +342,26 @@ auto platform_module::compose(
           .version = "1.0.0",
       });
   auto saas_drain = std::make_shared<cnetboot::framework::saas::drain_tracker>();
-  cnetboot::framework::web::declare_saas_control_routes(
+  cnetboot::tenant::declare_tenant_control_routes(
       context.routes,
-      cnetboot::framework::web::saas_control_context{
+      cnetboot::tenant::tenant_control_context{
           .capsules = saas_capsules,
-          .api_keys = std::make_shared<cnetboot::framework::saas::api_key_store>(),
-          .webhooks = std::make_shared<cnetboot::framework::saas::webhook_dispatcher>(
-              cnetboot::framework::saas::webhook_transport{}),
+          .api_keys = std::make_shared<cnetboot::tenant::api_key_store>(),
+          .webhooks = std::make_shared<cnetboot::tenant::webhook_dispatcher>(
+              cnetboot::tenant::webhook_transport{}),
           .workspaces = std::make_shared<cnetboot::framework::saas::workspace_directory>(),
           .jobs = std::make_shared<cnetboot::framework::saas::async_job_runner>(saas_drain.get()),
           .openapi = saas_openapi,
       });
 
   auto billing_rails =
-      std::make_shared<cnetboot::framework::billing::payment_rail_registry>();
+      std::make_shared<cnetboot::billing::payment_rail_registry>();
   auto billing_engine =
-      std::make_shared<cnetboot::framework::billing::billing_engine>(
+      std::make_shared<cnetboot::billing::billing_engine>(
           *billing_rails, saas_capsules.get());
-  cnetboot::framework::web::declare_billing_routes(
+  cnetboot::billing::declare_billing_routes(
       context.routes,
-      cnetboot::framework::web::billing_route_context{
+      cnetboot::billing::billing_route_context{
           .capsules = saas_capsules,
           .rails = billing_rails,
           .engine = billing_engine,

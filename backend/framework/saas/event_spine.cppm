@@ -4,7 +4,6 @@ export module cnetboot.framework.saas.event_spine;
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.saas.tenant_capsule;
-import cnetboot.framework.saas.api_key_webhook;
 
 export namespace cnetboot::framework::saas {
 
@@ -60,10 +59,5 @@ private:
     std::vector<event_reactor> reactors_;
     std::atomic<std::uint64_t> sequence_{0};
 };
-
-
-[[nodiscard]] auto make_webhook_reactor(webhook_dispatcher& dispatcher,
-    const tenant_capsule_store& capsules, std::string topic_pattern = "*")
-    -> event_reactor;
 
 } // namespace cnetboot::framework::saas
