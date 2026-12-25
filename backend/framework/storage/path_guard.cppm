@@ -40,14 +40,13 @@ namespace detail {
 [[nodiscard]] inline auto is_strict_subpath(const std::filesystem::path& base,
     const std::filesystem::path& candidate) -> bool
 {
-    auto b_it = base.begin();
-    auto c_it = candidate.begin();
-    for (; b_it != base.end(); ++b_it, ++c_it)
-    {
-        if (c_it == candidate.end() || *b_it != *c_it)
-            return false;
-    }
-    return c_it != candidate.end();
+    auto b = base.generic_string();
+    const auto c = candidate.generic_string();
+    if (b.empty() || c.size() <= b.size())
+        return false;
+    if (b.back() != '/')
+        b.push_back('/');
+    return c.size() > b.size() && c.starts_with(b);
 }
 
 } // namespace detail
