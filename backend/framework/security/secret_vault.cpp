@@ -8,6 +8,7 @@ module;
 module cnetboot.framework.security.secret_vault;
 
 import std;
+import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 
@@ -15,48 +16,14 @@ namespace cnetboot::security {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
+using cnetboot::framework::from_hex;
+using cnetboot::framework::to_hex;
 
 struct evp_ctx_deleter
 {
     void operator()(EVP_CIPHER_CTX* ctx) const noexcept { EVP_CIPHER_CTX_free(ctx); }
 };
 using evp_ctx_ptr = std::unique_ptr<EVP_CIPHER_CTX, evp_ctx_deleter>;
-
-[[nodiscard]] auto to_hex(std::span<const std::uint8_t> bytes) -> std::string
-{
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (const auto b : bytes)
-    {
-        out.push_back(digits[b >> 4u]);
-        out.push_back(digits[b & 0x0Fu]);
-    }
-    return out;
-}
-
-[[nodiscard]] auto from_hex(std::string_view hex) -> std::optional<std::vector<std::uint8_t>>
-{
-    if (hex.size() % 2 != 0)
-        return std::nullopt;
-    auto nibble = [](char ch) -> int
-    {
-        if (ch >= '0' && ch <= '9') return ch - '0';
-        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-        return -1;
-    };
-    std::vector<std::uint8_t> out(hex.size() / 2);
-    for (std::size_t i = 0; i < out.size(); ++i)
-    {
-        const int hi = nibble(hex[i * 2]);
-        const int lo = nibble(hex[i * 2 + 1]);
-        if (hi < 0 || lo < 0)
-            return std::nullopt;
-        out[i] = static_cast<std::uint8_t>((hi << 4) | lo);
-    }
-    return out;
-}
 
 } // namespace
 

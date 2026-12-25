@@ -4,6 +4,7 @@ module cnetboot.framework.saas.async_job;
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.graceful_drain;
 
@@ -11,12 +12,7 @@ namespace cnetboot::framework::saas {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
-
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 } // namespace
 
@@ -57,7 +53,7 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
             co_return std::unexpected{error_code::upstream_unavailable};
     }
 
-    const auto now = now_ms_clock();
+    const auto now = now_ms();
     const auto job_id = std::format("job-{}-{}", scope.tenant_id(),
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     {
@@ -83,7 +79,7 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
             if (const auto it = jobs_.find(job_id); it != jobs_.end())
             {
                 it->second.record.progress_percent = percent;
-                it->second.record.updated_at_ms = now_ms_clock();
+                it->second.record.updated_at_ms = now_ms();
             }
         },
         [this, job_id]() -> bool
@@ -98,7 +94,7 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
 
     std::unique_lock lock{mutex_};
     auto& entry = jobs_.at(job_id);
-    entry.record.updated_at_ms = now_ms_clock();
+    entry.record.updated_at_ms = now_ms();
     if (entry.cancel_requested)
     {
         entry.record.status = job_status::cancelled;

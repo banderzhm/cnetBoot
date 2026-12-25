@@ -3,18 +3,14 @@ module cnetboot.framework.saas.access_scope;
 
 import std;
 import cnetboot.framework.error;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 
 namespace cnetboot::framework::saas {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
-
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 } // namespace
 
@@ -128,7 +124,7 @@ auto workspace_directory::create_invite(const tenant_scope& scope, std::string e
     std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
     std::int64_t now_ms) -> workspace_invite
 {
-    const auto now = now_ms > 0 ? now_ms : now_ms_clock();
+    const auto now = now_ms > 0 ? now_ms : cnetboot::framework::now_ms();
     const auto seq = sequence_.fetch_add(1, std::memory_order_relaxed) + 1;
     workspace_invite invite{
         .token = std::format("inv_{}_{}", scope.tenant_id(), seq),
@@ -149,7 +145,7 @@ auto workspace_directory::accept_invite(std::string_view token, std::uint64_t us
     if (user_id == 0 || token.empty())
         return std::unexpected{error_code::request_invalid_argument};
 
-    const auto now = now_ms > 0 ? now_ms : now_ms_clock();
+    const auto now = now_ms > 0 ? now_ms : cnetboot::framework::now_ms();
     std::unique_lock lock{mutex_};
     const auto it = invites_.find(token);
     if (it == invites_.end() || it->second.accepted)

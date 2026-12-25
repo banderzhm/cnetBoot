@@ -3,7 +3,9 @@ module cnetboot.tenant.service.api_key_webhook;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.encoding;
 import cnetboot.framework.error;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.event_spine;
 
@@ -11,11 +13,12 @@ namespace cnetboot::tenant {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
+using cnetboot::framework::constant_time_equal;
+using cnetboot::framework::to_hex;
 
 [[nodiscard]] auto system_now_ms() noexcept -> std::int64_t
 {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+    return cnetboot::framework::now_ms();
 }
 
 // Compact RFC 6234 SHA-256 + RFC 2104 HMAC-SHA256 (zero external dependencies).
@@ -98,19 +101,6 @@ using error_code = cnetboot::framework::error::error_code;
     return digest;
 }
 
-[[nodiscard]] auto to_hex(std::span<const std::uint8_t> bytes) -> std::string
-{
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (const auto b : bytes)
-    {
-        out.push_back(digits[b >> 4u]);
-        out.push_back(digits[b & 0x0Fu]);
-    }
-    return out;
-}
-
 [[nodiscard]] auto hmac_sha256_hex(std::string_view key, std::string_view data) -> std::string
 {
     std::array<std::uint8_t, 64> block{};
@@ -139,16 +129,6 @@ using error_code = cnetboot::framework::error::error_code;
     for (const auto b : inner_hash)
         outer.push_back(static_cast<char>(b));
     return to_hex(sha256_bytes(outer));
-}
-
-[[nodiscard]] auto constant_time_equal(std::string_view a, std::string_view b) noexcept -> bool
-{
-    if (a.size() != b.size())
-        return false;
-    unsigned char diff = 0;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
-    return diff == 0;
 }
 
 [[nodiscard]] auto random_hex(std::size_t bytes) -> std::string

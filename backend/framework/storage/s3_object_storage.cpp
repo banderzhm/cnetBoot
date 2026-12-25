@@ -9,6 +9,7 @@ module cnetboot.framework.storage.s3_object_storage;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.encoding;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.storage.object_storage;
@@ -17,19 +18,7 @@ namespace cnetboot::framework::storage {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
-
-[[nodiscard]] auto to_hex(std::span<const std::uint8_t> bytes) -> std::string
-{
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (const auto b : bytes)
-    {
-        out.push_back(digits[b >> 4u]);
-        out.push_back(digits[b & 0x0Fu]);
-    }
-    return out;
-}
+using cnetboot::framework::to_hex;
 
 [[nodiscard]] auto sha256_hex(std::span<const std::byte> data) -> std::string
 {

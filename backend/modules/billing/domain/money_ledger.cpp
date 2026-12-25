@@ -2,15 +2,12 @@
 module cnetboot.billing.domain.money_ledger;
 
 import std;
+import cnetboot.framework.time;
 
 namespace cnetboot::billing {
 namespace {
 
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 } // namespace
 
@@ -33,7 +30,7 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
         .credit_account = std::move(credit_account),
         .amount = std::move(amount),
         .reference = std::move(reference),
-        .created_at_ms = now_ms_clock(),
+        .created_at_ms = now_ms(),
     };
 
     std::unique_lock lock{mutex_};

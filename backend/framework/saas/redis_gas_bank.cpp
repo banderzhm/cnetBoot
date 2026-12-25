@@ -5,6 +5,7 @@ import std;
 import cnetmod.core.log;
 import cnetmod.coro.task;
 import cnetmod.protocol.redis;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 
@@ -44,11 +45,7 @@ constexpr std::string_view credit_gas_lua =
 constexpr std::string_view get_balance_lua =
     "return tonumber(redis.call('GET', KEYS[1]) or '0')";
 
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 } // namespace
 
@@ -160,7 +157,7 @@ auto redis_gas_bank::settle(const gas_reservation& reservation,
             .credit_account = "revenue:ai_usage",
             .amount = clamped,
             .reference = reservation.reference,
-            .settled_at_ms = now_ms_clock(),
+            .settled_at_ms = now_ms(),
         });
     }
     co_return;

@@ -3,16 +3,13 @@ module cnetboot.framework.saas.event_spine;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 
 namespace cnetboot::framework::saas {
 namespace {
 
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 [[nodiscard]] auto topic_matches(std::string_view pattern, std::string_view topic) noexcept
     -> bool
@@ -45,7 +42,7 @@ auto event_spine::publish(const tenant_scope& scope, tenant_event event)
         event.event_id = std::format("evt-{}-{}", event.tenant_id,
             sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     if (event.occurred_at_ms == 0)
-        event.occurred_at_ms = now_ms_clock();
+        event.occurred_at_ms = now_ms();
 
     std::vector<event_reactor> matched;
     {

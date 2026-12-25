@@ -11,7 +11,9 @@ module cnetboot.billing.service.payment_rails;
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
+import cnetboot.framework.encoding;
 import cnetboot.framework.error;
+import cnetboot.framework.time;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.service.payment_rail;
 
@@ -19,6 +21,8 @@ namespace cnetboot::billing {
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
+using cnetboot::framework::constant_time_equal;
+using cnetboot::framework::to_hex;
 
 struct bio_deleter { void operator()(BIO* b) const noexcept { BIO_free(b); } };
 struct pkey_deleter { void operator()(EVP_PKEY* k) const noexcept { EVP_PKEY_free(k); } };
@@ -32,31 +36,7 @@ using cipher_ctx_ptr = std::unique_ptr<EVP_CIPHER_CTX, cipher_ctx_deleter>;
 
 [[nodiscard]] auto now_sec_clock() noexcept -> std::int64_t
 {
-    return std::chrono::duration_cast<std::chrono::seconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
-
-[[nodiscard]] auto to_hex(std::span<const std::uint8_t> bytes) -> std::string
-{
-    static constexpr char digits[] = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (const auto b : bytes)
-    {
-        out.push_back(digits[b >> 4u]);
-        out.push_back(digits[b & 0x0Fu]);
-    }
-    return out;
-}
-
-[[nodiscard]] auto constant_time_equal(std::string_view a, std::string_view b) noexcept -> bool
-{
-    if (a.size() != b.size())
-        return false;
-    unsigned char diff = 0;
-    for (std::size_t i = 0; i < a.size(); ++i)
-        diff |= static_cast<unsigned char>(a[i] ^ b[i]);
-    return diff == 0;
+    return cnetboot::framework::now_sec();
 }
 
 [[nodiscard]] auto base64_encode(std::span<const std::uint8_t> bytes) -> std::string

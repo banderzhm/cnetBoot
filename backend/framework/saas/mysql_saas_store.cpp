@@ -6,6 +6,7 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.orm;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.records;
@@ -13,11 +14,7 @@ import cnetboot.framework.saas.records;
 namespace cnetboot::framework::saas {
 namespace {
 
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 [[nodiscard]] auto parse_string_array(std::string_view raw) -> std::vector<std::string>
 {
@@ -92,7 +89,7 @@ auto mysql_tenant_capsule_sync::sync_once()
 auto mysql_tenant_capsule_sync::save(const tenant_capsule& cap)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    const auto now = now_ms_clock();
+    const auto now = now_ms();
     tenant_capsule_record row{
         .tenant_id = cap.tenant_id,
         .plan = cap.plan,

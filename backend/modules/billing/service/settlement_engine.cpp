@@ -4,6 +4,7 @@ module cnetboot.billing.service.settlement_engine;
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.event_spine;
@@ -15,12 +16,7 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
-
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 } // namespace
 
@@ -216,7 +212,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
             .refund_id = refund.refund_id,
             .external_refund_id = receipt->external_refund_id,
             .amount = refund.amount,
-            .occurred_at_ms = now_ms_clock(),
+            .occurred_at_ms = now_ms(),
         });
         std::shared_lock lock{mutex_};
         refund = refunds_.at(refund.refund_id);
@@ -266,7 +262,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
             const auto plan_it = plans_.find(inv.plan_id);
             if (sub_it != subscriptions_.end() && plan_it != plans_.end())
             {
-                const auto now = fact.occurred_at_ms > 0 ? fact.occurred_at_ms : now_ms_clock();
+                const auto now = fact.occurred_at_ms > 0 ? fact.occurred_at_ms : now_ms();
                 const auto period_ms = static_cast<std::int64_t>(plan_it->second.interval_days) * 86'400'000LL;
                 sub_it->second.status = subscription_status::active;
                 sub_it->second.current_period_start_ms = now;

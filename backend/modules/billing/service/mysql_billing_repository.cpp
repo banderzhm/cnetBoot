@@ -4,6 +4,7 @@ module cnetboot.billing.service.mysql_repository;
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
+import cnetboot.framework.time;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
 import cnetboot.billing.service.settlement_engine;
@@ -11,11 +12,7 @@ import cnetboot.billing.service.settlement_engine;
 namespace cnetboot::billing {
 namespace {
 
-[[nodiscard]] auto now_ms_clock() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 [[nodiscard]] auto invoice_status_str(invoice_status s) noexcept -> std::string
 {
@@ -71,7 +68,7 @@ mysql_billing_repository::mysql_billing_repository(
 auto mysql_billing_repository::save_invoice(const invoice_record& inv)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    const auto now = now_ms_clock();
+    const auto now = now_ms();
     billing_invoice_record row{
         .invoice_id = inv.invoice_id,
         .tenant_id = inv.tenant_id,
@@ -107,7 +104,7 @@ auto mysql_billing_repository::save_subscription(const subscription_record& sub)
         .current_period_start_ms = sub.current_period_start_ms,
         .current_period_end_ms = sub.current_period_end_ms,
         .cancel_at_period_end = sub.cancel_at_period_end ? 1 : 0,
-        .updated_at_ms = now_ms_clock(),
+        .updated_at_ms = now_ms(),
     };
     const auto res = co_await subscriptions_.save_or_update(row);
     if (!res.ok())
@@ -118,7 +115,7 @@ auto mysql_billing_repository::save_subscription(const subscription_record& sub)
 auto mysql_billing_repository::save_refund(const refund_record& ref)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    const auto now = now_ms_clock();
+    const auto now = now_ms();
     billing_refund_record row{
         .refund_id = ref.refund_id,
         .invoice_id = ref.invoice_id,

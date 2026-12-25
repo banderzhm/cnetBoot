@@ -3,16 +3,13 @@ module cnetboot.framework.saas.gas_meter;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 
 namespace cnetboot::framework::saas {
 namespace {
 
-[[nodiscard]] auto now_ms() noexcept -> std::int64_t
-{
-    return std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
-}
+using cnetboot::framework::now_ms;
 
 [[nodiscard]] auto scaled_bps(std::int64_t base, std::int64_t multiplier_bps,
     bool apply) noexcept -> std::int64_t

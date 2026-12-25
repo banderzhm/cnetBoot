@@ -18,6 +18,7 @@ cnetboot_module(framework_core
         storage/object_storage.cpp
     MODULES
         error/error_code.cppm
+        encoding.cppm
         pagination.cppm
         time.cppm
         migration/schema_migrator.cppm
@@ -88,6 +89,7 @@ cnetboot_module(framework_web
         web/idempotency.cppm
         web/validation.cppm
         web/openapi.cppm
+        web/api_router.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::redis

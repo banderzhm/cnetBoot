@@ -22,4 +22,16 @@ auto iso8601_utc(std::int64_t seconds) -> std::string
         static_cast<long long>(clock.seconds().count()));
 }
 
+auto now_ms() noexcept -> std::int64_t
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+auto now_sec() noexcept -> std::int64_t
+{
+    return std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
 } // namespace cnetboot::framework
