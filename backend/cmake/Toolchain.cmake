@@ -9,6 +9,12 @@ option(CNETBOOT_USE_REDUCED_BMI
     "Enable Clang -fmodules-reduced-bmi to reduce downstream module rebuilds" ON)
 option(CNETBOOT_SHARED_WEB
     "Build *_web controller modules as shared libraries on Unix for faster incremental HTTP route rebuilds" OFF)
+option(CNETBOOT_SLIM_RELEASE
+    "Enable section GC, ICF, and hidden symbol visibility in Release builds for compact production binaries" ON)
+option(CNETBOOT_STRIP_RELEASE
+    "Strip symbol tables from cnetboot_server in Release builds on Unix" ON)
+option(CNETBOOT_ENABLE_THINLTO
+    "Enable Clang ThinLTO in Release builds for extra production size reduction" OFF)
 
 if(CNETBOOT_SHARED_WEB AND UNIX)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -22,6 +28,14 @@ endif()
 if(MSVC)
     # cnetmod's ORM reflection macros require the conforming preprocessor.
     add_compile_options(/Zc:preprocessor /utf-8 /bigobj)
+    if(CNETBOOT_SLIM_RELEASE)
+        add_compile_options(
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/Gy>
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/Gw>)
+        add_link_options(
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/OPT:REF>
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:/OPT:ICF>)
+    endif()
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-command-line-argument>)
     if(CNETBOOT_USE_REDUCED_BMI AND
@@ -40,6 +54,29 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         elseif(_cnetboot_lld_linker)
             add_link_options(-fuse-ld=lld)
             message(STATUS "cnetBoot linker: lld (${_cnetboot_lld_linker})")
+        endif()
+    endif()
+    if(CNETBOOT_SLIM_RELEASE)
+        set(_cnetboot_release_cond "$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>")
+        add_compile_options(
+            $<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-ffunction-sections>
+            $<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-fdata-sections>)
+        if(NOT CNETBOOT_SHARED_WEB)
+            add_compile_options(
+                $<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-fvisibility=hidden>
+                $<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-fvisibility-inlines-hidden>)
+        endif()
+        if(APPLE)
+            add_link_options($<${_cnetboot_release_cond}:-Wl,-dead_strip>)
+        else()
+            add_link_options($<${_cnetboot_release_cond}:-Wl,--gc-sections>)
+            if(_cnetboot_mold_linker OR _cnetboot_lld_linker)
+                add_link_options($<${_cnetboot_release_cond}:-Wl,--icf=safe>)
+            endif()
+        endif()
+        if(CNETBOOT_ENABLE_THINLTO)
+            add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-flto=thin>)
+            add_link_options($<${_cnetboot_release_cond}:-flto=thin>)
         endif()
     endif()
 endif()

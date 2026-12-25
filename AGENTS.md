@@ -326,7 +326,7 @@ cmake --build backend/build-clang -j8 && ctest --test-dir backend/build-clang --
 `backend/cmake/Toolchain.cmake` provides built-in build acceleration that MUST be preserved:
 
 - **Development (fast incremental HTTP iteration on Linux/WSL2/macOS)**: enable `-DCNETBOOT_SHARED_WEB=ON` so all `*_web` controller targets build as **shared libraries (`.so`/`.dylib`)** with `$ORIGIN` RPATH — editing an HTTP route relinks only that controller shared library in ~1-2 seconds instead of relinking the entire server binary.
-- **Production / Release packaging**: keep `-DCNETBOOT_SHARED_WEB=OFF` (the default) so all modules link **statically** into a single self-contained `cnetboot_server` binary for Docker / bare-metal deployment.
+- **Production / Release packaging**: keep `-DCNETBOOT_SHARED_WEB=OFF` (the default) so all modules link **statically** into a single self-contained `cnetboot_server` binary for Docker / bare-metal deployment. `CNETBOOT_SLIM_RELEASE=ON` (`-ffunction-sections -fdata-sections -fvisibility=hidden -Wl,--gc-sections -Wl,--icf=safe` on Unix; `/Gy /Gw /OPT:REF /OPT:ICF` on MSVC) and `CNETBOOT_STRIP_RELEASE=ON` (`-Wl,--strip-all` on Linux / `-Wl,-S,-x` on macOS) are enabled by default in Release builds, keeping `cnetboot_server` under ~10 MB; pass `-DCNETBOOT_ENABLE_THINLTO=ON` for maximum size reduction.
 - **Always-on Clang/Ninja optimizations**:
   - `-DCNETBOOT_USE_REDUCED_BMI=ON` (Clang 19+ `-fmodules-reduced-bmi`) minimizes downstream BMI cascades.
   - Automatic fast linker detection (`mold` preferred, `lld` fallback) paired with Ninja `compile_pool` / `link_pool` job pools.

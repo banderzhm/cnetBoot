@@ -43,6 +43,16 @@ target_link_libraries(cnetboot_server PRIVATE
     cnetboot::tenant
     cnetboot::tenant_web)
 
+if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
+    if(APPLE)
+        target_link_options(cnetboot_server PRIVATE
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-S,-x>)
+    else()
+        target_link_options(cnetboot_server PRIVATE
+            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--strip-all>)
+    endif()
+endif()
+
 configure_file(config/application.yaml application.yaml COPYONLY)
 file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
