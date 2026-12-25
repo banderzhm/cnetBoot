@@ -32,6 +32,7 @@ set(CNETBOOT_UNIT_TESTS
     framework_saas_commercial_suite
     framework_saas_platform_spine
     framework_saas_production_adapters
+    framework_billing_clearinghouse
     identity_sessions
     llm_provider_selection)
 foreach(name IN LISTS CNETBOOT_UNIT_TESTS)
@@ -73,6 +74,9 @@ target_link_libraries(cnetboot_framework_saas_commercial_suite_test PRIVATE
 target_link_libraries(cnetboot_framework_saas_platform_spine_test PRIVATE
     cnetmod::runtime cnetboot::framework_core cnetboot::framework_web)
 target_link_libraries(cnetboot_framework_saas_production_adapters_test PRIVATE
+    cnetmod::runtime cnetmod::http cnetboot::framework_core
+    cnetboot::framework_web cnetboot::security)
+target_link_libraries(cnetboot_framework_billing_clearinghouse_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
     cnetboot::framework_web cnetboot::security)
 

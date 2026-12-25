@@ -1,0 +1,194 @@
+
+export module cnetboot.framework.billing.settlement_engine;
+
+import std;
+import cnetmod.coro.task;
+import cnetboot.framework.error;
+import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.gas_meter;
+import cnetboot.framework.saas.event_spine;
+import cnetboot.framework.billing.money_ledger;
+import cnetboot.framework.billing.payment_rail;
+
+export namespace cnetboot::framework::billing {
+
+
+struct plan_definition
+{
+    std::string plan_id;
+    std::string name;
+    int interval_days{30};
+    money price{0, "CNY"};
+    std::int64_t included_gas{0};
+    cnetboot::framework::saas::tenant_capsule capsule_template;
+};
+
+
+enum class subscription_status
+{
+    trialing,
+    active,
+    past_due,
+    canceled,
+    expired,
+};
+
+
+struct subscription_record
+{
+    std::string subscription_id;
+    std::string tenant_id;
+    std::string plan_id;
+    subscription_status status{subscription_status::trialing};
+    std::string rail_name;
+    std::int64_t current_period_start_ms{};
+    std::int64_t current_period_end_ms{};
+    bool cancel_at_period_end{false};
+};
+
+
+enum class invoice_status
+{
+    open,
+    paid,
+    partially_refunded,
+    refunded,
+    voided,
+};
+
+
+struct invoice_record
+{
+    std::string invoice_id;
+    std::string tenant_id;
+    std::string subscription_id;
+    std::string plan_id;
+    invoice_status status{invoice_status::open};
+    money amount;
+    std::int64_t captured_minor{0};
+    std::int64_t refunded_minor{0};
+    std::int64_t pending_refund_minor{0};
+    std::string rail_name;
+    std::string external_payment_id;
+    std::string idempotency_key;
+
+    [[nodiscard]] auto refundable_minor() const noexcept -> std::int64_t
+    {
+        return std::max<std::int64_t>(0, captured_minor - refunded_minor - pending_refund_minor);
+    }
+};
+
+
+enum class refund_status
+{
+    pending,
+    succeeded,
+    failed,
+};
+
+
+enum class clawback_policy
+{
+    immediate_downgrade,
+    period_end_downgrade,
+    pro_rata_gas_only,
+};
+
+
+struct refund_record
+{
+    std::string refund_id;
+    std::string invoice_id;
+    std::string tenant_id;
+    refund_status status{refund_status::pending};
+    money amount;
+    std::string rail_name;
+    std::string external_refund_id;
+    std::string reason;
+    clawback_policy clawback{clawback_policy::immediate_downgrade};
+    std::string idempotency_key;
+};
+
+
+struct checkout_result
+{
+    invoice_record invoice;
+    subscription_record subscription;
+    checkout_session session;
+};
+
+
+struct settlement_outcome
+{
+    bool deduplicated{false};
+    bool applied{false};
+};
+
+
+using gas_credit_fn = std::function<void(std::string_view tenant_id, std::int64_t amount)>;
+
+
+/**
+ * @brief Platform-owned billing, subscription, guarded refund, and push/pull settlement engine.
+ */
+class billing_engine
+{
+public:
+    billing_engine(payment_rail_registry& rails,
+        cnetboot::framework::saas::tenant_capsule_store* capsules = nullptr,
+        gas_credit_fn gas_creditor = {},
+        cnetboot::framework::saas::event_spine* events = nullptr) noexcept;
+
+    void register_plan(plan_definition plan);
+
+    [[nodiscard]] auto create_subscription_checkout(
+        const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view plan_id, std::string_view rail_name,
+        std::string idempotency_key, std::string return_url)
+        -> cnetmod::task<std::expected<checkout_result,
+            cnetboot::framework::error::error_code>>;
+
+    [[nodiscard]] auto request_refund(
+        const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view invoice_id, std::int64_t amount_minor,
+        std::string reason, clawback_policy clawback, std::string idempotency_key)
+        -> cnetmod::task<std::expected<refund_record,
+            cnetboot::framework::error::error_code>>;
+
+    /// Unified idempotent settlement entrypoint for both push webhooks and pull reconcilers.
+    [[nodiscard]] auto ingest_fact(const payment_fact& fact)
+        -> cnetmod::task<std::expected<settlement_outcome,
+            cnetboot::framework::error::error_code>>;
+
+    /// Active pull reconciler: queries open invoices on their rails and settles confirmed facts.
+    [[nodiscard]] auto reconcile_open_invoices() -> cnetmod::task<std::size_t>;
+
+    [[nodiscard]] auto find_invoice(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view invoice_id) const
+        -> std::expected<invoice_record, cnetboot::framework::error::error_code>;
+
+    [[nodiscard]] auto find_subscription(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view subscription_id) const
+        -> std::expected<subscription_record, cnetboot::framework::error::error_code>;
+
+    [[nodiscard]] auto ledger() const noexcept -> const billing_ledger& { return ledger_; }
+
+private:
+    payment_rail_registry* rails_;
+    cnetboot::framework::saas::tenant_capsule_store* capsules_{nullptr};
+    gas_credit_fn gas_creditor_;
+    cnetboot::framework::saas::event_spine* events_{nullptr};
+    billing_ledger ledger_;
+
+    mutable std::shared_mutex mutex_;
+    std::map<std::string, plan_definition, std::less<>> plans_;
+    std::map<std::string, subscription_record, std::less<>> subscriptions_;
+    std::map<std::string, invoice_record, std::less<>> invoices_;
+    std::map<std::pair<std::string, std::string>, std::string, std::less<>> invoice_idem_;
+    std::map<std::string, refund_record, std::less<>> refunds_;
+    std::map<std::pair<std::string, std::string>, std::string, std::less<>> refund_idem_;
+    std::set<std::pair<std::string, std::string>, std::less<>> processed_facts_;
+    std::atomic<std::uint64_t> sequence_{0};
+};
+
+} // namespace cnetboot::framework::billing

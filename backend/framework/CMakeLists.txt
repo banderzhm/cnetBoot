@@ -16,6 +16,9 @@ cnetboot_module(framework_core
         saas/event_spine.cpp
         saas/async_job.cpp
         saas/realtime_hub.cpp
+        billing/money_ledger.cpp
+        billing/payment_rail.cpp
+        billing/settlement_engine.cpp
         storage/object_storage.cpp
     MODULES
         error/error_code.cppm
@@ -34,6 +37,9 @@ cnetboot_module(framework_core
         saas/event_spine.cppm
         saas/async_job.cppm
         saas/realtime_hub.cppm
+        billing/money_ledger.cppm
+        billing/payment_rail.cppm
+        billing/settlement_engine.cppm
         storage/object_storage.cppm
         cache/tiered_cache.cppm)
 
@@ -74,6 +80,7 @@ cnetboot_module(framework_web
         web/validation.cpp
         web/openapi.cpp
         web/saas_control_routes.cpp
+        web/billing_routes.cpp
         tenant/tenant_context.cpp
         health/readiness_probe.cpp
     MODULES
@@ -87,6 +94,7 @@ cnetboot_module(framework_web
         web/validation.cppm
         web/openapi.cppm
         web/saas_control_routes.cppm
+        web/billing_routes.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::redis
@@ -99,12 +107,14 @@ cnetboot_module(security
         security/authorization.cpp
         security/request_identity.cpp
         security/secret_vault.cpp
+        billing/payment_rails.cpp
     MODULES
         security/current_user.cppm
         security/jwt_security.cppm
         security/authorization.cppm
         security/request_identity.cppm
         security/secret_vault.cppm
+        billing/payment_rails.cppm
     CNETMOD
         cnetmod::application
         cnetmod::http

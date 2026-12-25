@@ -34,7 +34,10 @@ import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.realtime_hub;
 import cnetboot.framework.saas.redis_gas_bank;
+import cnetboot.framework.billing.payment_rail;
+import cnetboot.framework.billing.settlement_engine;
 import cnetboot.framework.tenant;
+import cnetboot.framework.web.billing_routes;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
@@ -333,6 +336,11 @@ auto platform_module::compose(
   auto saas_capsules = std::make_shared<cnetboot::framework::saas::tenant_capsule_store>();
   saas_capsules->put({.tenant_id = tenant->default_tenant, .plan = "enterprise",
                       .allow_thinking = true, .allow_fast_mode = true});
+  auto saas_openapi = std::make_shared<cnetboot::framework::web::openapi_builder>(
+      cnetboot::framework::web::openapi_info{
+          .title = "cnetBoot SaaS API",
+          .version = "1.0.0",
+      });
   auto saas_drain = std::make_shared<cnetboot::framework::saas::drain_tracker>();
   cnetboot::framework::web::declare_saas_control_routes(
       context.routes,
@@ -343,11 +351,21 @@ auto platform_module::compose(
               cnetboot::framework::saas::webhook_transport{}),
           .workspaces = std::make_shared<cnetboot::framework::saas::workspace_directory>(),
           .jobs = std::make_shared<cnetboot::framework::saas::async_job_runner>(saas_drain.get()),
-          .openapi = std::make_shared<cnetboot::framework::web::openapi_builder>(
-              cnetboot::framework::web::openapi_info{
-                  .title = "cnetBoot SaaS API",
-                  .version = "1.0.0",
-              }),
+          .openapi = saas_openapi,
+      });
+
+  auto billing_rails =
+      std::make_shared<cnetboot::framework::billing::payment_rail_registry>();
+  auto billing_engine =
+      std::make_shared<cnetboot::framework::billing::billing_engine>(
+          *billing_rails, saas_capsules.get());
+  cnetboot::framework::web::declare_billing_routes(
+      context.routes,
+      cnetboot::framework::web::billing_route_context{
+          .capsules = saas_capsules,
+          .rails = billing_rails,
+          .engine = billing_engine,
+          .openapi = saas_openapi,
       });
 
   context.routes.on_unmatched(
