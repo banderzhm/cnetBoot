@@ -29,9 +29,14 @@ fi
 if [[ "$need_configure" == 1 ]]; then
     fresh=()
     if [[ "${CNETBOOT_FRESH:-0}" == 1 ]]; then fresh+=(--fresh); fi
+    cmake_extra=()
+    if [[ -n "${CNETBOOT_CXX_LAUNCHER:-}" ]]; then
+        cmake_extra+=("-DCMAKE_CXX_COMPILER_LAUNCHER=${CNETBOOT_CXX_LAUNCHER}")
+    fi
     cmake "${fresh[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
+        "${cmake_extra[@]}" \
         -DBUILD_TESTING="$build_testing" \
         -DCMAKE_PREFIX_PATH="$cnetmod_prefix" \
         -Dcnetmod_DIR="$cnetmod_dir"

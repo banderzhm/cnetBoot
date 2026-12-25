@@ -14,6 +14,10 @@ concurrency:
   group: cnetboot-build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
+
 jobs:
   linux-clang:
     runs-on: ubuntu-24.04
@@ -33,20 +37,38 @@ jobs:
           sha="$(git ls-tree HEAD 3rdparty/cnetmod | awk '{print $3}')"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
 
+      - name: Restore cached CMake 4.1.2 (Linux)
+        id: cmake_linux_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cmake-4.1.2
+          key: cmake-4.1.2-linux-x86_64
+
       - name: Install build tools
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y wget ninja-build liburing-dev mold
           llvm_installer="$RUNNER_TEMP/llvm.sh"
-          cmake_installer="$RUNNER_TEMP/cmake-4.1.2-linux-x86_64.sh"
           wget -q https://apt.llvm.org/llvm.sh -O "$llvm_installer"
           chmod +x "$llvm_installer"
-          sudo "$llvm_installer" 23 all
-          sudo apt-get install -y libc++-23-dev libc++abi-23-dev
-          wget -q https://github.com/Kitware/CMake/releases/download/v4.1.2/cmake-4.1.2-linux-x86_64.sh -O "$cmake_installer"
-          chmod +x "$cmake_installer"
-          sudo "$cmake_installer" --skip-license --prefix=/usr/local
+          sudo "$llvm_installer" 23
+          sudo apt-get install -y clang-tools-23 lld-23 libc++-23-dev libc++abi-23-dev
+          cmake_root="$RUNNER_TEMP/cmake-4.1.2"
+          if [[ ! -x "$cmake_root/bin/cmake" ]]; then
+            cmake_installer="$RUNNER_TEMP/cmake-4.1.2-linux-x86_64.sh"
+            wget -q https://github.com/Kitware/CMake/releases/download/v4.1.2/cmake-4.1.2-linux-x86_64.sh -O "$cmake_installer"
+            chmod +x "$cmake_installer"
+            mkdir -p "$cmake_root"
+            "$cmake_installer" --skip-license --prefix="$cmake_root"
+          fi
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          echo "$cmake_root/bin" >> "$GITHUB_PATH"
+
+      - name: Enable sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.16.0"
 
       - name: Restore prebuilt cnetmod cache
         id: cnetmod_cache
@@ -59,9 +81,8 @@ jobs:
         if: steps.cnetmod_cache.outputs.cache-hit != 'true'
         shell: bash
         env:
-          CNETBOOT_JOBS: 2
+          CNETBOOT_JOBS: 4
           CNETBOOT_FRESH: 1
-          PATH: /usr/lib/llvm-23/bin:/usr/local/bin:/usr/bin:/bin
         run: ./script/wsl_clang_3rdparty_build.sh
 
       - name: Initialize cnetmod AGENTS.md for architecture gate
@@ -73,13 +94,13 @@ jobs:
         shell: bash
         env:
           CNETBOOT_BUILD_TESTING: ON
-          CNETBOOT_JOBS: 2
-          PATH: /usr/lib/llvm-23/bin:/usr/local/bin:/usr/bin:/bin
+          CNETBOOT_JOBS: 4
+          CNETBOOT_CXX_LAUNCHER: sccache
         run: ./script/wsl_clang_build.sh
 
       - name: Run tests
         shell: bash
-        run: ctest --test-dir backend/build-clang --output-on-failure -j2
+        run: ctest --test-dir backend/build-clang --output-on-failure -j4
 
   windows-msvc:
     runs-on: windows-latest
@@ -99,17 +120,26 @@ jobs:
           $sha = (git ls-tree HEAD 3rdparty/cnetmod).Split()[2]
           "sha=$sha" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Restore cached CMake 4.1.2 (Windows)
+        id: cmake_win_cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cnetboot-tools
+          key: cmake-4.1.2-windows-x86_64
+
       - name: Install CMake 4.1
         shell: pwsh
         run: |
           $version = '4.1.2'
-          $archive = Join-Path $env:RUNNER_TEMP "cmake-$version-windows-x86_64.zip"
           $tools = Join-Path $env:RUNNER_TEMP 'cnetboot-tools'
-          Invoke-WebRequest `
-            -Uri "https://github.com/Kitware/CMake/releases/download/v$version/cmake-$version-windows-x86_64.zip" `
-            -OutFile $archive
-          Expand-Archive -LiteralPath $archive -DestinationPath $tools
           $bin = Join-Path $tools "cmake-$version-windows-x86_64/bin"
+          if (-not (Test-Path (Join-Path $bin 'cmake.exe'))) {
+            $archive = Join-Path $env:RUNNER_TEMP "cmake-$version-windows-x86_64.zip"
+            Invoke-WebRequest `
+              -Uri "https://github.com/Kitware/CMake/releases/download/v$version/cmake-$version-windows-x86_64.zip" `
+              -OutFile $archive
+            Expand-Archive -LiteralPath $archive -DestinationPath $tools -Force
+          }
           $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Restore prebuilt cnetmod cache
@@ -122,7 +152,7 @@ jobs:
       - name: Prebuild and install cnetmod
         if: steps.cnetmod_cache.outputs.cache-hit != 'true'
         shell: pwsh
-        run: .\script\windows_3rdparty_build.ps1 -Fresh -Jobs 1
+        run: .\script\windows_3rdparty_build.ps1 -Fresh -Jobs 4
 
       - name: Initialize cnetmod AGENTS.md for architecture gate
         if: steps.cnetmod_cache.outputs.cache-hit == 'true'
@@ -131,8 +161,8 @@ jobs:
 
       - name: Build cnetBoot and run mandatory gate
         shell: pwsh
-        run: .\script\windows_build.ps1 -BuildTests -Fresh -Jobs 1
+        run: .\script\windows_build.ps1 -BuildTests -Fresh -Jobs 4
 
       - name: Run tests
         shell: pwsh
-        run: ctest --test-dir backend/build-windows --output-on-failure -j2
+        run: ctest --test-dir backend/build-windows --output-on-failure -j4
