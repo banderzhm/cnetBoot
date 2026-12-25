@@ -23,9 +23,13 @@ if(MSVC)
     # cnetmod's ORM reflection macros require the conforming preprocessor.
     add_compile_options(/Zc:preprocessor /utf-8 /bigobj)
 elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Wno-unused-command-line-argument>)
     if(CNETBOOT_USE_REDUCED_BMI AND
             CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "19.0")
-        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fmodules-reduced-bmi>)
+        add_compile_options(
+            $<$<COMPILE_LANGUAGE:CXX>:-fmodules-reduced-bmi>
+            $<$<COMPILE_LANGUAGE:CXX>:-Wno-unknown-warning-option>
+            $<$<COMPILE_LANGUAGE:CXX>:-Wno-reduced-bmi-output-overrided>)
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_program(_cnetboot_mold_linker mold)
