@@ -25,11 +25,22 @@ import cnetboot.framework.migration.mysql;
 import cnetboot.framework.outbox;
 import cnetboot.framework.outbox.mysql;
 import cnetboot.framework.scheduler.job_scheduler;
+import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.access_scope;
+import cnetboot.framework.saas.api_key_webhook;
+import cnetboot.framework.saas.async_job;
+import cnetboot.framework.saas.event_spine;
+import cnetboot.framework.saas.gas_meter;
+import cnetboot.framework.saas.graceful_drain;
+import cnetboot.framework.saas.realtime_hub;
+import cnetboot.framework.saas.redis_gas_bank;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.idempotency;
+import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
+import cnetboot.framework.web.saas_control_routes;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -318,6 +329,26 @@ auto platform_module::compose(
   context.routes.get("/health/ready",
                      cnetboot::framework::health::readiness_handler(readiness),
                      cnetboot::framework::web::anonymous());
+
+  auto saas_capsules = std::make_shared<cnetboot::framework::saas::tenant_capsule_store>();
+  saas_capsules->put({.tenant_id = tenant->default_tenant, .plan = "enterprise",
+                      .allow_thinking = true, .allow_fast_mode = true});
+  auto saas_drain = std::make_shared<cnetboot::framework::saas::drain_tracker>();
+  cnetboot::framework::web::declare_saas_control_routes(
+      context.routes,
+      cnetboot::framework::web::saas_control_context{
+          .capsules = saas_capsules,
+          .api_keys = std::make_shared<cnetboot::framework::saas::api_key_store>(),
+          .webhooks = std::make_shared<cnetboot::framework::saas::webhook_dispatcher>(
+              cnetboot::framework::saas::webhook_transport{}),
+          .workspaces = std::make_shared<cnetboot::framework::saas::workspace_directory>(),
+          .jobs = std::make_shared<cnetboot::framework::saas::async_job_runner>(saas_drain.get()),
+          .openapi = std::make_shared<cnetboot::framework::web::openapi_builder>(
+              cnetboot::framework::web::openapi_info{
+                  .title = "cnetBoot SaaS API",
+                  .version = "1.0.0",
+              }),
+      });
 
   context.routes.on_unmatched(
       [](cnetmod::http::request_context &request,

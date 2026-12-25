@@ -15,6 +15,7 @@ cnetboot_module(framework_core
         saas/tenant_lifecycle.cpp
         saas/event_spine.cpp
         saas/async_job.cpp
+        saas/realtime_hub.cpp
         storage/object_storage.cpp
     MODULES
         error/error_code.cppm
@@ -32,6 +33,7 @@ cnetboot_module(framework_core
         saas/tenant_lifecycle.cppm
         saas/event_spine.cppm
         saas/async_job.cppm
+        saas/realtime_hub.cppm
         storage/object_storage.cppm
         cache/tiered_cache.cppm)
 
@@ -45,6 +47,7 @@ cnetboot_module(framework_infra
         migration/mysql_migration_executor.cpp
         outbox/mysql_outbox_store.cpp
         scheduler/job_scheduler.cpp
+        saas/redis_gas_bank.cpp
     MODULES
         audit/audit_log.cppm
         audit/audit_record.cppm
@@ -55,6 +58,7 @@ cnetboot_module(framework_infra
         migration/mysql_migration_executor.cppm
         outbox/mysql_outbox_store.cppm
         scheduler/job_scheduler.cppm
+        saas/redis_gas_bank.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)
 
@@ -69,6 +73,7 @@ cnetboot_module(framework_web
         web/idempotency.cpp
         web/validation.cpp
         web/openapi.cpp
+        web/saas_control_routes.cpp
         tenant/tenant_context.cpp
         health/readiness_probe.cpp
     MODULES
@@ -81,6 +86,7 @@ cnetboot_module(framework_web
         web/idempotency.cppm
         web/validation.cppm
         web/openapi.cppm
+        web/saas_control_routes.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::redis
@@ -92,11 +98,13 @@ cnetboot_module(security
         security/jwt_security.cpp
         security/authorization.cpp
         security/request_identity.cpp
+        security/secret_vault.cpp
     MODULES
         security/current_user.cppm
         security/jwt_security.cppm
         security/authorization.cppm
         security/request_identity.cppm
+        security/secret_vault.cppm
     CNETMOD
         cnetmod::application
         cnetmod::http
