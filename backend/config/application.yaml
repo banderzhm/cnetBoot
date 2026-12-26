@@ -154,7 +154,7 @@ oidc:
   providers: []
 
 # Async & scheduled message queue backend owned by platform_module:
-#   outbox (default, MySQL polling) | redis_stream (cnetmod Redis Streams) | amqp | kafka | mqtt
+#   outbox (default) | redis_stream | amqp (0-9-1) | amqp10 (1.0) | kafka | mqtt
 mq:
   backend: outbox
   topic_prefix: cnetboot

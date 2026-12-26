@@ -158,6 +158,7 @@ struct mq_options
     /// - "outbox"       : direct MySQL outbox polling (default, zero external broker)
     /// - "redis_stream" : cnetmod native Redis Streams (XADD/XREADGROUP/XACK)
     /// - "amqp"         : cnetmod native AMQP 0-9-1 / RabbitMQ (requires CNETMOD_ENABLE_AMQP091=ON)
+    /// - "amqp10"       : cnetmod native AMQP 1.0 / RabbitMQ 4 / Artemis (requires CNETMOD_ENABLE_AMQP10=ON)
     /// - "kafka"        : cnetmod native Kafka (requires CNETMOD_ENABLE_KAFKA=ON)
     /// - "mqtt"         : cnetmod native MQTT (requires CNETMOD_ENABLE_MQTT=ON)
     std::string backend{"outbox"};
@@ -176,10 +177,11 @@ struct mq_options
     -> std::expected<void, std::string>
 {
     if (opts.backend != "outbox" && opts.backend != "redis_stream" &&
-        opts.backend != "amqp" && opts.backend != "kafka" && opts.backend != "mqtt")
+        opts.backend != "amqp" && opts.backend != "amqp10" &&
+        opts.backend != "kafka" && opts.backend != "mqtt")
     {
         return std::unexpected{std::format(
-            "mq.backend '{}' must be one of: outbox, redis_stream, amqp, kafka, mqtt",
+            "mq.backend '{}' must be one of: outbox, redis_stream, amqp, amqp10, kafka, mqtt",
             opts.backend)};
     }
     if (opts.topic_prefix.empty())
@@ -196,7 +198,8 @@ struct mq_options
         if (opts.stream_maxlen <= 0)
             return std::unexpected{"mq.stream_maxlen must be positive"};
     }
-    if (opts.backend == "amqp" || opts.backend == "kafka" || opts.backend == "mqtt")
+    if (opts.backend == "amqp" || opts.backend == "amqp10" ||
+        opts.backend == "kafka" || opts.backend == "mqtt")
     {
         if (opts.broker_url.empty())
         {
