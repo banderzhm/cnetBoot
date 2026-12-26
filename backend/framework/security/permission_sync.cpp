@@ -99,7 +99,7 @@ auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalo
     {
         const auto safe = escape_sql_single_quote(item.code);
         sql.append(std::format(
-            "INSERT IGNORE INTO sys_menu (parent_id, menu_name, perms, menu_type, status) "
+            "INSERT IGNORE INTO sys_menu (parent_id, menu_name, permission, menu_type, status) "
             "VALUES (0, '{}', '{}', 'F', '0');\n",
             safe, safe));
     }

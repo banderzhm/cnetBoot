@@ -3,6 +3,8 @@ services:
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
+      MYSQL_USER: cnetboot
+      MYSQL_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
       MYSQL_DATABASE: cnetboot
     ports:
       - "3306:3306"
@@ -22,15 +24,13 @@ services:
       timeout: 3s
       retries: 10
 
-  minio:
-    image: minio/minio:latest
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${CNETBOOT_S3_ACCESS_KEY:-cnetboot}
-      MINIO_ROOT_PASSWORD: ${CNETBOOT_S3_SECRET_KEY:-cnetboot_minio_secret}
+  # Optional S3-compatible object storage (enable with: docker compose --profile s3 up -d)
+  s3:
+    profiles: ["s3"]
+    image: chrislusf/seaweedfs:latest
+    command: server -s3 -s3.port=9000
     ports:
       - "9000:9000"
-      - "9001:9001"
 
   cnetboot:
     build:
@@ -41,8 +41,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      minio:
-        condition: service_started
     environment:
       CNETBOOT_PROFILE: ${CNETBOOT_PROFILE:-dev_memory}
       CNETBOOT_JWT_SECRET: ${CNETBOOT_JWT_SECRET:-replace-with-32-byte-production-secret}

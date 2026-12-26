@@ -150,6 +150,13 @@ auto platform_module::register_components(app::registration_context& context)
             owned_repository<fw::audit_log_record>(r));
     });
 
+    di.singleton<cnetmod::redis::redis_template>(
+        std::string{session_cache},
+        [](app::component_resolver& r) {
+            return std::make_shared<cnetmod::redis::redis_template>(
+                r.get<app::redis_service>(std::string{session_cache}).make_template());
+        });
+
     di.singleton<concurrency::lock_store>(
         [](app::component_resolver& r) -> std::shared_ptr<concurrency::lock_store> {
             auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
@@ -467,7 +474,7 @@ auto platform_module::on_started(app::application_runtime& runtime)
                 const auto res = co_await (*conn)->execute(
                     cnetmod::mysql::with_params(
                         "INSERT IGNORE INTO sys_menu "
-                        "(parent_id, menu_name, menu_type, perms, status, visible) "
+                        "(parent_id, menu_name, menu_type, permission, status, visible) "
                         "VALUES (0, {}, 'F', {}, 0, 1)",
                         {cnetmod::mysql::param_value::from_string(perm.code),
                          cnetmod::mysql::param_value::from_string(perm.code)}));
