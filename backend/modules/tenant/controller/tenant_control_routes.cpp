@@ -134,9 +134,11 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
             : std::make_shared<webhook_resource_store>();
 
         // Declarative multi-tenant CRUD (list / read / update / delete) with
-        // compile-time field firewall hiding encrypted_secret.
+        // compile-time field firewall hiding encrypted_secret and per-endpoint pagination bounds.
         web::resource<detail::webhook_resource_spec>(api, store)
             .without(web::crud_op::create)
+            .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
+            .strict_pagination(true)
             .mount();
 
         // Typed create route sealing signingSecret via secret_vault (AES-256-GCM + tenant AAD).

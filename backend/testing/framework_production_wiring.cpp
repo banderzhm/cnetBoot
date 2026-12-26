@@ -1546,15 +1546,20 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
             exported.status == 200 && exported.body.contains("exports/tenant-acme-"),
         "tenant lifecycle suspend & compliance export endpoints operate end-to-end");
 
-    // 4. Oversized pagination guard (strict_page rejects huge pageSize/deep offset; normalize clamps)
+    // 4. Per-endpoint pagination bounds guard (webhook list enforces max_size=50 strictly -> 400)
+    const auto webhook_ok = client.get("/api/v1/saas/webhooks?page=1&pageSize=20",
+        {{"X-Tenant-Id", "acme"}});
+    const auto webhook_oversized = client.get("/api/v1/saas/webhooks?page=1&pageSize=51",
+        {{"X-Tenant-Id", "acme"}});
     const auto huge_size = web::query::strict_page("page=1&pageSize=100000");
     const auto deep_offset = web::query::strict_page("page=50000&pageSize=100");
     const auto clamped = web::query::page("page=50000&pageSize=100000");
-    expect.check(!huge_size && huge_size.error() == error_code::request_invalid_argument &&
+    expect.check(webhook_ok.status == 200 && webhook_oversized.status == 400 &&
+            !huge_size && huge_size.error() == error_code::request_invalid_argument &&
             !deep_offset && deep_offset.error() == error_code::request_invalid_argument &&
             clamped.page_size == cnetboot::framework::pagination::max_page_size &&
             clamped.offset() <= cnetboot::framework::pagination::max_page_offset,
-        "pagination bounds protect DB from oversized pageSize and deep-offset table scans");
+        "per-endpoint page_bounds & strict_pagination protect DB from oversized/deep-offset queries");
     std::filesystem::remove_all(storage_dir, tmp_ec);
 }
 

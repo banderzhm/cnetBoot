@@ -76,6 +76,21 @@ public:
         return *this;
     }
 
+    /// Customizes per-endpoint pagination limits (max_size, max_page, max_offset).
+    auto page_bounds(cnetboot::framework::pagination::page_bounds bounds) noexcept
+        -> resource_builder&
+    {
+        page_bounds_ = bounds;
+        return *this;
+    }
+
+    /// When enabled, oversized or malformed pagination returns 400 instead of clamping.
+    auto strict_pagination(bool enabled = true) noexcept -> resource_builder&
+    {
+        strict_pagination_ = enabled;
+        return *this;
+    }
+
     /// Replaces the default GET list handler (e.g. delegating to a custom XML Mapper query).
     auto override_list(custom_op_fn fn) -> resource_builder&
     {
@@ -505,21 +520,31 @@ private:
         }
 
         auto store = store_;
+        const auto bounds = page_bounds_;
+        const bool strict = strict_pagination_;
         api_->raw_router().get(
             path,
-            [capsules, store = std::move(store)](
+            [capsules, store = std::move(store), bounds, strict](
                 cnetmod::http::request_context& req) -> cnetmod::task<void>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
                 if (!scope) { respond_error(req, scope.error()); co_return; }
 
                 const auto raw = req.query_string();
+                cnetboot::framework::pagination::page_request parsed_page{};
+                if (strict)
+                {
+                    const auto checked = query::strict_page(raw, bounds);
+                    if (!checked) { respond_error(req, checked.error()); co_return; }
+                    parsed_page = *checked;
+                }
+                else
+                {
+                    parsed_page = query::page(raw, bounds);
+                }
+
                 resource_query q{
-                    .page = cnetboot::framework::pagination::normalize({
-                        .page = query::integer(raw, "page").value_or(1),
-                        .page_size = query::integer(raw, "pageSize")
-                                         .value_or(cnetboot::framework::pagination::default_page_size),
-                    }),
+                    .page = parsed_page,
                     .filters = detail::extract_whitelisted_filters<entity_type>(
                         raw, Spec::filterable),
                 };
@@ -756,6 +781,8 @@ private:
     api_router* api_;
     std::shared_ptr<Store> store_;
     crud_op enabled_ops_{crud_op::all};
+    cnetboot::framework::pagination::page_bounds page_bounds_{};
+    bool strict_pagination_{false};
     custom_op_fn list_override_;
     custom_op_fn create_override_;
     custom_op_fn read_override_;
