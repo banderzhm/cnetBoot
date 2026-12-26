@@ -145,4 +145,61 @@ struct billing_options
     return {};
 }
 
+inline constexpr std::string_view mq_section_name{"mq"};
+
+struct mq_options
+{
+    /// Async/scheduled event transport backend:
+    /// - "outbox"       : direct MySQL outbox polling (default, zero external broker)
+    /// - "redis_stream" : cnetmod native Redis Streams (XADD/XREADGROUP/XACK)
+    /// - "amqp"         : cnetmod native AMQP 0-9-1 / RabbitMQ (requires CNETMOD_ENABLE_AMQP091=ON)
+    /// - "kafka"        : cnetmod native Kafka (requires CNETMOD_ENABLE_KAFKA=ON)
+    /// - "mqtt"         : cnetmod native MQTT (requires CNETMOD_ENABLE_MQTT=ON)
+    std::string backend{"outbox"};
+    std::string topic_prefix{"cnetboot"};
+    std::string consumer_group{"cnetboot-workers"};
+    std::string consumer_name{"node-1"};
+    std::int64_t stream_maxlen{10'000};
+    std::int64_t batch_size{64};
+    std::string broker_url;
+    std::string username;
+    std::string password;
+    std::string vhost{"/"};
+};
+
+[[nodiscard]] inline auto validate_mq_options(const mq_options& opts)
+    -> std::expected<void, std::string>
+{
+    if (opts.backend != "outbox" && opts.backend != "redis_stream" &&
+        opts.backend != "amqp" && opts.backend != "kafka" && opts.backend != "mqtt")
+    {
+        return std::unexpected{std::format(
+            "mq.backend '{}' must be one of: outbox, redis_stream, amqp, kafka, mqtt",
+            opts.backend)};
+    }
+    if (opts.topic_prefix.empty())
+        return std::unexpected{"mq.topic_prefix must not be empty"};
+    if (opts.batch_size <= 0 || opts.batch_size > 1000)
+        return std::unexpected{"mq.batch_size must be between 1 and 1000"};
+    if (opts.backend == "redis_stream")
+    {
+        if (opts.consumer_group.empty() || opts.consumer_name.empty())
+        {
+            return std::unexpected{
+                "mq.backend=redis_stream requires consumer_group and consumer_name"};
+        }
+        if (opts.stream_maxlen <= 0)
+            return std::unexpected{"mq.stream_maxlen must be positive"};
+    }
+    if (opts.backend == "amqp" || opts.backend == "kafka" || opts.backend == "mqtt")
+    {
+        if (opts.broker_url.empty())
+        {
+            return std::unexpected{std::format(
+                "mq.backend={} requires broker_url", opts.backend)};
+        }
+    }
+    return {};
+}
+
 } // namespace cnetboot::framework::config

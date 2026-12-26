@@ -5,10 +5,12 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.orm;
 import cnetmod.protocol.http;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.feature_flags;
 import cnetboot.framework.feature_flags.mysql;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.migration;
+import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.mysql_store;
@@ -110,6 +112,8 @@ private:
     std::shared_ptr<durable_wiring_state> wiring_state_;
     std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
     std::shared_ptr<cnetboot::framework::feature_flags::mysql_feature_flag_loader> flag_loader_;
+    std::shared_ptr<cnetboot::framework::mq::message_queue> mq_;
+    cnetboot::framework::config::mq_options mq_options_;
     std::shared_ptr<cnetmod::application::mysql_service> mysql_;
     const cnetmod::http::router* routes_{nullptr};
     cnetboot::framework::health::runtime_profile profile_{
@@ -145,6 +149,8 @@ private:
     std::shared_ptr<cnetboot::tenant::webhook_resource_store> webhook_store_;
     std::shared_ptr<cnetboot::framework::saas::workspace_directory> workspaces_;
     std::shared_ptr<cnetboot::security::secret_vault> vault_;
+    std::shared_ptr<cnetboot::framework::mq::message_queue> mq_;
+    cnetboot::framework::config::mq_options mq_options_;
 };
 
 

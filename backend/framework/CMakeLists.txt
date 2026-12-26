@@ -49,6 +49,7 @@ cnetboot_module(framework_infra
         concurrency/distributed_lock.cpp
         feature_flags/mysql_feature_flag_loader.cpp
         migration/mysql_migration_executor.cpp
+        mq/message_queue.cpp
         outbox/mysql_outbox_store.cpp
         scheduler/job_scheduler.cpp
         saas/redis_gas_bank.cpp
@@ -63,6 +64,7 @@ cnetboot_module(framework_infra
         concurrency/distributed_lock.cppm
         feature_flags/mysql_feature_flag_loader.cppm
         migration/mysql_migration_executor.cppm
+        mq/message_queue.cppm
         outbox/mysql_outbox_store.cppm
         scheduler/job_scheduler.cppm
         saas/redis_gas_bank.cppm

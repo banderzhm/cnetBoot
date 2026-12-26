@@ -15,6 +15,7 @@ import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
+import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.outbox;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
@@ -1675,6 +1676,45 @@ void check_outbound_http_and_lifecycle(checklist& expect)
     expect.check(authed.has_value() && authed->tenant_id == "acme" &&
             accepted.has_value() && accepted->role == "admin" && accepted->dept_id == 7,
         "tenant API keys and workspace invites survive cold-start hydration across restarts");
+
+    // 5. Async/scheduled MQ options validation & publish/consume/requeue semantics
+    namespace cfg = cnetboot::framework::config;
+    namespace mq = cnetboot::framework::mq;
+    const auto mq_bad = cfg::validate_mq_options({.backend = "pulsar"});
+    const auto mq_kafka_no_url = cfg::validate_mq_options({.backend = "kafka"});
+    const auto mq_redis_ok = cfg::validate_mq_options({.backend = "redis_stream"});
+    const auto mq_kafka_ok = cfg::validate_mq_options({
+        .backend = "kafka", .broker_url = "kafka:9092"});
+    const auto mq_redis_missing_client = mq::make_message_queue({.backend = "redis_stream"}, nullptr);
+    const auto mq_outbox = mq::make_message_queue({.backend = "outbox"});
+
+    mq::in_memory_message_queue mem_q;
+    const auto pub_id = cnetmod::sync_wait(mem_q.publish({
+        .topic = "events",
+        .tenant_id = "acme",
+        .event_type = "billing.invoice.paid",
+        .payload_json = "{\"amount\":9900}",
+    }));
+    int fail_once = 0;
+    std::string consumed_event;
+    const auto first_try = cnetmod::sync_wait(mem_q.consume_batch("events", 10,
+        [&fail_once](const mq::mq_message&) -> cnetmod::task<std::expected<void, std::string>> {
+            ++fail_once;
+            co_return std::unexpected{"transient downstream failure"};
+        }));
+    const auto pending_after_nack = mem_q.pending_count("events");
+    const auto second_try = cnetmod::sync_wait(mem_q.consume_batch("events", 10,
+        [&consumed_event](const mq::mq_message& m)
+            -> cnetmod::task<std::expected<void, std::string>> {
+            consumed_event = m.event_type;
+            co_return {};
+        }));
+    expect.check(!mq_bad && !mq_kafka_no_url && mq_redis_ok.has_value() &&
+            mq_kafka_ok.has_value() && !mq_redis_missing_client && mq_outbox.has_value() &&
+            pub_id.has_value() && first_try && *first_try == 0 && pending_after_nack == 1 &&
+            second_try && *second_try == 1 && consumed_event == "billing.invoice.paid" &&
+            mem_q.pending_count("events") == 0,
+        "MQ config validators and publish/consume/requeue-on-failure operate cleanly");
 }
 
 } // namespace

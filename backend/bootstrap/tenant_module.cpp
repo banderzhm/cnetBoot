@@ -10,6 +10,7 @@ import cnetmod.protocol.redis;
 import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.error;
 import cnetboot.framework.health.readiness_probe;
+import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.outbox;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
@@ -293,15 +294,34 @@ auto tenant_module::compose(app::composition_context& context)
     webhook_store_ = webhook_store;
     workspaces_ = workspaces;
     vault_ = vault;
+    mq_ = di.shared<cnetboot::framework::mq::message_queue>();
+    mq_options_ = *di.get<app::options_monitor<cnetboot::framework::config::mq_options>>(
+        cnetboot::framework::config::mq_section_name).current();
 
-    // Wire outbox relay wildcard handler -> signed tenant webhook dispatcher.
+    // Wire outbox relay wildcard handler:
+    // - mq.backend == "outbox": dispatch directly to signed tenant webhooks.
+    // - mq.backend != "outbox" (e.g. redis_stream): publish to MQ for consumer-group fan-out.
     if (auto relay = di.shared<cnetboot::framework::outbox::outbox_relay>())
     {
+        const bool publish_to_mq = (mq_ != nullptr && mq_options_.backend != "outbox");
         relay->register_handler(
             "*",
-            [webhooks, capsules](const cnetboot::framework::outbox::outbox_event& ev)
+            [webhooks, capsules, mq = mq_, publish_to_mq](
+                const cnetboot::framework::outbox::outbox_event& ev)
                 -> cnetmod::task<std::expected<void, std::string>>
             {
+                if (publish_to_mq)
+                {
+                    const auto pub = co_await mq->publish({
+                        .topic = "events",
+                        .tenant_id = ev.tenant_id,
+                        .event_type = ev.event_type,
+                        .payload_json = ev.payload_json,
+                    });
+                    if (!pub)
+                        co_return std::unexpected{pub.error()};
+                    co_return {};
+                }
                 const auto scope = saas::tenant_scope_issuer::issue_from_store(
                     *capsules, ev.tenant_id);
                 if (!scope)
@@ -557,6 +577,43 @@ auto tenant_module::on_started(app::application_runtime& runtime)
                 logger::warn{"cnetboot: workspace invite hydration skipped: {}", invites.error()};
             }
         }
+    }
+
+    // Start distributed MQ consumer worker when mq.backend != "outbox".
+    if (mq_ && mq_options_.backend != "outbox" && webhooks_ && capsules_)
+    {
+        auto mq = mq_;
+        auto webhooks = webhooks_;
+        auto capsules = capsules_;
+        const auto batch_size = static_cast<std::size_t>(mq_options_.batch_size);
+        auto& exec = runtime.executor();
+        (void)runtime.spawn_managed(
+            "cnetboot-mq-consumer",
+            [mq, webhooks, capsules, batch_size, &exec](cnetmod::cancel_token& token)
+                -> cnetmod::task<std::expected<void, std::error_code>>
+            {
+                while (!token.is_cancelled())
+                {
+                    const auto consumed = co_await mq->consume_batch(
+                        "events", batch_size,
+                        [webhooks, capsules](const cnetboot::framework::mq::mq_message& msg)
+                            -> cnetmod::task<std::expected<void, std::string>>
+                        {
+                            const auto scope = saas::tenant_scope_issuer::issue_from_store(
+                                *capsules, msg.tenant_id);
+                            if (!scope)
+                                co_return {};
+                            (void)co_await webhooks->dispatch(
+                                *scope, msg.event_type, msg.payload_json);
+                            co_return {};
+                        });
+                    if (!consumed)
+                        logger::warn{"cnetboot: mq-consumer error: {}", consumed.error()};
+                    if (!co_await exec.sleep(std::chrono::milliseconds{500}, token))
+                        break;
+                }
+                co_return std::expected<void, std::error_code>{};
+            });
     }
     co_return std::expected<void, std::error_code>{};
 }

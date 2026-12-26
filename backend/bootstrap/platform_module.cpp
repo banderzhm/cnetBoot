@@ -15,6 +15,7 @@ import cnetboot.framework.audit;
 import cnetboot.framework.audit.mysql;
 import cnetboot.framework.audit.record;
 import cnetboot.framework.concurrency.distributed_lock;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.error;
 import cnetboot.framework.feature_flags;
 import cnetboot.framework.feature_flags.mysql;
@@ -22,6 +23,7 @@ import cnetboot.framework.health.preflight;
 import cnetboot.framework.health.readiness_probe;
 import cnetboot.framework.migration;
 import cnetboot.framework.migration.mysql;
+import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.outbox;
 import cnetboot.framework.outbox.mysql;
 import cnetboot.framework.scheduler.job_scheduler;
@@ -101,6 +103,8 @@ void platform_module::configure_options(app::options_registry& options)
         .validate(migration::validate_migration_options);
     options.section<tenant_ctx::tenant_options>("tenant")
         .validate(tenant_ctx::validate_tenant_options);
+    options.section<fw::config::mq_options>(std::string{fw::config::mq_section_name})
+        .validate(fw::config::validate_mq_options);
 }
 
 auto platform_module::register_components(app::registration_context& context)
@@ -209,6 +213,17 @@ auto platform_module::register_components(app::registration_context& context)
         auto& exec = r.get<app::execution_context>();
         return std::make_shared<web::outbound_http_client>(&exec.control_event_loop());
     });
+    di.singleton<fw::mq::message_queue>([](app::component_resolver& r) {
+        const auto opts =
+            r.get<app::options_monitor<fw::config::mq_options>>(
+                fw::config::mq_section_name).current();
+        auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
+        auto mq = fw::mq::make_message_queue(*opts, &redis);
+        if (!mq)
+            throw std::runtime_error{mq.error()};
+        logger::info{"cnetboot: async MQ backend={}", (*mq)->backend_name()};
+        return std::move(*mq);
+    });
     return {};
 }
 
@@ -237,6 +252,9 @@ auto platform_module::compose(app::composition_context& context)
     wiring_state_ = di.shared<durable_wiring_state>();
     scheduler_ = di.shared<scheduler::distributed_job_scheduler>();
     flag_loader_ = di.shared<flags::mysql_feature_flag_loader>();
+    mq_ = di.shared<fw::mq::message_queue>();
+    mq_options_ = *di.get<app::options_monitor<fw::config::mq_options>>(
+        fw::config::mq_section_name).current();
 
     if (auto reg = scheduler_->register_job({
             .name = "outbox-relay",

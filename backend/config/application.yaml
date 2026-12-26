@@ -153,6 +153,20 @@ storage:
 oidc:
   providers: []
 
+# Async & scheduled message queue backend owned by platform_module:
+#   outbox (default, MySQL polling) | redis_stream (cnetmod Redis Streams) | amqp | kafka | mqtt
+mq:
+  backend: outbox
+  topic_prefix: cnetboot
+  consumer_group: cnetboot-workers
+  consumer_name: ${CNETBOOT_NODE_ID:-node-1}
+  stream_maxlen: 10000
+  batch_size: 64
+  broker_url: ${CNETBOOT_MQ_BROKER_URL:-}
+  username: ${CNETBOOT_MQ_USERNAME:-}
+  password: ${CNETBOOT_MQ_PASSWORD:-}
+  vhost: /
+
 # Payment rails owned by billing_module (flip enabled: true and inject secrets via env).
 billing:
   stripe:
