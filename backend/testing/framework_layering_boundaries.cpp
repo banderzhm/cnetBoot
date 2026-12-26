@@ -159,6 +159,13 @@ auto main() -> int
             const std::regex inline_dto_pattern{R"(\bstruct\s+[a-z0-9_]+_(body|request|response)\b)"};
             expect.require(!std::regex_search(text, inline_dto_pattern),
                 std::format("request/response DTO structs must live in dto/, not inline in controller: {}", path));
+            expect.require(text.find("cnetmod::json::object(") == std::string::npos,
+                std::format("controllers must return typed DTOs, not hand-build cnetmod::json::object: {}", path));
+        }
+        if (path.find("/dto/") != std::string::npos)
+        {
+            expect.require(text.find("cnetmod::json::object(") == std::string::npos,
+                std::format("DTOs must use compile-time reflection (cnetmod::json::to_document), not manual cnetmod::json::object: {}", path));
         }
         if (path.find("/mapper/") != std::string::npos)
         {

@@ -6,16 +6,13 @@ namespace cnetboot::system {
 
 auto to_document(const token_response& value) -> cnetmod::json::document
 {
-    return cnetmod::json::object({
-        {"accessToken", value.access_token},
-        {"tokenType", value.token_type},
-        {"expiresIn", value.expires_in},
-    });
+    return cnetmod::json::to_document(value).value_or(cnetmod::json::document{});
 }
 
 auto revoked_document() -> cnetmod::json::document
 {
-    return cnetmod::json::object({{"revoked", true}});
+    return cnetmod::json::to_document(logout_response{.revoked = true})
+        .value_or(cnetmod::json::document{});
 }
 
 } // namespace cnetboot::system

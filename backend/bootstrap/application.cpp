@@ -5,18 +5,28 @@ import cnetmod.application;
 import cnetmod.core.log;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetboot.ai.controller.llm_routes;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.bootstrap.modules;
+import cnetboot.chat.controller.chat_routes;
+import cnetboot.chat.service.chat_service_factory;
+import cnetboot.framework.config.llm_settings;
+import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.security.permission_sync;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.ts_sdk_emitter;
+import cnetboot.system.controller.auth_controller;
+import cnetboot.system.controller.authorization_controller;
+import cnetboot.system.controller.user_controller;
+import cnetboot.system.service.user_service;
 import cnetboot.tenant.controller.oidc_auth_routes;
 import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.service.api_key_webhook;
@@ -63,6 +73,38 @@ struct offline_contract_bundle
     auto rails = std::make_shared<billing_mod::payment_rail_registry>();
     auto engine = std::make_shared<billing_mod::billing_engine>(*rails, capsules.get());
 
+    // 1. System module (auth, users, authorization)
+    cnetboot::system::detail::declare_auth_handlers(bundle.routes, {
+        .edge = std::make_shared<web::edge_options>(),
+        .openapi = bundle.openapi,
+    });
+    cnetboot::system::declare_user_routes(
+        bundle.routes,
+        [](const cnetmod::http::request_context&)
+            -> std::expected<std::unique_ptr<cnetboot::system::user_service>,
+                cnetboot::framework::error::error_code> {
+            return std::unexpected{cnetboot::framework::error::error_code::upstream_unavailable};
+        },
+        bundle.openapi);
+    cnetboot::system::declare_authorization_routes(bundle.routes, {}, bundle.openapi);
+
+    // 2. AI module (provider & model catalog)
+    cnetboot::ai::declare_llm_routes(
+        bundle.routes,
+        std::make_shared<cnetboot::framework::config::llm_directory>(),
+        bundle.openapi);
+
+    // 3. Chat module (sessions & messages)
+    cnetboot::chat::declare_chat_routes(
+        bundle.routes,
+        [](const cnetmod::http::request_context&)
+            -> std::expected<std::unique_ptr<cnetboot::chat::chat_service_scope>,
+                cnetboot::framework::error::error_code> {
+            return std::unexpected{cnetboot::framework::error::error_code::upstream_unavailable};
+        },
+        bundle.openapi);
+
+    // 4. Tenant module (control plane & OIDC/SSO)
     tenant_mod::declare_tenant_control_routes(bundle.routes, {
         .capsules = capsules,
         .api_keys = api_keys,
@@ -78,6 +120,7 @@ struct offline_contract_bundle
         .openapi = bundle.openapi,
     });
 
+    // 5. Billing module (checkout, refunds, invoices, webhooks)
     billing_mod::declare_billing_routes(bundle.routes, {
         .capsules = capsules,
         .rails = rails,

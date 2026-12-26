@@ -76,12 +76,19 @@ struct chat_stream_done_response
 };
 
 
+struct chat_turn_response
+{
+    chat_message_response message;
+    std::optional<std::string> reasoning;
+};
+
+
 template <typename T> struct chat_page_response
 {
     std::vector<T> items;
     std::int64_t total{};
     int page{};
-    int page_size{};
+    int pageSize{};
 };
 
 [[nodiscard]] auto project(const cnetboot::chat::chat_session& value)
@@ -103,7 +110,7 @@ template <typename Entity, typename Projection>
         result.items.push_back(std::invoke(projection, item));
     result.total = page.total;
     result.page = page.page;
-    result.page_size = page.page_size;
+    result.pageSize = page.page_size;
     return result;
 }
 
@@ -115,15 +122,9 @@ template <typename Entity, typename Projection>
 
 template <typename T, typename ToDocument>
 [[nodiscard]] auto page_document(const chat_page_response<T>& value,
-    ToDocument&& to_document_element) -> cnetmod::json::document
+    ToDocument&&) -> cnetmod::json::document
 {
-    auto rows = cnetmod::json::array();
-    rows.get_array().reserve(value.items.size());
-    for (const auto& item : value.items)
-        rows.get_array().push_back(std::invoke(to_document_element, item));
-    return cnetmod::json::object({{"items", std::move(rows)},
-        {"total", value.total}, {"page", value.page},
-        {"pageSize", value.page_size}});
+    return cnetmod::json::to_document(value).value_or(cnetmod::json::document{});
 }
 
 } // namespace cnetboot::chat::dto

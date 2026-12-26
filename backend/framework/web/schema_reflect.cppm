@@ -48,14 +48,19 @@ struct unwrap_vector<std::vector<U, Alloc>> { using type = U; };
 } // namespace detail
 
 /// Generates an OpenAPI 3.1 JSON Schema document for type T at compile time.
+/// Caps recursion depth to safely handle self-referential tree DTOs (e.g. menu_dto::children).
 template <typename T>
-[[nodiscard]] auto json_schema_for() -> cnetmod::json::document
+[[nodiscard]] auto json_schema_for(int depth = 0) -> cnetmod::json::document
 {
+    constexpr int max_schema_depth = 6;
     using Clean = std::remove_cvref_t<T>;
+
+    if (depth >= max_schema_depth)
+        return cnetmod::json::object({{"type", "object"}});
 
     if constexpr (detail::is_optional_v<Clean>)
     {
-        return json_schema_for<typename detail::unwrap_optional<Clean>::type>();
+        return json_schema_for<typename detail::unwrap_optional<Clean>::type>(depth);
     }
     else if constexpr (std::same_as<Clean, bool>)
     {
@@ -82,7 +87,7 @@ template <typename T>
     {
         return cnetmod::json::object({
             {"type", "array"},
-            {"items", json_schema_for<typename detail::unwrap_vector<Clean>::type>()},
+            {"items", json_schema_for<typename detail::unwrap_vector<Clean>::type>(depth + 1)},
         });
     }
     else if constexpr (std::is_aggregate_v<Clean> && !std::is_array_v<Clean>)
@@ -98,7 +103,7 @@ template <typename T>
                 using FieldT = std::remove_cvref_t<
                     boost::pfr::tuple_element_t<Is, Clean>>;
                 const std::string name{boost::pfr::get_name<Is, Clean>()};
-                properties[name] = json_schema_for<FieldT>();
+                properties[name] = json_schema_for<FieldT>(depth + 1);
                 if constexpr (!detail::is_optional_v<FieldT>)
                     required.get_array().emplace_back(name);
             }()), ...);

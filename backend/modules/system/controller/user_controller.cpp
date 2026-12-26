@@ -1,3 +1,7 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 module cnetboot.system.controller.user_controller;
 
 import std;
@@ -30,7 +34,7 @@ void declare_user_routes(cnetmod::http::router& routes,
          .tag = "system",
          .permission = "system:user:list"},
         [resolve = std::move(resolve_service)](cnetmod::http::request_context& request)
-            -> cnetmod::task<web::api_result>
+            -> cnetmod::task<web::typed_api_result<user_page_response>>
         {
             const auto query = request.query_string();
             const cnetboot::framework::pagination::page_request page{
@@ -49,7 +53,7 @@ void declare_user_routes(cnetmod::http::router& routes,
                 cnetmod::http::url_decode(cnetmod::http::parse_query_param(query, "userName")));
             if (!result)
                 co_return std::unexpected{result.error()};
-            co_return to_document(*result);
+            co_return to_user_page_response(std::move(*result));
         });
 }
 

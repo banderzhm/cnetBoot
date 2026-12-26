@@ -44,6 +44,7 @@ cnetboot_module(system
         cnetmod::orm
     DEPENDS
         cnetboot::framework_core
+        cnetboot::framework_web
         cnetboot::security)
 
 cnetboot_module(system_web
@@ -69,6 +70,7 @@ cnetboot_module(ai
         ai/service/llm_catalog.cpp
         ai/service/llm_service.cpp
     MODULES
+        ai/dto/llm_dto.cppm
         ai/service/model/provider_dialect.cppm
         ai/service/model/stream_bridge.cppm
         ai/service/model/composed_llm_service.cppm

@@ -331,13 +331,12 @@ auto handle_message_send(cnetmod::http::request_context &context,
       web::respond_error(context, turn.error());
       co_return;
     }
-    auto response_doc = cnetmod::json::object(
-        {{"message",
-          cnetboot::chat::dto::to_document(
-              cnetboot::chat::dto::project(turn->assistant_message))}});
+    cnetboot::chat::dto::chat_turn_response resp{
+        .message = cnetboot::chat::dto::project(turn->assistant_message),
+    };
     if (!turn->reasoning_content.empty())
-      response_doc["reasoning"] = turn->reasoning_content;
-    web::respond_document(context, std::move(response_doc));
+      resp.reasoning = turn->reasoning_content;
+    web::respond_json(context, resp);
     co_return;
   }
 

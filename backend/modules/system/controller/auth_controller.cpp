@@ -1,8 +1,11 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 module cnetboot.system.controller.auth_controller;
 
 import std;
 import cnetmod.coro.task;
-import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.security.current_user;
@@ -20,30 +23,29 @@ using error_code = cnetboot::framework::error::error_code;
 namespace web = cnetboot::framework::web;
 
 constexpr std::size_t max_login_body{4096};
-constexpr std::size_t max_username_length{64};
 
 [[nodiscard]] auto handle_login(cnetmod::http::request_context& request,
-    const auth_route_dependencies& dependencies) -> cnetmod::task<web::api_result>
+    const login_request& credentials, const auth_route_dependencies& dependencies)
+    -> cnetmod::task<web::typed_api_result<token_response>>
 {
     if (request.body().size() > max_login_body)
         co_return std::unexpected{error_code::request_invalid_argument};
-
-    auto credentials = cnetmod::json::parse<login_request>(request.body());
-    if (!credentials || credentials->username.empty() ||
-        credentials->username.size() > max_username_length ||
-        credentials->password.empty())
-        co_return std::unexpected{error_code::request_invalid_argument};
+    if (!dependencies.service || !dependencies.edge)
+        co_return std::unexpected{error_code::upstream_unavailable};
 
     auto result = co_await dependencies.service->login(
-        std::move(*credentials), web::client_ip(request, *dependencies.edge));
+        credentials, web::client_ip(request, *dependencies.edge));
     if (!result)
         co_return std::unexpected{result.error()};
-    co_return to_document(*result);
+    co_return std::move(*result);
 }
 
 [[nodiscard]] auto handle_refresh(cnetmod::http::request_context& request,
-    const auth_route_dependencies& dependencies) -> cnetmod::task<web::api_result>
+    const auth_route_dependencies& dependencies)
+    -> cnetmod::task<web::typed_api_result<token_response>>
 {
+    if (!dependencies.service)
+        co_return std::unexpected{error_code::upstream_unavailable};
     const auto* user = request.scope().find<cnetboot::security::current_user>();
     const auto* session = request.scope().find<cnetboot::security::jwt_session_id>();
     if (!user || !session)
@@ -53,19 +55,22 @@ constexpr std::size_t max_username_length{64};
         user->id, user->username, user->department_id, session->value);
     if (!result)
         co_return std::unexpected{result.error()};
-    co_return to_document(*result);
+    co_return std::move(*result);
 }
 
 [[nodiscard]] auto handle_logout(cnetmod::http::request_context& request,
-    const auth_route_dependencies& dependencies) -> cnetmod::task<web::api_result>
+    const auth_route_dependencies& dependencies)
+    -> cnetmod::task<web::typed_api_result<logout_response>>
 {
+    if (!dependencies.service)
+        co_return std::unexpected{error_code::upstream_unavailable};
     const auto* session = request.scope().find<cnetboot::security::jwt_session_id>();
     if (!session)
         co_return std::unexpected{error_code::auth_token_missing};
 
     if (auto result = co_await dependencies.service->logout(session->value); !result)
         co_return std::unexpected{result.error()};
-    co_return revoked_document();
+    co_return logout_response{.revoked = true};
 }
 
 } // namespace
@@ -78,7 +83,7 @@ void declare_auth_handlers(cnetmod::http::router& routes,
     auto deps = std::make_shared<auth_route_dependencies>(std::move(dependencies));
     web::api_router api{routes, deps->openapi};
 
-    api.post_json(
+    api.post_json<login_request>(
         {.path = "/api/auth/login",
          .summary = "Authenticate user and issue JWT token pair",
          .operation_id = "authLogin",
@@ -86,7 +91,9 @@ void declare_auth_handlers(cnetmod::http::router& routes,
          .is_anonymous = true,
          .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login),
          .repeat_submit_seconds = 3},
-        [deps](cnetmod::http::request_context& req) { return handle_login(req, *deps); });
+        [deps](cnetmod::http::request_context& req, const login_request& body) {
+            return handle_login(req, body, *deps);
+        });
 
     api.post_json(
         {.path = "/api/auth/refresh",
