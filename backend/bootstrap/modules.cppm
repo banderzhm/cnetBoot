@@ -120,6 +120,10 @@ struct startup_migration_state
 class platform_module final : public cnetboot_module
 {
 public:
+    explicit platform_module(bool kernel_only = false) noexcept
+        : kernel_only_{kernel_only}
+    {}
+
     [[nodiscard]] auto name() const -> std::string_view override;
     void configure_options(cnetmod::application::options_registry& options) override;
     [[nodiscard]] auto register_components(
@@ -131,6 +135,7 @@ public:
         -> cnetmod::task<std::expected<void, std::error_code>> override;
 
 private:
+    bool kernel_only_{false};
     std::shared_ptr<cnetboot::framework::migration::schema_migrator> migrator_;
     std::shared_ptr<startup_migration_state> migration_state_;
     std::shared_ptr<durable_wiring_state> wiring_state_;

@@ -1,4 +1,5 @@
 # Toolchain, C++23 module compilation, fast linker, and Ninja job pool settings.
+include_guard(GLOBAL)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

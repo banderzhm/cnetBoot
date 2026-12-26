@@ -34,33 +34,34 @@ namespace web = cnetboot::framework::web;
 #define CNETBOOT_MQ_BACKENDS_STR "outbox,redis_stream"
 #endif
 
-void print_help()
+void print_help(std::string_view app_name)
 {
     std::println(
-        "cnetboot_server - Self-verifying single-binary SaaS platform\n"
+        "{} - Self-verifying single-binary platform (powered by cnetBoot)\n"
         "\n"
         "Usage:\n"
-        "  cnetboot_server [serve] [--config <path>]         Start HTTP server with boot preflight BIT\n"
-        "  cnetboot_server doctor [--config <path>]          Run full YAML config & preflight diagnostics\n"
-        "                         [--profile <name>]         Override runtime_profile (dev_memory|prod_durable)\n"
-        "                         [--json]                   Emit machine-readable JSON report\n"
-        "  cnetboot_server export-artifacts [--out <dir>]    Export openapi.json, client.ts, rbac_seed.sql offline\n"
-        "  cnetboot_server --version [--json]                Print build version, git SHA, timestamp, and MQ protocols\n"
-        "  cnetboot_server --help                            Show this help message");
+        "  {} [serve] [--config <path>]         Start HTTP server with boot preflight BIT\n"
+        "  {} doctor [--config <path>]          Run full YAML config & preflight diagnostics\n"
+        "            [--profile <name>]         Override runtime_profile (dev_memory|prod_durable)\n"
+        "            [--json]                   Emit machine-readable JSON report\n"
+        "  {} export-artifacts [--out <dir>]    Export openapi.json, client.ts, rbac_seed.sql offline\n"
+        "  {} --version [--json]                Print build version, git SHA, timestamp, and MQ protocols\n"
+        "  {} --help                            Show this help message",
+        app_name, app_name, app_name, app_name, app_name, app_name);
 }
 
-void print_version(bool json_output)
+void print_version(std::string_view app_name, bool json_output)
 {
     if (json_output)
     {
         std::println(
-            "{{\"name\":\"cnetboot_server\",\"version\":\"{}\",\"git_sha\":\"{}\",\"build_time\":\"{}\",\"mq_backends\":\"{}\"}}",
-            CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
+            "{{\"name\":\"{}\",\"version\":\"{}\",\"git_sha\":\"{}\",\"build_time\":\"{}\",\"mq_backends\":\"{}\"}}",
+            app_name, CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
         return;
     }
     std::println(
-        "cnetboot_server {} (git {}, built {}, mq={})",
-        CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
+        "{} {} (git {}, built {}, mq={})",
+        app_name, CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
 }
 
 struct offline_contract_bundle
@@ -72,7 +73,15 @@ struct offline_contract_bundle
 [[nodiscard]] auto build_full_catalog(const bootstrap_options& options)
     -> std::vector<std::shared_ptr<cnetboot_module>>
 {
-    auto catalog = make_module_catalog();
+    std::vector<std::shared_ptr<cnetboot_module>> catalog;
+    if (options.kernel_only)
+    {
+        catalog.push_back(std::make_shared<platform_module>(true));
+    }
+    else
+    {
+        catalog = make_module_catalog();
+    }
     if (options.extra_modules)
     {
         for (auto& mod : options.extra_modules())
@@ -156,6 +165,8 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
                        .configuration_file(std::move(configuration_file))
                        .enable_auto_configuration();
     register_modules(builder, build_full_catalog(options));
+    if (options.register_native_modules)
+        options.register_native_modules(builder);
 
     auto host = builder.build();
     if (!host)
@@ -326,12 +337,12 @@ auto dispatch_cli(int argc, char** argv, const bootstrap_options& options) -> in
     const auto cli = parse_cli(argc, argv);
     if (cli.command == "--help")
     {
-        print_help();
+        print_help(options.app_name);
         return 0;
     }
     if (cli.command == "--version")
     {
-        print_version(cli.json_output);
+        print_version(options.app_name, cli.json_output);
         return 0;
     }
     if (cli.command == "doctor")

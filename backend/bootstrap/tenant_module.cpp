@@ -129,10 +129,6 @@ auto tenant_module::register_components(app::registration_context& context)
         return std::make_shared<saas::hierarchy_directory>();
     });
 
-    di.singleton<saas::drain_tracker>([](app::component_resolver&) {
-        return std::make_shared<saas::drain_tracker>();
-    });
-
     di.singleton<tenant_mod::api_key_store>([](app::component_resolver&) {
         return std::make_shared<tenant_mod::api_key_store>();
     });

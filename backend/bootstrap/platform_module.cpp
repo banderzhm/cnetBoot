@@ -98,8 +98,11 @@ void platform_module::configure_options(app::options_registry& options)
 {
     options.section<platform_options>("platform")
         .validate(validate_platform_options);
-    options.section<web::edge_options>(std::string{web::edge_section_name})
-        .validate(web::validate_edge_options);
+    if (!kernel_only_)
+    {
+        options.section<web::edge_options>(std::string{web::edge_section_name})
+            .validate(web::validate_edge_options);
+    }
     options.section<migration::migration_options>("migration")
         .validate(migration::validate_migration_options);
     options.section<tenant_ctx::tenant_options>("tenant")
@@ -135,15 +138,21 @@ auto platform_module::register_components(app::registration_context& context)
     di.singleton<cnetmod::metrics_collector>([](app::component_resolver&) {
         return std::make_shared<cnetmod::metrics_collector>();
     });
+    di.singleton<fw::saas::drain_tracker>([](app::component_resolver&) {
+        return std::make_shared<fw::saas::drain_tracker>();
+    });
     di.singleton<web::openapi_builder>([](app::component_resolver&) {
         return std::make_shared<web::openapi_builder>(
             web::openapi_info{.title = "cnetBoot SaaS API", .version = "1.0.0"});
     });
-    di.singleton<cnetmod::orm::mapper_registry>(
-        std::string{business_statements},
-        [dir = options->mapper_directory](app::component_resolver&) {
-            return load_business_statements(dir);
-        });
+    if (!kernel_only_)
+    {
+        di.singleton<cnetmod::orm::mapper_registry>(
+            std::string{business_statements},
+            [dir = options->mapper_directory](app::component_resolver&) {
+                return load_business_statements(dir);
+            });
+    }
 
     app::add_repository<fw::audit_log_record>(di, primary_source());
     di.singleton<fw::audit_log_service>([](app::component_resolver& r) {
@@ -242,7 +251,11 @@ auto platform_module::compose(app::composition_context& context)
     routes_ = &context.routes;
     auto& di = context.components;
 
-    const auto edge = di.get<app::options_monitor<web::edge_options>>(web::edge_section_name).current();
+    std::shared_ptr<const web::edge_options> edge;
+    if (!kernel_only_)
+    {
+        edge = di.get<app::options_monitor<web::edge_options>>(web::edge_section_name).current();
+    }
     const auto tenant = di.get<app::options_monitor<tenant_ctx::tenant_options>>("tenant").current();
     const auto platform = di.get<app::options_monitor<platform_options>>("platform").current();
 
@@ -267,23 +280,26 @@ auto platform_module::compose(app::composition_context& context)
     mq_options_ = *di.get<app::options_monitor<fw::config::mq_options>>(
         fw::config::mq_section_name).current();
 
-    if (auto reg = scheduler_->register_job({
-            .name = "outbox-relay",
-            .interval = std::chrono::milliseconds{2000},
-            .lock_ttl = std::chrono::milliseconds{15000},
-            .handler = [relay = outbox_relay]() -> cnetmod::task<std::expected<void, std::string>>
-            {
-                const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count();
-                const auto rep = co_await relay->poll_once(now_ms);
-                if (!rep)
-                    co_return std::unexpected{rep.error()};
-                co_return {};
-            },
-        });
-        !reg)
+    if (!kernel_only_)
     {
-        return std::unexpected{reg.error()};
+        if (auto reg = scheduler_->register_job({
+                .name = "outbox-relay",
+                .interval = std::chrono::milliseconds{2000},
+                .lock_ttl = std::chrono::milliseconds{15000},
+                .handler = [relay = outbox_relay]() -> cnetmod::task<std::expected<void, std::string>>
+                {
+                    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count();
+                    const auto rep = co_await relay->poll_once(now_ms);
+                    if (!rep)
+                        co_return std::unexpected{rep.error()};
+                    co_return {};
+                },
+            });
+            !reg)
+        {
+            return std::unexpected{reg.error()};
+        }
     }
 
     readiness->add_check(
@@ -320,18 +336,21 @@ auto platform_module::compose(app::composition_context& context)
                 .detail = pong ? "ok" : pong.error().message(),
             };
         });
-    readiness->add_check(
-        "outbox_dlq", false,
-        [store = outbox_store]() -> cnetmod::task<health::probe_check_result>
-        {
-            const auto dlq = co_await store->count_by_status(outbox::outbox_status::dead_letter);
-            if (!dlq)
-                co_return health::probe_check_result{.healthy = false, .detail = dlq.error()};
-            co_return health::probe_check_result{
-                .healthy = (*dlq == 0U),
-                .detail = std::format("dead_letter={}", *dlq),
-            };
-        });
+    if (!kernel_only_)
+    {
+        readiness->add_check(
+            "outbox_dlq", false,
+            [store = outbox_store]() -> cnetmod::task<health::probe_check_result>
+            {
+                const auto dlq = co_await store->count_by_status(outbox::outbox_status::dead_letter);
+                if (!dlq)
+                    co_return health::probe_check_result{.healthy = false, .detail = dlq.error()};
+                co_return health::probe_check_result{
+                    .healthy = (*dlq == 0U),
+                    .detail = std::format("dead_letter={}", *dlq),
+                };
+            });
+    }
 
     context.routes.get(
         "/metrics",
@@ -354,37 +373,40 @@ auto platform_module::compose(app::composition_context& context)
     context.routes.get("/health/live", health::liveness_handler(), web::anonymous());
     context.routes.get("/health/ready", health::readiness_handler(readiness), web::anonymous());
 
-    context.routes.get(
-        "/openapi/client.ts",
-        [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
-        {
-            req.text(cnetmod::http::status::ok, web::emit_typescript_sdk(*openapi));
-            req.resp().set_header("Content-Type", "text/typescript; charset=utf-8");
-            co_return;
-        },
-        web::anonymous());
+    if (!kernel_only_)
+    {
+        context.routes.get(
+            "/openapi/client.ts",
+            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                req.text(cnetmod::http::status::ok, web::emit_typescript_sdk(*openapi));
+                req.resp().set_header("Content-Type", "text/typescript; charset=utf-8");
+                co_return;
+            },
+            web::anonymous());
 
-    context.routes.get(
-        "/docs",
-        [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
-        {
-            req.text(cnetmod::http::status::ok,
-                     web::render_docs_html(openapi->info().title, "/openapi.json"));
-            req.resp().set_header("Content-Type", "text/html; charset=utf-8");
-            co_return;
-        },
-        web::anonymous());
+        context.routes.get(
+            "/docs",
+            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                req.text(cnetmod::http::status::ok,
+                         web::render_docs_html(openapi->info().title, "/openapi.json"));
+                req.resp().set_header("Content-Type", "text/html; charset=utf-8");
+                co_return;
+            },
+            web::anonymous());
 
-    context.routes.on_unmatched(
-        [](cnetmod::http::request_context& req,
-           const cnetmod::http::unmatched_request& unmatched) -> cnetmod::task<void>
-        {
-            const auto code = unmatched.status == cnetmod::http::status::method_not_allowed
-                ? fw::error::error_code::request_method_not_allowed
-                : fw::error::error_code::request_not_found;
-            web::respond_error(req, code);
-            co_return;
-        });
+        context.routes.on_unmatched(
+            [](cnetmod::http::request_context& req,
+               const cnetmod::http::unmatched_request& unmatched) -> cnetmod::task<void>
+            {
+                const auto code = unmatched.status == cnetmod::http::status::method_not_allowed
+                    ? fw::error::error_code::request_method_not_allowed
+                    : fw::error::error_code::request_not_found;
+                web::respond_error(req, code);
+                co_return;
+            });
+    }
 
     const auto* trace_debug_env = std::getenv("CNETBOOT_TRACE_DEBUG");
     const bool trace_debug_enabled = platform->trace_debug_log ||
@@ -426,11 +448,30 @@ auto platform_module::compose(app::composition_context& context)
     }));
 
     // Application SaaS & security pipeline:
-    context.middleware.push_back(tenant_ctx::tenant_middleware(*tenant));
+    context.middleware.push_back(
+        [drain](cnetmod::http::request_context& req,
+                cnetmod::http::next_fn next) -> cnetmod::task<void>
+        {
+            auto entered = drain->try_enter();
+            if (!entered)
+            {
+                req.resp()
+                    .set_status(cnetmod::http::status::service_unavailable)
+                    .set_header("Connection", "close")
+                    .set_body(std::string_view{"{\"error\":\"server_draining\"}"});
+                co_return;
+            }
+            co_await next();
+        });
+    if (!kernel_only_)
+        context.middleware.push_back(tenant_ctx::tenant_middleware(*tenant));
     context.middleware.push_back(web::trace_debug_middleware(trace_debug_enabled));
-    context.middleware.push_back(web::distributed_rate_limit_middleware(*edge, rl_store));
-    context.middleware.push_back(web::idempotency_middleware(
-        idem_store, web::idempotency_options{.trusted_proxies = edge->trusted_proxies}));
+    if (!kernel_only_ && edge)
+    {
+        context.middleware.push_back(web::distributed_rate_limit_middleware(*edge, rl_store));
+        context.middleware.push_back(web::idempotency_middleware(
+            idem_store, web::idempotency_options{.trusted_proxies = edge->trusted_proxies}));
+    }
     context.middleware.push_back(cnetmod::body_limit(request_body_limit));
     return {};
 }
@@ -438,28 +479,31 @@ auto platform_module::compose(app::composition_context& context)
 auto platform_module::on_started(app::application_runtime& runtime)
     -> cnetmod::task<std::expected<void, std::error_code>>
 {
-    // 1. Fail-closed boot-time Preflight Built-In Test (BIT)
-    const auto preflight = health::run_preflight_checks({
-        .profile = profile_,
-        .jwt_secret = jwt_secret_,
-        .cors_allow_origins = cors_allow_origins_,
-        .durable_saas_store =
-            wiring_state_ && wiring_state_->durable_saas_store.load(std::memory_order_acquire),
-        .durable_billing_store =
-            wiring_state_ && wiring_state_->durable_billing_store.load(std::memory_order_acquire),
-        .durable_gas_bank =
-            wiring_state_ && wiring_state_->durable_gas_bank.load(std::memory_order_acquire),
-        .durable_object_storage =
-            wiring_state_ && wiring_state_->durable_object_storage.load(std::memory_order_acquire),
-        .routes = routes_,
-    });
-    if (!preflight.ok())
+    if (!kernel_only_)
     {
-        logger::critical{"cnetboot: preflight check failed:\n{}", preflight.to_text()};
-        co_return std::unexpected{std::make_error_code(std::errc::operation_not_permitted)};
+        // 1. Fail-closed boot-time Preflight Built-In Test (BIT)
+        const auto preflight = health::run_preflight_checks({
+            .profile = profile_,
+            .jwt_secret = jwt_secret_,
+            .cors_allow_origins = cors_allow_origins_,
+            .durable_saas_store =
+                wiring_state_ && wiring_state_->durable_saas_store.load(std::memory_order_acquire),
+            .durable_billing_store =
+                wiring_state_ && wiring_state_->durable_billing_store.load(std::memory_order_acquire),
+            .durable_gas_bank =
+                wiring_state_ && wiring_state_->durable_gas_bank.load(std::memory_order_acquire),
+            .durable_object_storage =
+                wiring_state_ && wiring_state_->durable_object_storage.load(std::memory_order_acquire),
+            .routes = routes_,
+        });
+        if (!preflight.ok())
+        {
+            logger::critical{"cnetboot: preflight check failed:\n{}", preflight.to_text()};
+            co_return std::unexpected{std::make_error_code(std::errc::operation_not_permitted)};
+        }
+        logger::info{"cnetboot: preflight BIT passed (profile={}, checks={})",
+                     health::to_string(profile_), preflight.items.size()};
     }
-    logger::info{"cnetboot: preflight BIT passed (profile={}, checks={})",
-                 health::to_string(profile_), preflight.items.size()};
 
     // 2. Schema migrations
     if (migrator_)
@@ -479,6 +523,13 @@ auto platform_module::on_started(app::application_runtime& runtime)
         logger::info{"cnetboot: schema migrations ready (v{}, applied={}, skipped={})",
                      migrated->current_version, migrated->newly_applied,
                      migrated->already_applied};
+    }
+
+    if (kernel_only_)
+    {
+        logger::info{"cnetboot: kernel host ready (profile={})",
+                     health::to_string(profile_)};
+        co_return std::expected<void, std::error_code>{};
     }
 
     // 3. Idempotent RBAC permission catalog sync into sys_menu
