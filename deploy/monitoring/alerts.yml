@@ -1,0 +1,47 @@
+groups:
+  - name: cnetboot-soak-and-prod
+    rules:
+      - alert: CnetBootHigh5xxRate
+        expr: |
+          (
+            sum(rate(cnetmod_http_responses_total{code="5xx"}[1m]))
+            /
+            clamp_min(sum(rate(cnetmod_http_requests_total[1m])), 1)
+          ) > 0.01
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "cnetBoot 5xx error rate exceeded 1%"
+          description: "5xx ratio is {{ $value | humanizePercentage }} over the last 1m."
+
+      - alert: CnetBootHighP99Latency
+        expr: |
+          histogram_quantile(
+            0.99,
+            sum(rate(cnetmod_http_request_duration_seconds_bucket[1m])) by (le)
+          ) > 0.2
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot HTTP p99 latency exceeded 200ms"
+          description: "Observed p99 latency is {{ $value }}s."
+
+      - alert: CnetBootHighOpenFds
+        expr: cnetboot_process_open_fds > 4096
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot open file descriptor count is high"
+          description: "Process has {{ $value }} open FDs; inspect for socket or file handle leaks."
+
+      - alert: CnetBootMemoryGrowth
+        expr: delta(cnetboot_process_resident_memory_bytes[30m]) > 134217728
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot RSS grew by more than 128 MiB in 30m"
+          description: "Possible memory leak or unbounded cache growth during soak load."

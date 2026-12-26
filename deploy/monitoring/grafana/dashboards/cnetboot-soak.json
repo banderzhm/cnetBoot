@@ -1,0 +1,142 @@
+{
+  "uid": "cnetboot-soak-prod",
+  "title": "cnetBoot Soak & Production Overview",
+  "tags": ["cnetboot", "soak", "prometheus"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": { "from": "now-15m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "HTTP Throughput (QPS)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "sum(rate(cnetmod_http_requests_total[15s]))",
+          "legendFormat": "total req/s"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP Responses by Status Class",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "sum by (code) (rate(cnetmod_http_responses_total[15s]))",
+          "legendFormat": "{{code}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "reqps" } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "HTTP Latency Quantiles (p50 / p95 / p99)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.50, sum(rate(cnetmod_http_request_duration_seconds_bucket[30s])) by (le))",
+          "legendFormat": "p50"
+        },
+        {
+          "expr": "histogram_quantile(0.95, sum(rate(cnetmod_http_request_duration_seconds_bucket[30s])) by (le))",
+          "legendFormat": "p95"
+        },
+        {
+          "expr": "histogram_quantile(0.99, sum(rate(cnetmod_http_request_duration_seconds_bucket[30s])) by (le))",
+          "legendFormat": "p99"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Active Connections & In-Flight Requests",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "sum(cnetmod_connections_active)",
+          "legendFormat": "active_connections"
+        },
+        {
+          "expr": "sum(cnetboot_in_flight_requests)",
+          "legendFormat": "in_flight_requests"
+        },
+        {
+          "expr": "sum(cnetboot_outbound_http_idle_connections)",
+          "legendFormat": "outbound_idle_conns"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Process Resident Memory (RSS - Leak Watch)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "max(cnetboot_process_resident_memory_bytes)",
+          "legendFormat": "rss_bytes"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Open File Descriptors & OS Threads (Leak Watch)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "max(cnetboot_process_open_fds)",
+          "legendFormat": "open_fds"
+        },
+        {
+          "expr": "max(cnetboot_process_threads)",
+          "legendFormat": "os_threads"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Response Bandwidth",
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "sum(rate(cnetmod_http_response_bytes_total[15s]))",
+          "legendFormat": "bytes/sec"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "Bps" } }
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Process Uptime",
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "cnetboot-prom" },
+      "targets": [
+        {
+          "expr": "max(cnetmod_uptime_seconds)",
+          "legendFormat": "uptime"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    }
+  ]
+}

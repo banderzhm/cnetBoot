@@ -26,6 +26,7 @@ import cnetboot.framework.migration.mysql;
 import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.outbox;
 import cnetboot.framework.outbox.mysql;
+import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.security.permission_sync;
 import cnetboot.framework.sql_debug;
@@ -252,6 +253,8 @@ auto platform_module::compose(app::composition_context& context)
     auto outbox_relay = di.shared<outbox::outbox_relay>();
     auto redis = di.shared<cnetmod::redis::redis_template>(std::string{session_cache});
     auto metrics = di.shared<cnetmod::metrics_collector>();
+    auto drain = di.shared<fw::saas::drain_tracker>();
+    auto outbound_http = di.shared<web::outbound_http_client>();
     auto openapi = di.shared<web::openapi_builder>();
 
     mysql_ = di.shared<app::mysql_service>(std::string{primary_data_source});
@@ -330,7 +333,24 @@ auto platform_module::compose(app::composition_context& context)
             };
         });
 
-    context.routes.get("/metrics", cnetmod::metrics_handler(*metrics), web::anonymous());
+    context.routes.get(
+        "/metrics",
+        [metrics, drain, outbound_http](cnetmod::http::request_context& req) -> cnetmod::task<void>
+        {
+            std::string body = metrics->serialize();
+            body += health::render_runtime_prometheus_metrics({
+                .in_flight_requests = drain ? drain->in_flight() : 0U,
+                .draining = drain ? drain->draining() : false,
+                .outbound_idle_connections =
+                    outbound_http ? outbound_http->idle_connections() : 0U,
+            });
+            req.resp()
+                .set_status(cnetmod::http::status::ok)
+                .set_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+                .set_body(std::move(body));
+            co_return;
+        },
+        web::anonymous());
     context.routes.get("/health/live", health::liveness_handler(), web::anonymous());
     context.routes.get("/health/ready", health::readiness_handler(readiness), web::anonymous());
 

@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: cnetBoot
+    orgId: 1
+    folder: cnetBoot
+    type: file
+    disableDeletion: false
+    editable: true
+    options:
+      path: /var/lib/grafana/dashboards

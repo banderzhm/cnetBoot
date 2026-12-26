@@ -48,6 +48,16 @@ private:
     std::vector<entry> checks_;
 };
 
+struct runtime_metrics_snapshot
+{
+    std::size_t in_flight_requests{0};
+    bool draining{false};
+    std::size_t outbound_idle_connections{0};
+};
+
+[[nodiscard]] auto render_runtime_prometheus_metrics(
+    const runtime_metrics_snapshot& snapshot) -> std::string;
+
 [[nodiscard]] auto liveness_handler() -> cnetmod::http::handler_fn;
 
 [[nodiscard]] auto readiness_handler(
