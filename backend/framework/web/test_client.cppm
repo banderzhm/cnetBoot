@@ -6,10 +6,12 @@ export module cnetboot.framework.web.test_client;
 
 import std;
 import cnetmod.core.socket;
+import cnetmod.coro.cancel;
 import cnetmod.coro.task;
 import cnetmod.io.io_context;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetmod.protocol.http.semantics;
 
 export namespace cnetboot::framework::web {
 
@@ -116,9 +118,25 @@ public:
 
         cnetmod::sync_wait(run_chain(run_chain, 0));
 
+        std::string response_body{resp.body()};
+        if (auto source = resp.take_body_source())
+        {
+            auto drain_stream = [&source, &response_body]() -> cnetmod::task<void>
+            {
+                cnetmod::cancel_token token;
+                while (auto chunk = co_await source->next(token))
+                {
+                    if (!chunk->empty())
+                        response_body.append(
+                            reinterpret_cast<const char*>(chunk->data()), chunk->size());
+                }
+            };
+            cnetmod::sync_wait(drain_stream());
+        }
+
         return test_response{
             .status = resp.status_code(),
-            .body = std::string{resp.body()},
+            .body = std::move(response_body),
             .headers = resp.headers(),
         };
     }

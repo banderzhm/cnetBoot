@@ -410,6 +410,30 @@ public:
         return *this;
     }
 
+    /// Escape hatch for raw HEAD handlers (e.g. object metadata & Accept-Ranges probes).
+    /// Register after exact-method routes on the same path because cnetmod::http::router
+    /// dispatches HEAD via its fallback any() slot.
+    template <typename Handler>
+    auto raw_head(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi<void, void>("HEAD", spec);
+        routes_->any(
+            spec.path,
+            [fn = std::forward<Handler>(handler)](
+                cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                if (req.method() != "HEAD")
+                {
+                    respond_error(req,
+                        cnetboot::framework::error::error_code::request_method_not_allowed);
+                    co_return;
+                }
+                co_await fn(req);
+            },
+            build_metadata(spec));
+        return *this;
+    }
+
     /// Escape hatch for raw POST handlers (e.g. signed payment webhooks or SSE streams).
     template <typename Handler>
     auto raw_post(api_route_spec spec, Handler&& handler) -> api_router&

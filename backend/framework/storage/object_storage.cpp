@@ -3,6 +3,7 @@ module cnetboot.framework.storage.object_storage;
 
 import std;
 import cnetmod.coro.task;
+import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.storage.path_guard;
@@ -12,7 +13,113 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 
+constexpr std::uint32_t max_multipart_parts{10000U};
+constexpr std::size_t stream_merge_buffer_bytes{64U * 1024U};
+
+[[nodiscard]] auto is_valid_upload_id(std::string_view id) noexcept -> bool
+{
+    if (id.size() < 16U || id.size() > 64U)
+        return false;
+    for (const char ch : id)
+    {
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+            return false;
+    }
+    return true;
+}
+
+[[nodiscard]] auto generate_upload_id() -> std::string
+{
+    std::random_device rd;
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(32);
+    for (int i = 0; i < 16; ++i)
+    {
+        const auto byte = static_cast<unsigned int>(rd() & 0xFFU);
+        out.push_back(hex[(byte >> 4U) & 0xFU]);
+        out.push_back(hex[byte & 0xFU]);
+    }
+    return out;
+}
+
+[[nodiscard]] auto parse_part_filename(std::string_view filename)
+    -> std::optional<std::uint32_t>
+{
+    if (!filename.starts_with("part-") || !filename.ends_with(".bin"))
+        return std::nullopt;
+    const auto digits = filename.substr(5, filename.size() - 9);
+    if (digits.empty())
+        return std::nullopt;
+    std::uint32_t num = 0;
+    const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), num);
+    if (ec != std::errc{} || ptr != digits.data() + digits.size() || num == 0)
+        return std::nullopt;
+    return num;
+}
+
 } // namespace
+
+auto object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key) -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    const auto data = co_await get(scope, key);
+    if (!data)
+        co_return std::unexpected{data.error()};
+    co_return stored_object{
+        .tenant_id = std::string{scope.tenant_id()},
+        .key = std::string{key},
+        .content_type = "application/octet-stream",
+        .size_bytes = data->size(),
+    };
+}
+
+auto object_storage::get_range(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key, std::uint64_t offset, std::uint64_t length)
+    -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
+{
+    const auto data = co_await get(scope, key);
+    if (!data)
+        co_return std::unexpected{data.error()};
+    if (offset > data->size())
+        co_return std::unexpected{error_code::request_invalid_argument};
+    const auto available = static_cast<std::uint64_t>(data->size()) - offset;
+    const auto take = static_cast<std::size_t>(std::min(available, length));
+    co_return std::vector<std::byte>{
+        data->begin() + static_cast<std::ptrdiff_t>(offset),
+        data->begin() + static_cast<std::ptrdiff_t>(offset + take),
+    };
+}
+
+auto object_storage::init_multipart(
+    const cnetboot::framework::saas::tenant_scope&,
+    std::string_view, std::string)
+    -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
+{
+    co_return std::unexpected{error_code::request_method_not_allowed};
+}
+
+auto object_storage::upload_part(
+    const cnetboot::framework::saas::tenant_scope&,
+    std::string_view, std::uint32_t, std::span<const std::byte>)
+    -> cnetmod::task<std::expected<multipart_part_info, error_code>>
+{
+    co_return std::unexpected{error_code::request_method_not_allowed};
+}
+
+auto object_storage::complete_multipart(
+    const cnetboot::framework::saas::tenant_scope&, std::string_view)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    co_return std::unexpected{error_code::request_method_not_allowed};
+}
+
+auto object_storage::abort_multipart(
+    const cnetboot::framework::saas::tenant_scope&, std::string_view)
+    -> cnetmod::task<std::expected<void, error_code>>
+{
+    co_return std::unexpected{error_code::request_method_not_allowed};
+}
 
 local_object_storage::local_object_storage(std::filesystem::path root_dir)
     : root_dir_{std::move(root_dir)}
@@ -105,6 +212,264 @@ auto local_object_storage::remove(const cnetboot::framework::saas::tenant_scope&
         co_return std::unexpected{path.error()};
     std::error_code ec;
     std::filesystem::remove(*path, ec);
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
+    co_return {};
+}
+
+auto local_object_storage::resolve_multipart_dir(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view upload_id) const
+    -> std::expected<std::filesystem::path, error_code>
+{
+    if (!is_valid_upload_id(upload_id))
+        return std::unexpected{error_code::request_invalid_argument};
+    return resolve_confined_path(
+        root_dir_, scope.tenant_id(), std::format(".multipart/{}", upload_id));
+}
+
+auto local_object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key) -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    const auto path = resolve_path(scope, key);
+    if (!path)
+        co_return std::unexpected{path.error()};
+
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(*path, ec);
+    if (ec || st.type() == std::filesystem::file_type::not_found)
+        co_return std::unexpected{error_code::request_not_found};
+    if (st.type() == std::filesystem::file_type::symlink)
+        co_return std::unexpected{error_code::auth_forbidden};
+    if (st.type() != std::filesystem::file_type::regular)
+        co_return std::unexpected{error_code::request_invalid_argument};
+
+    const auto size = std::filesystem::file_size(*path, ec);
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
+
+    co_return stored_object{
+        .tenant_id = std::string{scope.tenant_id()},
+        .key = std::string{key},
+        .content_type = "application/octet-stream",
+        .size_bytes = size,
+    };
+}
+
+auto local_object_storage::get_range(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key, std::uint64_t offset, std::uint64_t length)
+    -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
+{
+    const auto path = resolve_path(scope, key);
+    if (!path)
+        co_return std::unexpected{path.error()};
+
+    std::error_code ec;
+    const auto st = std::filesystem::symlink_status(*path, ec);
+    if (ec || st.type() == std::filesystem::file_type::not_found)
+        co_return std::unexpected{error_code::request_not_found};
+    if (st.type() == std::filesystem::file_type::symlink)
+        co_return std::unexpected{error_code::auth_forbidden};
+    if (st.type() != std::filesystem::file_type::regular)
+        co_return std::unexpected{error_code::request_invalid_argument};
+
+    const auto total = std::filesystem::file_size(*path, ec);
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
+    if (offset > total)
+        co_return std::unexpected{error_code::request_invalid_argument};
+
+    const auto to_read = static_cast<std::size_t>(std::min(total - offset, length));
+    std::vector<std::byte> buffer(to_read);
+    if (to_read == 0U)
+        co_return buffer;
+
+    std::ifstream in{*path, std::ios::binary};
+    if (!in)
+        co_return std::unexpected{error_code::system_internal_error};
+    in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    if (!in.read(reinterpret_cast<char*>(buffer.data()), static_cast<std::streamsize>(to_read)))
+        co_return std::unexpected{error_code::system_internal_error};
+    co_return buffer;
+}
+
+auto local_object_storage::init_multipart(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key, std::string content_type)
+    -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
+{
+    if (const auto target = resolve_path(scope, key); !target)
+        co_return std::unexpected{target.error()};
+
+    const auto upload_id = generate_upload_id();
+    const auto dir = resolve_multipart_dir(scope, upload_id);
+    if (!dir)
+        co_return std::unexpected{dir.error()};
+
+    std::error_code ec;
+    std::filesystem::create_directories(*dir, ec);
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
+
+    const auto meta_path = *dir / "meta.txt";
+    std::ofstream meta{meta_path, std::ios::binary | std::ios::trunc};
+    if (!meta)
+        co_return std::unexpected{error_code::system_internal_error};
+    meta << key << '\n' << content_type << '\n';
+    if (!meta)
+        co_return std::unexpected{error_code::system_internal_error};
+
+    co_return multipart_upload_info{
+        .upload_id = upload_id,
+        .tenant_id = std::string{scope.tenant_id()},
+        .key = std::string{key},
+        .content_type = std::move(content_type),
+    };
+}
+
+auto local_object_storage::upload_part(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view upload_id, std::uint32_t part_number,
+    std::span<const std::byte> data)
+    -> cnetmod::task<std::expected<multipart_part_info, error_code>>
+{
+    if (part_number == 0U || part_number > max_multipart_parts)
+        co_return std::unexpected{error_code::request_invalid_argument};
+
+    const auto dir = resolve_multipart_dir(scope, upload_id);
+    if (!dir)
+        co_return std::unexpected{dir.error()};
+
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(*dir / "meta.txt", ec))
+        co_return std::unexpected{error_code::request_not_found};
+
+    const auto part_path = *dir / std::format("part-{:06}.bin", part_number);
+    auto temp = part_path;
+    temp += ".tmp";
+    {
+        std::ofstream out{temp, std::ios::binary | std::ios::trunc};
+        if (!out)
+            co_return std::unexpected{error_code::system_internal_error};
+        if (!data.empty())
+            out.write(reinterpret_cast<const char*>(data.data()),
+                static_cast<std::streamsize>(data.size()));
+        if (!out)
+            co_return std::unexpected{error_code::system_internal_error};
+    }
+
+    std::filesystem::rename(temp, part_path, ec);
+    if (ec)
+    {
+        std::filesystem::remove(temp, ec);
+        co_return std::unexpected{error_code::system_internal_error};
+    }
+
+    co_return multipart_part_info{
+        .part_number = part_number,
+        .size_bytes = data.size(),
+        .etag = cnetboot::framework::crypto::sha256_hex(data),
+    };
+}
+
+auto local_object_storage::complete_multipart(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view upload_id)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    const auto dir = resolve_multipart_dir(scope, upload_id);
+    if (!dir)
+        co_return std::unexpected{dir.error()};
+
+    std::ifstream meta{*dir / "meta.txt", std::ios::binary};
+    if (!meta)
+        co_return std::unexpected{error_code::request_not_found};
+    std::string key;
+    std::string content_type;
+    std::getline(meta, key);
+    std::getline(meta, content_type);
+    if (key.empty())
+        co_return std::unexpected{error_code::system_internal_error};
+    if (content_type.empty())
+        content_type = "application/octet-stream";
+
+    const auto target = resolve_path(scope, key);
+    if (!target)
+        co_return std::unexpected{target.error()};
+
+    std::error_code ec;
+    std::vector<std::pair<std::uint32_t, std::filesystem::path>> parts;
+    for (const auto& entry : std::filesystem::directory_iterator(*dir, ec))
+    {
+        if (!entry.is_regular_file())
+            continue;
+        if (const auto num = parse_part_filename(entry.path().filename().string()))
+            parts.emplace_back(*num, entry.path());
+    }
+    if (ec || parts.empty())
+        co_return std::unexpected{error_code::request_invalid_argument};
+
+    std::ranges::sort(parts, {}, &std::pair<std::uint32_t, std::filesystem::path>::first);
+
+    std::filesystem::create_directories(target->parent_path(), ec);
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
+
+    auto temp = *target;
+    temp += ".tmp";
+    std::uint64_t total_bytes = 0;
+    {
+        std::ofstream out{temp, std::ios::binary | std::ios::trunc};
+        if (!out)
+            co_return std::unexpected{error_code::system_internal_error};
+        std::vector<char> chunk(stream_merge_buffer_bytes);
+        for (const auto& [num, part_path] : parts)
+        {
+            (void)num;
+            std::ifstream in{part_path, std::ios::binary};
+            if (!in)
+                co_return std::unexpected{error_code::system_internal_error};
+            while (in)
+            {
+                in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+                const auto got = in.gcount();
+                if (got > 0)
+                {
+                    out.write(chunk.data(), got);
+                    if (!out)
+                        co_return std::unexpected{error_code::system_internal_error};
+                    total_bytes += static_cast<std::uint64_t>(got);
+                }
+            }
+        }
+    }
+
+    std::filesystem::rename(temp, *target, ec);
+    if (ec)
+    {
+        std::filesystem::remove(temp, ec);
+        co_return std::unexpected{error_code::system_internal_error};
+    }
+
+    std::filesystem::remove_all(*dir, ec);
+    co_return stored_object{
+        .tenant_id = std::string{scope.tenant_id()},
+        .key = std::move(key),
+        .content_type = std::move(content_type),
+        .size_bytes = total_bytes,
+    };
+}
+
+auto local_object_storage::abort_multipart(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view upload_id)
+    -> cnetmod::task<std::expected<void, error_code>>
+{
+    const auto dir = resolve_multipart_dir(scope, upload_id);
+    if (!dir)
+        co_return std::unexpected{dir.error()};
+    std::error_code ec;
+    std::filesystem::remove_all(*dir, ec);
     if (ec)
         co_return std::unexpected{error_code::system_internal_error};
     co_return {};

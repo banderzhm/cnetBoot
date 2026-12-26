@@ -268,6 +268,136 @@ void check_local_file_upload_download(checklist& expect)
     expect.check(after_delete.status == 404,
         "GET /api/v1/files returns 404 after deletion");
 
+    // Multipart upload (out-of-order + part overwrite/resume + streaming merge)
+    const auto init_resp = client.post_json(
+        "/api/v1/files/multipart/init",
+        cnetmod::json::object({
+            {"key", "videos/demo.bin"},
+            {"contentType", "application/octet-stream"},
+        }),
+        {{"X-Tenant-ID", "acme"}});
+    const auto init_doc = init_resp.json();
+    const std::string upload_id =
+        (init_doc && init_doc->contains("uploadId"))
+            ? (*init_doc)["uploadId"].get<std::string>()
+            : std::string{};
+    expect.check(init_resp.status == 201 && upload_id.size() == 32U,
+        "POST /api/v1/files/multipart/init issues 32-char uploadId");
+
+    // Upload part 2 first, then part 1, then overwrite part 2 (resumable retry)
+    const std::string part1(70000U, 'A');
+    const std::string part2_old(100U, 'X');
+    const std::string part2_final(70000U, 'B');
+    const auto up2_old = client.request(
+        "PUT",
+        std::format("/api/v1/files/multipart/{}/parts/2", upload_id),
+        part2_old,
+        {{"X-Tenant-ID", "acme"}});
+    const auto up1 = client.request(
+        "PUT",
+        std::format("/api/v1/files/multipart/{}/parts/1", upload_id),
+        part1,
+        {{"X-Tenant-ID", "acme"}});
+    const auto up2_new = client.request(
+        "PUT",
+        std::format("/api/v1/files/multipart/{}/parts/2", upload_id),
+        part2_final,
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(up2_old.status == 200 && up1.status == 200 &&
+            up2_new.status == 200 && up2_new.body.contains("\"etag\":"),
+        "PUT multipart parts supports out-of-order upload and idempotent part overwrite");
+
+    // Cross-tenant upload_id isolation
+    const auto wrong_tenant_part = client.request(
+        "PUT",
+        std::format("/api/v1/files/multipart/{}/parts/3", upload_id),
+        "stolen",
+        {{"X-Tenant-ID", "beta"}});
+    expect.check(wrong_tenant_part.status == 404,
+        "multipart part upload enforces strict tenant isolation on uploadId");
+
+    const auto completed = client.post_json(
+        std::format("/api/v1/files/multipart/{}/complete", upload_id),
+        cnetmod::json::object({}),
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(completed.status == 201 &&
+            completed.body.contains("\"sizeBytes\":140000"),
+        "POST multipart complete stream-merges parts in order into final object");
+
+    // HEAD metadata & Accept-Ranges check
+    const auto head_resp = client.request(
+        "HEAD",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(head_resp.status == 200 &&
+            head_resp.header("Accept-Ranges") == "bytes" &&
+            head_resp.header("Content-Length") == "140000" &&
+            head_resp.body.empty(),
+        "HEAD /api/v1/files reports Accept-Ranges and exact Content-Length");
+
+    // Streaming Range download crossing part boundary (bytes 69995..70004 => "AAAAABBBBB")
+    const auto range_resp = client.request(
+        "GET",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}, {"Range", "bytes=69995-70004"}});
+    expect.check(range_resp.status == 206 &&
+            range_resp.header("Content-Range") == "bytes 69995-70004/140000" &&
+            range_resp.body == "AAAAABBBBB",
+        "GET /api/v1/files with Range returns 206 Partial Content across merged boundary");
+
+    // Suffix Range download (last 4 bytes => "BBBB")
+    const auto suffix_resp = client.request(
+        "GET",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}, {"Range", "bytes=-4"}});
+    expect.check(suffix_resp.status == 206 &&
+            suffix_resp.header("Content-Range") == "bytes 139996-139999/140000" &&
+            suffix_resp.body == "BBBB",
+        "GET /api/v1/files supports RFC 9110 suffix byte ranges");
+
+    // Out-of-bounds Range => 416
+    const auto invalid_range = client.request(
+        "GET",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}, {"Range", "bytes=999999-1000000"}});
+    expect.check(invalid_range.status == 416 &&
+            invalid_range.header("Content-Range") == "bytes */140000",
+        "GET /api/v1/files rejects out-of-bounds Range with 416");
+
+    // Full streaming download (> 64 KiB chunk size => multi-chunk pull through response_body_source)
+    const auto full_stream = client.request(
+        "GET",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(full_stream.status == 200 &&
+            full_stream.body.size() == 140000U &&
+            full_stream.body.substr(0, 70000U) == part1 &&
+            full_stream.body.substr(70000U) == part2_final,
+        "GET /api/v1/files streams multi-chunk payload (>64KiB) losslessly via response_body_source");
+
+    // Abort multipart cleans up temporary parts
+    const auto abort_init = client.post_json(
+        "/api/v1/files/multipart/init",
+        cnetmod::json::object({{"key", "videos/aborted.bin"}}),
+        {{"X-Tenant-ID", "acme"}});
+    const auto abort_doc = abort_init.json();
+    const std::string abort_id =
+        (abort_doc && abort_doc->contains("uploadId"))
+            ? (*abort_doc)["uploadId"].get<std::string>()
+            : std::string{};
+    const auto aborted = client.request(
+        "DELETE",
+        std::format("/api/v1/files/multipart/{}", abort_id),
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(aborted.status == 200 && aborted.body.contains("\"aborted\":true"),
+        "DELETE /api/v1/files/multipart/:uploadId aborts and purges staging parts");
+
     std::filesystem::remove_all(temp_root, ec);
 }
 

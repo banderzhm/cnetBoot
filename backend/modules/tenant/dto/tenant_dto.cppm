@@ -155,4 +155,38 @@ struct file_delete_response
     bool deleted{true};
 };
 
+struct multipart_init_request
+{
+    std::optional<std::string> key;
+    std::optional<std::string> contentType;
+
+    void validate(cnetboot::framework::web::validator& v) const
+    {
+        v.required("key", key.value_or(""))
+            .length("key", key.value_or(""), 1, 512);
+    }
+};
+
+struct multipart_init_response
+{
+    std::string uploadId;
+    std::string tenantId;
+    std::string key;
+    std::string contentType;
+};
+
+struct multipart_part_response
+{
+    std::string uploadId;
+    std::uint32_t partNumber{};
+    std::uint64_t sizeBytes{};
+    std::string etag;
+};
+
+struct multipart_abort_response
+{
+    std::string uploadId;
+    bool aborted{true};
+};
+
 } // namespace cnetboot::tenant::dto
