@@ -48,7 +48,8 @@ Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap`
 
 - Controllers parse transport input, invoke one use case, and return a typed result. No SQL, permission algorithms, cache policy, or multi-component orchestration.
 - **Strict 5-layer directory discipline (enforced by `cnetboot_architecture_gate`)**: Every persistent business module (`system`, `chat`, `billing`, `tenant`, and any new domain module) MUST maintain all five sibling directories — `controller/`, `dto/`, `domain/`, `mapper/`, and `service/`:
-  - **DTOs belong exclusively in `dto/`** (`<ctx>_dto.cppm`, exporting named structs with `validate(web::validator&)`). NEVER define inline request/response body structs inside `controller/*.cpp` (neither in anonymous namespaces nor in `namespace detail`), and never put `*_dto.cppm` inside `controller/`.
+  - **DTOs belong exclusively in `dto/`** (`<ctx>_dto.cppm`, exporting named request and response structs with `validate(web::validator&)`). NEVER define inline request/response body structs inside `controller/*.cpp` (neither in anonymous namespaces nor in `namespace detail`), never put `*_dto.cppm` inside `controller/`, and always return `web::typed_api_result<dto::XxxResponse>` instead of hand-building `cnetmod::json::object({...})` so OpenAPI 3.1 and `/openapi/client.ts` reflect full response schemas automatically.
+  - **Enum string conversions belong beside the enum**: export `constexpr auto to_string(E) noexcept -> std::string_view` in the module defining `E`; never duplicate local `*_status_str` / `*_status_name` switch helpers in controllers or mappers.
   - **ORM records (`CNETMOD_MODEL`) belong exclusively in `domain/`**, never in `mapper/` or `service/`.
   - **ORM mappers and XML mappers (`*Mapper.xml`) belong exclusively in `mapper/`**. NEVER place `*_repository.{cppm,cpp}` or persistence mappers inside `service/`.
   - Mappers handle persistence and conversion and must not hold runtime objects.

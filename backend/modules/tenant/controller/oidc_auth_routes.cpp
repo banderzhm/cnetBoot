@@ -55,7 +55,7 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
          .tag = "auth",
          .is_anonymous = true},
         [ctx = shared_ctx](cnetmod::http::request_context& req)
-            -> cnetmod::task<web::api_result>
+            -> cnetmod::task<web::typed_api_result<dto::oidc_authorize_response>>
         {
             const auto provider_name = req.param("provider");
             const auto it = ctx->providers.find(std::string{provider_name});
@@ -66,11 +66,11 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
             const auto url = std::format(
                 "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}",
                 cfg.authorize_url, cfg.client_id, cfg.redirect_uri, cfg.scopes, state);
-            co_return cnetmod::json::object({
-                {"provider", cfg.name},
-                {"state", state},
-                {"authorizeUrl", url},
-            });
+            co_return dto::oidc_authorize_response{
+                .provider = cfg.name,
+                .state = state,
+                .authorizeUrl = url,
+            };
         });
 
     api.post_json<dto::oidc_callback_request>(
@@ -80,7 +80,8 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
          .tag = "auth",
          .is_anonymous = true},
         [ctx = shared_ctx](cnetmod::http::request_context& req,
-            const dto::oidc_callback_request& body) -> cnetmod::task<web::api_result>
+            const dto::oidc_callback_request& body)
+            -> cnetmod::task<web::typed_api_result<dto::oidc_callback_response>>
         {
             const auto provider_name = req.param("provider");
             const auto it = ctx->providers.find(std::string{provider_name});
@@ -101,21 +102,20 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
             if (!user_id)
                 co_return std::unexpected{error_code::user_not_found};
 
-            auto workspaces_json = cnetmod::json::array();
+            dto::oidc_callback_response resp{
+                .userId = *user_id,
+                .provider = identity->provider,
+                .email = identity->email,
+            };
             for (const auto& ws : ctx->workspaces->list_user_workspaces(*user_id))
             {
-                workspaces_json.get_array().push_back(cnetmod::json::object({
-                    {"tenantId", ws.tenant_id},
-                    {"role", ws.role},
-                    {"deptId", ws.dept_id},
-                }));
+                resp.workspaces.push_back({
+                    .tenantId = ws.tenant_id,
+                    .role = ws.role,
+                    .deptId = ws.dept_id,
+                });
             }
-            co_return cnetmod::json::object({
-                {"userId", *user_id},
-                {"provider", identity->provider},
-                {"email", identity->email},
-                {"workspaces", std::move(workspaces_json)},
-            });
+            co_return resp;
         });
 }
 

@@ -8,12 +8,12 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
-import cnetboot.framework.error;
-import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.dto;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
+import cnetboot.framework.error;
+import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.response;
@@ -24,19 +24,6 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
-
-[[nodiscard]] auto invoice_status_str(invoice_status s) noexcept -> std::string_view
-{
-    switch (s)
-    {
-    case invoice_status::open:               return "open";
-    case invoice_status::paid:               return "paid";
-    case invoice_status::partially_refunded: return "partially_refunded";
-    case invoice_status::refunded:           return "refunded";
-    case invoice_status::voided:             return "voided";
-    }
-    return "open";
-}
 
 } // namespace
 
@@ -57,7 +44,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
             .success_status = 201,
         },
         [engine = context.engine](const saas::tenant_scope& scope,
-            const dto::checkout_request& body) -> cnetmod::task<web::api_result>
+            const dto::checkout_request& body)
+            -> cnetmod::task<web::typed_api_result<dto::checkout_response>>
         {
             const auto result = co_await engine->create_subscription_checkout(
                 scope, *body.planId, *body.rail, *body.idempotencyKey,
@@ -65,14 +53,14 @@ void declare_billing_routes(cnetmod::http::router& routes,
             if (!result)
                 co_return std::unexpected{result.error()};
 
-            co_return cnetmod::json::object({
-                {"invoiceId", result->invoice.invoice_id},
-                {"subscriptionId", result->subscription.subscription_id},
-                {"rail", result->session.rail_name},
-                {"externalPaymentId", result->session.external_payment_id},
-                {"checkoutUrl", result->session.checkout_url},
-                {"qrCodeUrl", result->session.qr_code_url},
-            });
+            co_return dto::checkout_response{
+                .invoiceId = result->invoice.invoice_id,
+                .subscriptionId = result->subscription.subscription_id,
+                .rail = result->session.rail_name,
+                .externalPaymentId = result->session.external_payment_id,
+                .checkoutUrl = result->session.checkout_url,
+                .qrCodeUrl = result->session.qr_code_url,
+            };
         })
         .post<dto::refund_request>({
             .path = "/api/v1/billing/refunds",
@@ -83,7 +71,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
             .success_status = 201,
         },
         [engine = context.engine](const saas::tenant_scope& scope,
-            const dto::refund_request& body) -> cnetmod::task<web::api_result>
+            const dto::refund_request& body)
+            -> cnetmod::task<web::typed_api_result<dto::refund_response>>
         {
             const auto refund = co_await engine->request_refund(
                 scope, *body.invoiceId, *body.amountMinor,
@@ -93,13 +82,13 @@ void declare_billing_routes(cnetmod::http::router& routes,
             if (!refund)
                 co_return std::unexpected{refund.error()};
 
-            co_return cnetmod::json::object({
-                {"refundId", refund->refund_id},
-                {"invoiceId", refund->invoice_id},
-                {"amountMinor", refund->amount.minor},
-                {"currency", refund->amount.currency},
-                {"externalRefundId", refund->external_refund_id},
-            });
+            co_return dto::refund_response{
+                .refundId = refund->refund_id,
+                .invoiceId = refund->invoice_id,
+                .amountMinor = refund->amount.minor,
+                .currency = refund->amount.currency,
+                .externalRefundId = refund->external_refund_id,
+            };
         })
         .get({
             .path = "/api/v1/billing/invoices/:id",
@@ -109,23 +98,24 @@ void declare_billing_routes(cnetmod::http::router& routes,
             .permission = "billing:invoice:read",
         },
         [engine = context.engine](const saas::tenant_scope& scope,
-            const cnetmod::http::request_context& req) -> cnetmod::task<web::api_result>
+            const cnetmod::http::request_context& req)
+            -> cnetmod::task<web::typed_api_result<dto::invoice_response>>
         {
             const auto inv = engine->find_invoice(scope, req.param("id"));
             if (!inv)
                 co_return std::unexpected{inv.error()};
 
-            co_return cnetmod::json::object({
-                {"invoiceId", inv->invoice_id},
-                {"subscriptionId", inv->subscription_id},
-                {"status", std::string{invoice_status_str(inv->status)}},
-                {"amountMinor", inv->amount.minor},
-                {"capturedMinor", inv->captured_minor},
-                {"refundedMinor", inv->refunded_minor},
-                {"refundableMinor", inv->refundable_minor()},
-                {"currency", inv->amount.currency},
-                {"rail", inv->rail_name},
-            });
+            co_return dto::invoice_response{
+                .invoiceId = inv->invoice_id,
+                .subscriptionId = inv->subscription_id,
+                .status = std::string{to_string(inv->status)},
+                .amountMinor = inv->amount.minor,
+                .capturedMinor = inv->captured_minor,
+                .refundedMinor = inv->refunded_minor,
+                .refundableMinor = inv->refundable_minor(),
+                .currency = inv->amount.currency,
+                .rail = inv->rail_name,
+            };
         })
         .raw_post({
             .path = "/api/v1/billing/webhooks/:rail",
@@ -154,11 +144,11 @@ void declare_billing_routes(cnetmod::http::router& routes,
             const auto settled = co_await engine->ingest_fact(*fact);
             if (!settled) { web::respond_error(req, settled.error()); co_return; }
 
-            web::respond_document(req, cnetmod::json::object({
-                {"accepted", true},
-                {"deduplicated", settled->deduplicated},
-                {"applied", settled->applied},
-            }));
+            web::respond_json(req, dto::webhook_ack_response{
+                .accepted = true,
+                .deduplicated = settled->deduplicated,
+                .applied = settled->applied,
+            });
         });
 }
 

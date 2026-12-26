@@ -33,6 +33,19 @@ enum class subscription_status
     expired,
 };
 
+[[nodiscard]] constexpr auto to_string(subscription_status status) noexcept -> std::string_view
+{
+    switch (status)
+    {
+    case subscription_status::trialing: return "trialing";
+    case subscription_status::active:   return "active";
+    case subscription_status::past_due: return "past_due";
+    case subscription_status::canceled: return "canceled";
+    case subscription_status::expired:  return "expired";
+    }
+    return "trialing";
+}
+
 
 struct subscription_record
 {
@@ -55,6 +68,19 @@ enum class invoice_status
     refunded,
     voided,
 };
+
+[[nodiscard]] constexpr auto to_string(invoice_status status) noexcept -> std::string_view
+{
+    switch (status)
+    {
+    case invoice_status::open:               return "open";
+    case invoice_status::paid:               return "paid";
+    case invoice_status::partially_refunded: return "partially_refunded";
+    case invoice_status::refunded:           return "refunded";
+    case invoice_status::voided:             return "voided";
+    }
+    return "open";
+}
 
 
 struct invoice_record
@@ -85,6 +111,17 @@ enum class refund_status
     succeeded,
     failed,
 };
+
+[[nodiscard]] constexpr auto to_string(refund_status status) noexcept -> std::string_view
+{
+    switch (status)
+    {
+    case refund_status::pending:   return "pending";
+    case refund_status::succeeded: return "succeeded";
+    case refund_status::failed:    return "failed";
+    }
+    return "pending";
+}
 
 
 enum class clawback_policy

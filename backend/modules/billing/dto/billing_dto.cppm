@@ -25,6 +25,16 @@ struct checkout_request
     }
 };
 
+struct checkout_response
+{
+    std::string invoiceId;
+    std::string subscriptionId;
+    std::string rail;
+    std::string externalPaymentId;
+    std::string checkoutUrl;
+    std::string qrCodeUrl;
+};
+
 struct refund_request
 {
     std::optional<std::string> invoiceId;
@@ -38,6 +48,35 @@ struct refund_request
             .required("idempotencyKey", idempotencyKey.value_or(""))
             .range("amountMinor", amountMinor.value_or(0), 1, 100'000'000'000LL);
     }
+};
+
+struct refund_response
+{
+    std::string refundId;
+    std::string invoiceId;
+    std::int64_t amountMinor{};
+    std::string currency;
+    std::string externalRefundId;
+};
+
+struct invoice_response
+{
+    std::string invoiceId;
+    std::string subscriptionId;
+    std::string status;
+    std::int64_t amountMinor{};
+    std::int64_t capturedMinor{};
+    std::int64_t refundedMinor{};
+    std::int64_t refundableMinor{};
+    std::string currency;
+    std::string rail;
+};
+
+struct webhook_ack_response
+{
+    bool accepted{true};
+    bool deduplicated{false};
+    bool applied{false};
 };
 
 } // namespace cnetboot::billing::dto

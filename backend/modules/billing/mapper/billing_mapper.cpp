@@ -13,43 +13,6 @@ namespace {
 
 using cnetboot::framework::now_ms;
 
-[[nodiscard]] auto invoice_status_str(invoice_status s) noexcept -> std::string
-{
-    switch (s)
-    {
-    case invoice_status::open:               return "open";
-    case invoice_status::paid:               return "paid";
-    case invoice_status::partially_refunded: return "partially_refunded";
-    case invoice_status::refunded:           return "refunded";
-    case invoice_status::voided:             return "voided";
-    }
-    return "open";
-}
-
-[[nodiscard]] auto sub_status_str(subscription_status s) noexcept -> std::string
-{
-    switch (s)
-    {
-    case subscription_status::trialing: return "trialing";
-    case subscription_status::active:   return "active";
-    case subscription_status::past_due: return "past_due";
-    case subscription_status::canceled: return "canceled";
-    case subscription_status::expired:  return "expired";
-    }
-    return "trialing";
-}
-
-[[nodiscard]] auto refund_status_str(refund_status s) noexcept -> std::string
-{
-    switch (s)
-    {
-    case refund_status::pending:   return "pending";
-    case refund_status::succeeded: return "succeeded";
-    case refund_status::failed:    return "failed";
-    }
-    return "pending";
-}
-
 } // namespace
 
 billing_mapper::billing_mapper(
@@ -73,7 +36,7 @@ auto billing_mapper::save_invoice(const invoice_record& inv)
         .tenant_id = inv.tenant_id,
         .subscription_id = inv.subscription_id,
         .plan_id = inv.plan_id,
-        .status = invoice_status_str(inv.status),
+        .status = std::string{to_string(inv.status)},
         .amount_minor = inv.amount.minor,
         .captured_minor = inv.captured_minor,
         .refunded_minor = inv.refunded_minor,
@@ -98,7 +61,7 @@ auto billing_mapper::save_subscription(const subscription_record& sub)
         .subscription_id = sub.subscription_id,
         .tenant_id = sub.tenant_id,
         .plan_id = sub.plan_id,
-        .status = sub_status_str(sub.status),
+        .status = std::string{to_string(sub.status)},
         .rail_name = sub.rail_name,
         .current_period_start_ms = sub.current_period_start_ms,
         .current_period_end_ms = sub.current_period_end_ms,
@@ -119,7 +82,7 @@ auto billing_mapper::save_refund(const refund_record& ref)
         .refund_id = ref.refund_id,
         .invoice_id = ref.invoice_id,
         .tenant_id = ref.tenant_id,
-        .status = refund_status_str(ref.status),
+        .status = std::string{to_string(ref.status)},
         .amount_minor = ref.amount.minor,
         .currency = ref.amount.currency,
         .rail_name = ref.rail_name,

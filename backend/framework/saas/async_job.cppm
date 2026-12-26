@@ -19,6 +19,19 @@ enum class job_status
     cancelled,
 };
 
+[[nodiscard]] constexpr auto to_string(job_status status) noexcept -> std::string_view
+{
+    switch (status)
+    {
+    case job_status::pending:   return "pending";
+    case job_status::running:   return "running";
+    case job_status::completed: return "completed";
+    case job_status::failed:    return "failed";
+    case job_status::cancelled: return "cancelled";
+    }
+    return "pending";
+}
+
 
 struct async_job_record
 {

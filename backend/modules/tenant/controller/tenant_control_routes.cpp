@@ -9,9 +9,9 @@ import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
-import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
+import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
@@ -24,19 +24,6 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
-
-[[nodiscard]] auto job_status_name(saas::job_status status) noexcept -> std::string_view
-{
-    switch (status)
-    {
-    case saas::job_status::pending:   return "pending";
-    case saas::job_status::running:   return "running";
-    case saas::job_status::completed: return "completed";
-    case saas::job_status::failed:    return "failed";
-    case saas::job_status::cancelled: return "cancelled";
-    }
-    return "pending";
-}
 
 } // namespace
 
@@ -73,17 +60,18 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [keys = context.api_keys](const saas::tenant_scope& scope,
-                const dto::create_api_key_request& body) -> cnetmod::task<web::api_result>
+                const dto::create_api_key_request& body)
+                -> cnetmod::task<web::typed_api_result<dto::create_api_key_response>>
             {
                 const auto issued = keys->issue(scope, *body.name,
                     body.scopes.value_or(std::vector<std::string>{"*"}),
                     body.ttlMs.value_or(0));
-                co_return cnetmod::json::object({
-                    {"keyId", issued.record.key_id},
-                    {"prefix", issued.record.prefix},
-                    {"plaintext", issued.plaintext},
-                    {"expiresAtMs", issued.record.expires_at_ms},
-                });
+                co_return dto::create_api_key_response{
+                    .keyId = issued.record.key_id,
+                    .prefix = issued.record.prefix,
+                    .plaintext = issued.plaintext,
+                    .expiresAtMs = issued.record.expires_at_ms,
+                };
             })
             .del({
                 .path = "/api/v1/saas/api-keys/:id",
@@ -93,12 +81,13 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:apikey:delete",
             },
             [keys = context.api_keys](const saas::tenant_scope& scope,
-                const cnetmod::http::request_context& req) -> cnetmod::task<web::api_result>
+                const cnetmod::http::request_context& req)
+                -> cnetmod::task<web::typed_api_result<dto::revoke_api_key_response>>
             {
                 const auto id = req.param("id");
                 if (id.empty() || !keys->revoke(scope, id))
                     co_return std::unexpected{error_code::request_not_found};
-                co_return cnetmod::json::object({{"revoked", true}});
+                co_return dto::revoke_api_key_response{.revoked = true};
             });
     }
 
@@ -113,7 +102,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [webhooks = context.webhooks](const saas::tenant_scope& scope,
-                const dto::create_webhook_request& body) -> cnetmod::task<web::api_result>
+                const dto::create_webhook_request& body)
+                -> cnetmod::task<web::typed_api_result<dto::create_webhook_response>>
             {
                 webhook_subscription sub{
                     .subscription_id = std::format("whsub-{}", scope.tenant_id()),
@@ -131,10 +121,10 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 }
                 const auto sub_id = sub.subscription_id;
                 webhooks->register_subscription(scope, std::move(sub));
-                co_return cnetmod::json::object({
-                    {"subscriptionId", sub_id},
-                    {"enabled", true},
-                });
+                co_return dto::create_webhook_response{
+                    .subscriptionId = sub_id,
+                    .enabled = true,
+                };
             });
     }
 
@@ -149,17 +139,18 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [workspaces = context.workspaces](const saas::tenant_scope& scope,
-                const dto::create_invite_request& body) -> cnetmod::task<web::api_result>
+                const dto::create_invite_request& body)
+                -> cnetmod::task<web::typed_api_result<dto::create_invite_response>>
             {
                 const auto invite = workspaces->create_invite(scope, *body.email,
                     body.role.value_or("member"), body.deptId.value_or(0),
                     body.ttlMs.value_or(86'400'000));
-                co_return cnetmod::json::object({
-                    {"token", invite.token},
-                    {"tenantId", invite.tenant_id},
-                    {"role", invite.role},
-                    {"expiresAtMs", invite.expires_at_ms},
-                });
+                co_return dto::create_invite_response{
+                    .token = invite.token,
+                    .tenantId = invite.tenant_id,
+                    .role = invite.role,
+                    .expiresAtMs = invite.expires_at_ms,
+                };
             });
     }
 
@@ -173,19 +164,20 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:job:read",
             },
             [jobs = context.jobs](const saas::tenant_scope& scope,
-                const cnetmod::http::request_context& req) -> cnetmod::task<web::api_result>
+                const cnetmod::http::request_context& req)
+                -> cnetmod::task<web::typed_api_result<dto::async_job_response>>
             {
                 const auto found = jobs->find(scope, req.param("id"));
                 if (!found)
                     co_return std::unexpected{found.error()};
-                co_return cnetmod::json::object({
-                    {"jobId", found->job_id},
-                    {"kind", found->kind},
-                    {"status", std::string{job_status_name(found->status)}},
-                    {"progressPercent", found->progress_percent},
-                    {"resultObjectKey", found->result_object_key},
-                    {"errorMessage", found->error_message},
-                });
+                co_return dto::async_job_response{
+                    .jobId = found->job_id,
+                    .kind = found->kind,
+                    .status = std::string{saas::to_string(found->status)},
+                    .progressPercent = found->progress_percent,
+                    .resultObjectKey = found->result_object_key,
+                    .errorMessage = found->error_message,
+                };
             });
     }
 }

@@ -1,5 +1,5 @@
 /**
- * @brief Request DTOs for tenant control-plane and OIDC/SSO HTTP APIs.
+ * @brief Request and response DTOs for tenant control-plane and OIDC/SSO HTTP APIs.
  *        Declared in a named module namespace for compile-time OpenAPI 3.1
  *        reflection and automatic RFC 9457 validation via api_router.
  */
@@ -23,6 +23,19 @@ struct create_api_key_request
     }
 };
 
+struct create_api_key_response
+{
+    std::string keyId;
+    std::string prefix;
+    std::string plaintext;
+    std::int64_t expiresAtMs{};
+};
+
+struct revoke_api_key_response
+{
+    bool revoked{true};
+};
+
 struct create_webhook_request
 {
     std::optional<std::string> endpointUrl;
@@ -34,6 +47,12 @@ struct create_webhook_request
         v.required("endpointUrl", endpointUrl.value_or(""))
             .required("signingSecret", signingSecret.value_or(""));
     }
+};
+
+struct create_webhook_response
+{
+    std::string subscriptionId;
+    bool enabled{true};
 };
 
 struct create_invite_request
@@ -51,6 +70,31 @@ struct create_invite_request
     }
 };
 
+struct create_invite_response
+{
+    std::string token;
+    std::string tenantId;
+    std::string role;
+    std::int64_t expiresAtMs{};
+};
+
+struct async_job_response
+{
+    std::string jobId;
+    std::string kind;
+    std::string status;
+    int progressPercent{};
+    std::string resultObjectKey;
+    std::string errorMessage;
+};
+
+struct oidc_authorize_response
+{
+    std::string provider;
+    std::string state;
+    std::string authorizeUrl;
+};
+
 struct oidc_callback_request
 {
     std::optional<std::string> code;
@@ -61,6 +105,21 @@ struct oidc_callback_request
         v.required("code", code.value_or(""))
             .required("state", state.value_or(""));
     }
+};
+
+struct workspace_membership_item
+{
+    std::string tenantId;
+    std::string role;
+    std::uint64_t deptId{};
+};
+
+struct oidc_callback_response
+{
+    std::uint64_t userId{};
+    std::string provider;
+    std::string email;
+    std::vector<workspace_membership_item> workspaces;
 };
 
 } // namespace cnetboot::tenant::dto
