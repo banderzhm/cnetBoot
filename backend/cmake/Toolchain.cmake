@@ -110,7 +110,7 @@ function(cnetboot_module name)
     if(ARG_MODULES)
         target_sources(${target} PUBLIC
             FILE_SET CXX_MODULES
-            BASE_DIRS "${CMAKE_SOURCE_DIR}"
+            BASE_DIRS "${PROJECT_SOURCE_DIR}"
             FILES ${ARG_MODULES})
     endif()
     # runtime is the shared base component and also supplies the MSVC std
