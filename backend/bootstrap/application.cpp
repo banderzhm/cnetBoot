@@ -24,6 +24,13 @@ import cnetboot.tenant.service.api_key_webhook;
 namespace cnetboot::bootstrap {
 namespace {
 
+namespace app = cnetmod::application;
+namespace billing_mod = cnetboot::billing;
+namespace health = cnetboot::framework::health;
+namespace saas = cnetboot::framework::saas;
+namespace tenant_mod = cnetboot::tenant;
+namespace web = cnetboot::framework::web;
+
 void print_help()
 {
     std::println(
@@ -41,51 +48,42 @@ void print_help()
 struct offline_contract_bundle
 {
     cnetmod::http::router routes;
-    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi;
+    std::shared_ptr<web::openapi_builder> openapi;
 };
 
 [[nodiscard]] auto build_offline_contract_bundle() -> offline_contract_bundle
 {
     offline_contract_bundle bundle;
-    bundle.openapi = std::make_shared<cnetboot::framework::web::openapi_builder>(
-        cnetboot::framework::web::openapi_info{
-            .title = "cnetBoot SaaS API",
-            .version = "1.0.0",
-        });
+    bundle.openapi = std::make_shared<web::openapi_builder>(
+        web::openapi_info{.title = "cnetBoot SaaS API", .version = "1.0.0"});
 
-    auto capsules = std::make_shared<cnetboot::framework::saas::tenant_capsule_store>();
-    auto api_keys = std::make_shared<cnetboot::tenant::api_key_store>();
-    auto workspaces = std::make_shared<cnetboot::framework::saas::workspace_directory>();
-    auto rails = std::make_shared<cnetboot::billing::payment_rail_registry>();
-    auto engine = std::make_shared<cnetboot::billing::billing_engine>(*rails, capsules.get());
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    auto api_keys = std::make_shared<tenant_mod::api_key_store>();
+    auto workspaces = std::make_shared<saas::workspace_directory>();
+    auto rails = std::make_shared<billing_mod::payment_rail_registry>();
+    auto engine = std::make_shared<billing_mod::billing_engine>(*rails, capsules.get());
 
-    cnetboot::tenant::declare_tenant_control_routes(
-        bundle.routes,
-        cnetboot::tenant::tenant_control_context{
-            .capsules = capsules,
-            .api_keys = api_keys,
-            .webhooks = std::make_shared<cnetboot::tenant::webhook_dispatcher>(
-                cnetboot::tenant::webhook_transport{}),
-            .workspaces = workspaces,
-            .jobs = std::make_shared<cnetboot::framework::saas::async_job_runner>(),
-            .openapi = bundle.openapi,
-        });
+    tenant_mod::declare_tenant_control_routes(bundle.routes, {
+        .capsules = capsules,
+        .api_keys = api_keys,
+        .webhooks = std::make_shared<tenant_mod::webhook_dispatcher>(
+            tenant_mod::webhook_transport{}),
+        .workspaces = workspaces,
+        .jobs = std::make_shared<saas::async_job_runner>(),
+        .openapi = bundle.openapi,
+    });
 
-    cnetboot::tenant::declare_oidc_auth_routes(
-        bundle.routes,
-        cnetboot::tenant::oidc_auth_context{
-            .workspaces = workspaces,
-            .openapi = bundle.openapi,
-        });
+    tenant_mod::declare_oidc_auth_routes(bundle.routes, {
+        .workspaces = workspaces,
+        .openapi = bundle.openapi,
+    });
 
-    cnetboot::billing::declare_billing_routes(
-        bundle.routes,
-        cnetboot::billing::billing_route_context{
-            .capsules = capsules,
-            .rails = rails,
-            .engine = engine,
-            .openapi = bundle.openapi,
-        });
+    billing_mod::declare_billing_routes(bundle.routes, {
+        .capsules = capsules,
+        .rails = rails,
+        .engine = engine,
+        .openapi = bundle.openapi,
+    });
 
     return bundle;
 }
@@ -170,9 +168,7 @@ struct parsed_doctor_config
                 while (!inner.empty())
                 {
                     const auto comma = inner.find(',');
-                    const auto item = trim_ascii(comma == std::string_view::npos
-                                                     ? inner
-                                                     : inner.substr(0, comma));
+                    const auto item = trim_ascii(comma == std::string_view::npos ? inner : inner.substr(0, comma));
                     if (!item.empty())
                         yaml_origins.emplace_back(item);
                     if (comma == std::string_view::npos)
@@ -214,32 +210,22 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
     {
         const std::string_view arg{argv[i]};
         if ((arg == "--config" || arg == "-c") && i + 1 < argc)
-        {
             cli.config_file = argv[++i];
-        }
         else if ((arg == "--out" || arg == "-o") && i + 1 < argc)
-        {
             cli.output_dir = argv[++i];
-        }
         else if (arg == "--profile" && i + 1 < argc)
-        {
             cli.profile_override = argv[++i];
-        }
         else if (arg == "--json")
-        {
             cli.json_output = true;
-        }
         else if (arg == "--help" || arg == "-h")
-        {
             cli.command = "--help";
-        }
     }
     return cli;
 }
 
 auto run(std::string configuration_file) -> int
 {
-    auto host = cnetmod::application::application_builder{"cnetboot"}
+    auto host = app::application_builder{"cnetboot"}
                     .configuration_file(std::move(configuration_file))
                     .enable_auto_configuration()
                     .add_module<platform_module>()
@@ -251,16 +237,13 @@ auto run(std::string configuration_file) -> int
                     .build();
     if (!host)
     {
-        logger::critical{"cnetboot: application build failed: {}",
-            host.error().describe()};
+        logger::critical{"cnetboot: application build failed: {}", host.error().describe()};
         return 1;
     }
 
-    const auto served = host->run();
-    if (!served)
+    if (const auto served = host->run(); !served)
     {
-        logger::critical{"cnetboot: application run failed: {}",
-            served.error().message()};
+        logger::critical{"cnetboot: application run failed: {}", served.error().message()};
         return 1;
     }
     return 0;
@@ -269,10 +252,8 @@ auto run(std::string configuration_file) -> int
 auto run_doctor(const cli_invocation& cli) -> int
 {
     auto cfg = inspect_yaml_for_doctor(cli.config_file);
-    const std::string profile_text =
-        cli.profile_override.value_or(cfg.profile);
-    const auto parsed_profile =
-        cnetboot::framework::health::parse_runtime_profile(profile_text);
+    const std::string profile_text = cli.profile_override.value_or(cfg.profile);
+    const auto parsed_profile = health::parse_runtime_profile(profile_text);
     if (!parsed_profile)
     {
         std::println(std::cerr, "cnetboot doctor: {}", parsed_profile.error());
@@ -280,7 +261,7 @@ auto run_doctor(const cli_invocation& cli) -> int
     }
 
     const auto bundle = build_offline_contract_bundle();
-    const auto report = cnetboot::framework::health::run_preflight_checks({
+    const auto report = health::run_preflight_checks({
         .profile = *parsed_profile,
         .jwt_secret = cfg.jwt_secret,
         .cors_allow_origins = cfg.cors_allow_origins,
@@ -292,13 +273,9 @@ auto run_doctor(const cli_invocation& cli) -> int
     });
 
     if (cli.json_output)
-    {
         std::println("{}", cnetmod::json::write_document(report.to_json()).value_or("{}"));
-    }
     else
-    {
         std::print("{}", report.to_text());
-    }
     return report.ok() ? 0 : 1;
 }
 
@@ -315,14 +292,10 @@ auto run_export_artifacts(const cli_invocation& cli) -> int
     }
 
     const auto bundle = build_offline_contract_bundle();
-    const auto openapi_json =
-        cnetmod::json::write_document(bundle.openapi->build_document()).value_or("{}");
-    const auto ts_sdk =
-        cnetboot::framework::web::emit_typescript_sdk(*bundle.openapi);
-    const auto catalog =
-        cnetboot::security::extract_permission_catalog(bundle.routes);
-    const auto rbac_sql =
-        cnetboot::security::render_permission_seed_sql(catalog);
+    const auto openapi_json = cnetmod::json::write_document(bundle.openapi->build_document()).value_or("{}");
+    const auto ts_sdk = web::emit_typescript_sdk(*bundle.openapi);
+    const auto catalog = cnetboot::security::extract_permission_catalog(bundle.routes);
+    const auto rbac_sql = cnetboot::security::render_permission_seed_sql(catalog);
 
     auto write_text = [&](std::string_view filename, std::string_view content) -> bool
     {
@@ -330,8 +303,7 @@ auto run_export_artifacts(const cli_invocation& cli) -> int
         std::ofstream out{target, std::ios::binary | std::ios::trunc};
         if (!out)
         {
-            std::println(std::cerr, "cnetboot export-artifacts: cannot write '{}'",
-                target.string());
+            std::println(std::cerr, "cnetboot export-artifacts: cannot write '{}'", target.string());
             return false;
         }
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
