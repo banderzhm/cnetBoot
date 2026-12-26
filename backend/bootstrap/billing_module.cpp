@@ -3,6 +3,8 @@ module cnetboot.bootstrap.modules;
 import std;
 import cnetmod.application;
 import cnetmod.core.log;
+import cnetmod.coro.cancel;
+import cnetmod.coro.task;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
@@ -14,7 +16,9 @@ import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.outbound_http_client;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -87,6 +91,25 @@ auto billing_module::register_components(app::registration_context& context)
         const auto opts =
             r.get<app::options_monitor<cfg::billing_options>>(
                 cfg::billing_section_name).current();
+        auto http = r.shared<web::outbound_http_client>();
+        billing_mod::gateway_http_transport gateway_transport =
+            [http = std::move(http)](const billing_mod::gateway_http_request& req)
+                -> cnetmod::task<std::expected<billing_mod::gateway_http_response, std::string>>
+            {
+                const auto resp = co_await http->send(web::outbound_http_request{
+                    .method = req.method,
+                    .url = req.url,
+                    .headers = req.headers,
+                    .body = req.body,
+                    .allow_private_network = false,
+                });
+                if (!resp)
+                    co_return std::unexpected{resp.error()};
+                co_return billing_mod::gateway_http_response{
+                    .status_code = resp->status_code,
+                    .body = resp->body,
+                };
+            };
         if (opts->stripe.enabled)
         {
             registry->register_rail(std::make_shared<billing_mod::stripe_payment_rail>(
@@ -95,6 +118,7 @@ auto billing_module::register_components(app::registration_context& context)
                     .webhook_secret = opts->stripe.webhook_secret,
                     .api_base_url = opts->stripe.api_base_url,
                     .tolerance_seconds = opts->stripe.tolerance_seconds,
+                    .transport = gateway_transport,
                 }));
             logger::info{"cnetboot: billing payment rail enabled: stripe"};
         }
@@ -106,6 +130,7 @@ auto billing_module::register_components(app::registration_context& context)
                     .merchant_private_key_pem = opts->alipay.merchant_private_key_pem,
                     .alipay_public_key_pem = opts->alipay.alipay_public_key_pem,
                     .gateway_url = opts->alipay.gateway_url,
+                    .transport = gateway_transport,
                 }));
             logger::info{"cnetboot: billing payment rail enabled: alipay"};
         }
@@ -117,6 +142,7 @@ auto billing_module::register_components(app::registration_context& context)
                     .app_id = opts->wechat_pay.app_id,
                     .api_v3_key = opts->wechat_pay.api_v3_key,
                     .api_base_url = opts->wechat_pay.api_base_url,
+                    .transport = gateway_transport,
                 }));
             logger::info{"cnetboot: billing payment rail enabled: wechat_pay"};
         }
@@ -173,6 +199,26 @@ auto billing_module::compose(app::composition_context& context)
         wiring->durable_billing_store.store(true, std::memory_order_release);
     }
 
+    scheduler_ = di.shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
+    if (scheduler_)
+    {
+        if (auto reg = scheduler_->register_job({
+                .name = "billing-maintenance",
+                .interval = std::chrono::seconds{60},
+                .lock_ttl = std::chrono::seconds{30},
+                .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
+                {
+                    logger::debug{"cnetboot: billing-maintenance sweep executed"};
+                    (void)engine;
+                    co_return {};
+                },
+            });
+            !reg)
+        {
+            return std::unexpected{reg.error()};
+        }
+    }
+
     billing_mod::declare_billing_routes(context.routes, {
         .capsules = std::move(capsules),
         .rails = std::move(rails),
@@ -180,6 +226,31 @@ auto billing_module::compose(app::composition_context& context)
         .openapi = std::move(openapi),
     });
     return {};
+}
+
+auto billing_module::on_started(app::application_runtime& runtime)
+    -> cnetmod::task<std::expected<void, std::error_code>>
+{
+    if (scheduler_)
+    {
+        auto sched = scheduler_;
+        auto& exec = runtime.executor();
+        (void)runtime.spawn_managed(
+            "cnetboot-billing-maintenance",
+            [sched, &exec](cnetmod::cancel_token& token)
+                -> cnetmod::task<std::expected<void, std::error_code>>
+            {
+                while (!token.is_cancelled())
+                {
+                    if (!co_await exec.sleep(std::chrono::seconds{60}, token))
+                        break;
+                    if (const auto run = co_await sched->run_once("billing-maintenance"); !run)
+                        logger::warn{"cnetboot: billing-maintenance error: {}", run.error()};
+                }
+                co_return std::expected<void, std::error_code>{};
+            });
+    }
+    co_return std::expected<void, std::error_code>{};
 }
 
 } // namespace cnetboot::bootstrap

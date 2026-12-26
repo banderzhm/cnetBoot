@@ -133,7 +133,9 @@ auto outbox_relay::poll_once(std::int64_t now_ms)
     outbox_relay_report report{.fetched = fetched->size()};
     for (const auto& ev : *fetched)
     {
-        const auto handler_it = handlers_.find(ev.event_type);
+        auto handler_it = handlers_.find(ev.event_type);
+        if (handler_it == handlers_.end())
+            handler_it = handlers_.find("*");
         std::expected<void, std::string> delivered{
             std::unexpect, std::format("no handler registered for event_type '{}'", ev.event_type)};
         if (handler_it != handlers_.end())

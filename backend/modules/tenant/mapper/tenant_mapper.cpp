@@ -47,4 +47,31 @@ auto tenant_mapper::save_invite(const saas_workspace_invite_record& row)
     co_return {};
 }
 
+auto tenant_mapper::list_api_keys()
+    -> cnetmod::task<std::expected<std::vector<saas_api_key_record>, std::string>>
+{
+    auto res = co_await api_keys_.list();
+    if (!res.ok())
+        co_return std::unexpected{res.error_msg};
+    co_return std::move(res.data);
+}
+
+auto tenant_mapper::list_webhooks()
+    -> cnetmod::task<std::expected<std::vector<saas_webhook_record>, std::string>>
+{
+    auto res = co_await webhooks_.list();
+    if (!res.ok())
+        co_return std::unexpected{res.error_msg};
+    co_return std::move(res.data);
+}
+
+auto tenant_mapper::list_invites()
+    -> cnetmod::task<std::expected<std::vector<saas_workspace_invite_record>, std::string>>
+{
+    auto res = co_await invites_.list();
+    if (!res.ok())
+        co_return std::unexpected{res.error_msg};
+    co_return std::move(res.data);
+}
+
 } // namespace cnetboot::tenant

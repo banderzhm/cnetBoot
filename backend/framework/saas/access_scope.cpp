@@ -165,4 +165,12 @@ auto workspace_directory::accept_invite(std::string_view token, std::uint64_t us
     return membership;
 }
 
+void workspace_directory::hydrate_invite(workspace_invite invite)
+{
+    if (invite.token.empty())
+        return;
+    std::unique_lock lock{mutex_};
+    invites_[invite.token] = std::move(invite);
+}
+
 } // namespace cnetboot::framework::saas

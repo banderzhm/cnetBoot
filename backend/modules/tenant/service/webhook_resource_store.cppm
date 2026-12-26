@@ -97,6 +97,12 @@ public:
         co_return true;
     }
 
+    void hydrate(saas_webhook_record entity)
+    {
+        std::unique_lock lock{mutex_};
+        rows_[entity.subscription_id] = std::move(entity);
+    }
+
 private:
     std::shared_ptr<tenant_mapper> mapper_;
     mutable std::shared_mutex mutex_;

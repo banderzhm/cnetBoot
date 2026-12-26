@@ -106,6 +106,23 @@ auto api_key_store::revoke(const tenant_scope& scope, std::string_view key_id) -
     return true;
 }
 
+void api_key_store::hydrate(api_key_record record)
+{
+    std::unique_lock lock{mutex_};
+    hash_to_id_[record.key_hash] = record.key_id;
+    by_id_[record.key_id] = std::move(record);
+}
+
+auto api_key_store::find_by_id(std::string_view key_id) const
+    -> std::optional<api_key_record>
+{
+    std::shared_lock lock{mutex_};
+    const auto it = by_id_.find(key_id);
+    if (it == by_id_.end())
+        return std::nullopt;
+    return it->second;
+}
+
 auto sign_webhook_payload(std::string_view secret, std::int64_t timestamp_sec,
     std::string_view payload) -> std::string
 {
@@ -129,7 +146,21 @@ void webhook_dispatcher::register_subscription(const tenant_scope& scope,
     webhook_subscription subscription)
 {
     subscription.tenant_id = std::string{scope.tenant_id()};
+    hydrate(std::move(subscription));
+}
+
+void webhook_dispatcher::hydrate(webhook_subscription subscription)
+{
     std::unique_lock lock{mutex_};
+    for (auto& existing : subscriptions_)
+    {
+        if (!subscription.subscription_id.empty() &&
+            existing.subscription_id == subscription.subscription_id)
+        {
+            existing = std::move(subscription);
+            return;
+        }
+    }
     subscriptions_.push_back(std::move(subscription));
 }
 

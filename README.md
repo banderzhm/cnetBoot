@@ -2,34 +2,51 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-cnetBoot is a reusable C++23 backend starter built on cnetmod. It provides a focused
-application foundation:
+cnetBoot is a reusable C++23 multi-tenant SaaS backend platform built on cnetmod. It provides a
+self-verifying, single-binary application foundation:
 
-- RBAC for users, roles, permissions, departments, and data scopes;
+- RBAC for users, roles, permissions, departments, and dual-axis pyramid data scopes;
 - JWT and Redis sessions with login, refresh, revocation, idle renewal, and brute-force protection;
-- audit logging, a stable error contract, pagination, rate limiting, and SSE;
-- explicitly enabled multi-provider, multi-model, multi-key AI integration;
-- provider-neutral multi-turn chat with application-defined categories and reference context.
+- multi-tenant control plane (tenant capsules, API keys, AES-256-GCM secret vault, signed webhooks,
+  OIDC/SSO, compliance export/suspension, and local/S3 object storage);
+- integer-only double-entry billing engine with Stripe, Alipay, and WeChat Pay v3 payment rails;
+- unified SSRF-guarded outbound HTTP client, transactional outbox relay, distributed scheduler,
+  and graceful SIGTERM draining;
+- explicitly enabled multi-provider, multi-model, multi-key AI integration with transparent gas metering;
+- provider-neutral multi-turn chat, OpenAPI 3.1 reflection, and offline TypeScript SDK emission.
 
 The repository intentionally contains no industry-specific algorithms, workflows, entities,
 prompts, or vocabulary. Applications add their own bounded contexts under
-`backend/modules/<business>/` without coupling them back into `system`, `ai`, or `chat`.
+`backend/modules/<business>/` without coupling them back into core modules.
 
 ## Repository layout
 
 ```text
 backend/
-  bootstrap/        Application modules and the single composition root
-  framework/        Errors, configuration, security, audit, and web infrastructure
+  bootstrap/        Application modules, single composition root, and CLI subcommands
+  framework/        Errors, config, security, audit, outbox, storage, outbound HTTP, web engine
   modules/
     system/         RBAC and identity use cases
-    ai/             Model catalog, provider selection, and cnetmod model adapters
+    ai/             Model catalog, provider selection, and metered LLM service
     chat/           Generic conversations and messages
-  migrations/       MySQL migrations
-  testing/          Contract, architecture, and component tests
+    tenant/         Multi-tenant control plane, API keys, webhooks, OIDC/SSO
+    billing/        Subscriptions, invoices, refunds, ledger, and payment rails
+  migrations/       MySQL migrations (V001-V010)
+  testing/          Contract, architecture gate, and component tests
 3rdparty/
   cnetmod/          Pinned cnetmod Git submodule
-script/             Windows and WSL dependency/backend build entry points
+script/             Windows/WSL build scripts and prod_smoke_restart.sh certification
+```
+
+## Single-binary CLI & Docker production stack
+
+```bash
+cnetboot_server serve --config backend/config/application.yaml
+cnetboot_server doctor --config backend/config/application.yaml --profile prod_durable --json
+cnetboot_server export-artifacts --out ./dist-artifacts
+
+# Full MySQL + Redis + MinIO + cnetBoot stack + restart smoke certification:
+./script/prod_smoke_restart.sh
 ```
 
 Business modules use peer Spring-style layers: `controller/`, `dto/`, `service/`, `domain/`,

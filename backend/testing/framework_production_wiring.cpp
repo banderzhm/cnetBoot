@@ -15,6 +15,7 @@ import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
+import cnetboot.framework.outbox;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.tenant_lifecycle;
@@ -32,6 +33,7 @@ import cnetboot.framework.tenant;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.outbound_http_client;
 import cnetboot.framework.web.query;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
@@ -1590,6 +1592,91 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
     std::filesystem::remove_all(storage_dir, tmp_ec);
 }
 
+void check_outbound_http_and_lifecycle(checklist& expect)
+{
+    // 1. SSRF URL guard blocks loopback, RFC1918, cloud metadata, IPv6 loopback, non-HTTP schemes
+    expect.check(!web::validate_outbound_url("http://127.0.0.1:8080/hook") &&
+            !web::validate_outbound_url("http://169.254.169.254/latest/meta-data/") &&
+            !web::validate_outbound_url("http://10.0.0.5/internal") &&
+            !web::validate_outbound_url("http://localhost:9000/bucket") &&
+            !web::validate_outbound_url("http://[::1]/admin") &&
+            !web::validate_outbound_url("file:///etc/passwd") &&
+            web::validate_outbound_url("https://api.stripe.com/v1/checkout/sessions").has_value() &&
+            web::validate_outbound_url("http://127.0.0.1:9000/cnetboot", true).has_value(),
+        "outbound_http_client enforces SSRF private-network guard with explicit opt-in for S3");
+
+    // 2. Retry on 503 + automatic W3C traceparent propagation
+    int attempts = 0;
+    std::string seen_traceparent;
+    web::outbound_http_client http{
+        nullptr,
+        {.default_max_retries = 2},
+        [&attempts, &seen_traceparent](const web::outbound_http_request& req)
+            -> cnetmod::task<std::expected<web::outbound_http_response, std::string>>
+        {
+            ++attempts;
+            if (const auto it = req.headers.find("traceparent"); it != req.headers.end())
+                seen_traceparent = it->second;
+            if (attempts == 1)
+                co_return web::outbound_http_response{.status_code = 503, .body = "busy"};
+            co_return web::outbound_http_response{.status_code = 200, .body = "ok"};
+        },
+    };
+    const auto resp = cnetmod::sync_wait(http.send({
+        .method = "POST",
+        .url = "https://hooks.example.com/events",
+        .body = "{\"ok\":true}",
+        .traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    }));
+    expect.check(resp.has_value() && resp->status_code == 200 && attempts == 2 &&
+            seen_traceparent == "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "outbound_http_client retries transient 5xx and propagates W3C traceparent");
+
+    // 3. Outbox wildcard '*' relay handler dispatches arbitrary domain events
+    auto store = std::make_shared<cnetboot::framework::outbox::in_memory_outbox_store>();
+    cnetboot::framework::outbox::outbox_relay relay{store};
+    std::string relayed_event;
+    relay.register_handler("*",
+        [&relayed_event](const cnetboot::framework::outbox::outbox_event& ev)
+            -> cnetmod::task<std::expected<void, std::string>>
+        {
+            relayed_event = ev.event_type;
+            co_return {};
+        });
+    (void)cnetmod::sync_wait(store->append({
+        .tenant_id = "acme",
+        .aggregate_type = "billing",
+        .aggregate_id = "inv-1",
+        .event_type = "billing.invoice.paid",
+        .payload_json = "{}",
+        .next_attempt_at_ms = 1,
+    }));
+    const auto rep = cnetmod::sync_wait(relay.poll_once(100));
+    expect.check(rep.has_value() && rep->dispatched == 1 &&
+            relayed_event == "billing.invoice.paid",
+        "outbox_relay wildcard '*' handler dispatches domain events");
+
+    // 4. Cold-start hydration restores API keys & workspace invites across simulated restarts
+    tenant::api_key_store keys_before;
+    saas::tenant_capsule_store caps;
+    caps.put({.tenant_id = "acme", .plan = "pro"});
+    const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, "acme");
+    const auto issued = keys_before.issue(scope, "ci-bot", {"saas:read"});
+
+    tenant::api_key_store keys_after_restart;
+    keys_after_restart.hydrate(issued.record);
+    const auto authed = keys_after_restart.authenticate(issued.plaintext);
+
+    saas::workspace_directory ws_before;
+    const auto inv = ws_before.create_invite(scope, "alice@acme.test", "admin", 7, 60'000, 1000);
+    saas::workspace_directory ws_after_restart;
+    ws_after_restart.hydrate_invite(inv);
+    const auto accepted = ws_after_restart.accept_invite(inv.token, 42, 2000);
+    expect.check(authed.has_value() && authed->tenant_id == "acme" &&
+            accepted.has_value() && accepted->role == "admin" && accepted->dept_id == 7,
+        "tenant API keys and workspace invites survive cold-start hydration across restarts");
+}
+
 } // namespace
 
 auto main() -> int
@@ -1605,5 +1692,6 @@ auto main() -> int
     check_preflight_bit_contracts(expect);
     check_commercial_loop_e2e(expect);
     check_tenant_dogfooding_webhook_and_lifecycle(expect);
+    check_outbound_http_and_lifecycle(expect);
     return expect.report();
 }

@@ -31,6 +31,7 @@ import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.outbound_http_client;
 import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
 import cnetboot.framework.web.trace_debug;
@@ -203,6 +204,10 @@ auto platform_module::register_components(app::registration_context& context)
     });
     di.singleton<health::readiness_aggregator>([](app::component_resolver&) {
         return std::make_shared<health::readiness_aggregator>();
+    });
+    di.singleton<web::outbound_http_client>([](app::component_resolver& r) {
+        auto& exec = r.get<app::execution_context>();
+        return std::make_shared<web::outbound_http_client>(&exec.control_event_loop());
     });
     return {};
 }

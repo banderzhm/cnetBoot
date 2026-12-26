@@ -86,6 +86,7 @@ cnetboot_module(framework_web
         web/validation.cpp
         web/openapi.cpp
         web/ts_sdk_emitter.cpp
+        web/outbound_http_client.cpp
         tenant/tenant_context.cpp
         health/readiness_probe.cpp
     MODULES
@@ -100,6 +101,7 @@ cnetboot_module(framework_web
         web/schema_reflect.cppm
         web/openapi.cppm
         web/ts_sdk_emitter.cppm
+        web/outbound_http_client.cppm
         web/api_router.cppm
         web/resource_firewall.cppm
         web/resource_engine.cppm

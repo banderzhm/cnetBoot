@@ -22,6 +22,7 @@ import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.response;
 import cnetboot.tenant.domain.records;
 import cnetboot.tenant.dto;
+import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.tenant.service.webhook_resource_store;
 
@@ -95,13 +96,33 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:apikey:create",
                 .success_status = 201,
             },
-            [keys = context.api_keys](const saas::tenant_scope& scope,
+            [keys = context.api_keys, mapper = context.mapper](const saas::tenant_scope& scope,
                 const dto::create_api_key_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_api_key_response>>
             {
                 const auto issued = keys->issue(scope, *body.name,
                     body.scopes.value_or(std::vector<std::string>{"*"}),
                     body.ttlMs.value_or(0));
+                if (mapper)
+                {
+                    std::vector<std::string> scope_vec(
+                        issued.record.scopes.begin(), issued.record.scopes.end());
+                    (void)co_await mapper->save_api_key(saas_api_key_record{
+                        .key_id = issued.record.key_id,
+                        .tenant_id = issued.record.tenant_id,
+                        .name = issued.record.name,
+                        .prefix = issued.record.prefix,
+                        .key_hash = issued.record.key_hash,
+                        .scopes_json = cnetmod::json::to_document(scope_vec)
+                            .and_then([](const auto& d) {
+                                return cnetmod::json::write_document(d);
+                            })
+                            .value_or("[\"*\"]"),
+                        .expires_at_ms = issued.record.expires_at_ms,
+                        .revoked = issued.record.revoked ? 1 : 0,
+                        .created_at_ms = issued.record.created_at_ms,
+                    });
+                }
                 co_return dto::create_api_key_response{
                     .keyId = issued.record.key_id,
                     .prefix = issued.record.prefix,
@@ -116,13 +137,36 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .tag = "saas",
                 .permission = "saas:apikey:delete",
             },
-            [keys = context.api_keys](const saas::tenant_scope& scope,
+            [keys = context.api_keys, mapper = context.mapper](const saas::tenant_scope& scope,
                 const cnetmod::http::request_context& req)
                 -> cnetmod::task<web::typed_api_result<dto::revoke_api_key_response>>
             {
                 const auto id = req.param("id");
                 if (id.empty() || !keys->revoke(scope, id))
                     co_return std::unexpected{error_code::request_not_found};
+                if (mapper)
+                {
+                    if (const auto rec = keys->find_by_id(id))
+                    {
+                        std::vector<std::string> scope_vec(
+                            rec->scopes.begin(), rec->scopes.end());
+                        (void)co_await mapper->save_api_key(saas_api_key_record{
+                            .key_id = rec->key_id,
+                            .tenant_id = rec->tenant_id,
+                            .name = rec->name,
+                            .prefix = rec->prefix,
+                            .key_hash = rec->key_hash,
+                            .scopes_json = cnetmod::json::to_document(scope_vec)
+                                .and_then([](const auto& d) {
+                                    return cnetmod::json::write_document(d);
+                                })
+                                .value_or("[\"*\"]"),
+                            .expires_at_ms = rec->expires_at_ms,
+                            .revoked = 1,
+                            .created_at_ms = rec->created_at_ms,
+                        });
+                    }
+                }
                 co_return dto::revoke_api_key_response{.revoked = true};
             });
     }
@@ -207,13 +251,26 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:workspace:invite",
                 .success_status = 201,
             },
-            [workspaces = context.workspaces](const saas::tenant_scope& scope,
+            [workspaces = context.workspaces, mapper = context.mapper](const saas::tenant_scope& scope,
                 const dto::create_invite_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_invite_response>>
             {
                 const auto invite = workspaces->create_invite(scope, *body.email,
                     body.role.value_or("member"), body.deptId.value_or(0),
                     body.ttlMs.value_or(86'400'000));
+                if (mapper)
+                {
+                    (void)co_await mapper->save_invite(saas_workspace_invite_record{
+                        .token = invite.token,
+                        .tenant_id = invite.tenant_id,
+                        .email = invite.email,
+                        .role = invite.role,
+                        .dept_id = invite.dept_id,
+                        .expires_at_ms = invite.expires_at_ms,
+                        .accepted = invite.accepted ? 1 : 0,
+                        .created_at = cnetboot::framework::now_ms(),
+                    });
+                }
                 co_return dto::create_invite_response{
                     .token = invite.token,
                     .tenantId = invite.tenant_id,

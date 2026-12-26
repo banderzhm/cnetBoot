@@ -108,6 +108,8 @@ public:
         std::int64_t now_ms = 0)
         -> std::expected<workspace_membership, cnetboot::framework::error::error_code>;
 
+    void hydrate_invite(workspace_invite invite);
+
 private:
     mutable std::shared_mutex mutex_;
     std::map<std::pair<std::uint64_t, std::string>, workspace_membership, std::less<>> memberships_;

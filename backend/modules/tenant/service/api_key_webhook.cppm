@@ -49,6 +49,11 @@ public:
 
     auto revoke(const tenant_scope& scope, std::string_view key_id) -> bool;
 
+    void hydrate(api_key_record record);
+
+    [[nodiscard]] auto find_by_id(std::string_view key_id) const
+        -> std::optional<api_key_record>;
+
 private:
     mutable std::shared_mutex mutex_;
     std::map<std::string, api_key_record, std::less<>> by_id_;
@@ -100,6 +105,8 @@ public:
 
     void register_subscription(const tenant_scope& scope,
         webhook_subscription subscription);
+
+    void hydrate(webhook_subscription subscription);
 
     [[nodiscard]] auto dispatch(const tenant_scope& scope,
         std::string_view event_type, std::string payload)

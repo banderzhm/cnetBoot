@@ -9,6 +9,7 @@ import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.web.openapi;
+import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.tenant.service.webhook_resource_store;
 
@@ -25,6 +26,7 @@ struct tenant_control_context
     std::shared_ptr<cnetboot::framework::storage::object_storage> storage;
     std::shared_ptr<cnetboot::framework::saas::workspace_directory> workspaces;
     std::shared_ptr<cnetboot::framework::saas::async_job_runner> jobs;
+    std::shared_ptr<tenant_mapper> mapper;
     std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi;
 };
 

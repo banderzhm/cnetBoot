@@ -27,6 +27,15 @@ public:
     [[nodiscard]] auto save_invite(const saas_workspace_invite_record& row)
         -> cnetmod::task<std::expected<void, std::string>>;
 
+    [[nodiscard]] auto list_api_keys()
+        -> cnetmod::task<std::expected<std::vector<saas_api_key_record>, std::string>>;
+
+    [[nodiscard]] auto list_webhooks()
+        -> cnetmod::task<std::expected<std::vector<saas_webhook_record>, std::string>>;
+
+    [[nodiscard]] auto list_invites()
+        -> cnetmod::task<std::expected<std::vector<saas_workspace_invite_record>, std::string>>;
+
 private:
     cnetmod::application::managed_repository<saas_api_key_record> api_keys_;
     cnetmod::application::managed_repository<saas_webhook_record> webhooks_;
