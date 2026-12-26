@@ -69,6 +69,7 @@ public:
 private:
     struct pool_registry;
 
+    std::uint64_t instance_id_{0};
     cnetmod::io_context* fallback_io_{nullptr};
     outbound_http_options options_;
     outbound_http_override override_transport_;
