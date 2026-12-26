@@ -13,6 +13,7 @@ import cnetboot.ai.service.llm_service;
 import cnetboot.ai.service.metered_llm_service;
 import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.crypto;
+import cnetboot.framework.db.transient_retry;
 import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.mq.message_queue;
@@ -1715,6 +1716,30 @@ void check_outbound_http_and_lifecycle(checklist& expect)
             second_try && *second_try == 1 && consumed_event == "billing.invoice.paid" &&
             mem_q.pending_count("events") == 0,
         "MQ config validators and publish/consume/requeue-on-failure operate cleanly");
+
+    // 6. MySQL / PostgreSQL transient jitter retry helper (retries 2006/1213/40001; fails fast on 1062)
+    namespace db = cnetboot::framework::db;
+    int transient_attempts = 0;
+    const auto recovered = cnetmod::sync_wait(db::retry_idempotent_db(
+        [&transient_attempts]() -> cnetmod::task<std::expected<int, std::string>> {
+            ++transient_attempts;
+            if (transient_attempts == 1)
+                co_return std::unexpected{"MySQL error 2006: MySQL server has gone away"};
+            co_return 42;
+        }));
+    int non_transient_attempts = 0;
+    const auto failed_fast = cnetmod::sync_wait(db::retry_idempotent_db(
+        [&non_transient_attempts]() -> cnetmod::task<std::expected<int, std::string>> {
+            ++non_transient_attempts;
+            co_return std::unexpected{"MySQL error 1062: Duplicate entry"};
+        }));
+    expect.check(db::is_transient_db_error("MySQL 2013 Lost connection during query") &&
+            db::is_transient_db_error("SQLSTATE 40001 serialization failure") &&
+            db::is_transient_db_error("SQLSTATE 57P01 admin shutdown") &&
+            !db::is_transient_db_error("1062 Duplicate entry") &&
+            recovered.has_value() && *recovered == 42 && transient_attempts == 2 &&
+            !failed_fast && non_transient_attempts == 1,
+        "retry_idempotent_db retries MySQL/PG transient jitter and fails fast on constraint errors");
 }
 
 } // namespace

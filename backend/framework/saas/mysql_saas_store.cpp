@@ -6,6 +6,7 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.orm;
+import cnetboot.framework.db.transient_retry;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
@@ -59,31 +60,35 @@ mysql_tenant_capsule_sync::mysql_tenant_capsule_sync(
 auto mysql_tenant_capsule_sync::sync_once()
     -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
-    cnetmod::orm::query_wrapper<tenant_capsule_record> query;
-    query.eq(&tenant_capsule_record::status, std::string{"active"});
-    const auto rows = co_await capsules_.list(query);
-    if (!rows.ok())
-        co_return std::unexpected{rows.error_msg};
+    co_return co_await cnetboot::framework::db::retry_idempotent_db(
+        [this]() -> cnetmod::task<std::expected<std::size_t, std::string>>
+        {
+            cnetmod::orm::query_wrapper<tenant_capsule_record> query;
+            query.eq(&tenant_capsule_record::status, std::string{"active"});
+            const auto rows = co_await capsules_.list(query);
+            if (!rows.ok())
+                co_return std::unexpected{rows.error_msg};
 
-    for (const auto& row : rows.data)
-    {
-        tenant_capsule cap{
-            .tenant_id = row.tenant_id,
-            .plan = row.plan,
-            .version = static_cast<std::uint64_t>(row.version),
-            .allowed_models = parse_string_array(row.allowed_models_json),
-            .allow_thinking = row.allow_thinking != 0,
-            .allow_fast_mode = row.allow_fast_mode != 0,
-            .max_thinking_budget = row.max_thinking_budget,
-            .max_concurrent_streams = static_cast<std::uint32_t>(row.max_concurrent_streams),
-            .gas_exempt = row.gas_exempt != 0,
-            .byok_provider = row.byok_provider,
-        };
-        for (auto& feat : parse_string_array(row.features_json))
-            cap.features.insert(std::move(feat));
-        store_->put(std::move(cap));
-    }
-    co_return rows.data.size();
+            for (const auto& row : rows.data)
+            {
+                tenant_capsule cap{
+                    .tenant_id = row.tenant_id,
+                    .plan = row.plan,
+                    .version = static_cast<std::uint64_t>(row.version),
+                    .allowed_models = parse_string_array(row.allowed_models_json),
+                    .allow_thinking = row.allow_thinking != 0,
+                    .allow_fast_mode = row.allow_fast_mode != 0,
+                    .max_thinking_budget = row.max_thinking_budget,
+                    .max_concurrent_streams = static_cast<std::uint32_t>(row.max_concurrent_streams),
+                    .gas_exempt = row.gas_exempt != 0,
+                    .byok_provider = row.byok_provider,
+                };
+                for (auto& feat : parse_string_array(row.features_json))
+                    cap.features.insert(std::move(feat));
+                store_->put(std::move(cap));
+            }
+            co_return rows.data.size();
+        });
 }
 
 auto mysql_tenant_capsule_sync::save(const tenant_capsule& cap)

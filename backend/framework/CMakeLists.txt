@@ -19,6 +19,7 @@ cnetboot_module(framework_core
         saas/realtime_hub.cpp
         storage/object_storage.cpp
     MODULES
+        db/transient_retry.cppm
         error/error_code.cppm
         crypto.cppm
         encoding.cppm
