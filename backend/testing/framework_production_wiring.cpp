@@ -11,6 +11,7 @@ import cnetmod.protocol.http.middleware;
 import cnetboot.ai.domain.llm_contract;
 import cnetboot.ai.service.llm_service;
 import cnetboot.ai.service.metered_llm_service;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
@@ -1560,6 +1561,32 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
             clamped.page_size == cnetboot::framework::pagination::max_page_size &&
             clamped.offset() <= cnetboot::framework::pagination::max_page_offset,
         "per-endpoint page_bounds & strict_pagination protect DB from oversized/deep-offset queries");
+
+    // 5. Fail-closed config validators for storage (S3), OIDC, and billing rails
+    namespace cfg = cnetboot::framework::config;
+    const auto s3_missing = cfg::validate_storage_options({.backend = "s3"});
+    const auto s3_valid = cfg::validate_storage_options({
+        .backend = "s3",
+        .s3_endpoint = "http://minio:9000",
+        .s3_bucket = "cnetboot",
+        .s3_access_key_id = "ak",
+        .s3_secret_access_key = "sk",
+    });
+    const auto wechat_bad_key = cfg::validate_billing_options({
+        .wechat_pay = {.enabled = true, .mch_id = "m1", .app_id = "a1", .api_v3_key = "short"},
+    });
+    const auto stripe_valid = cfg::validate_billing_options({
+        .stripe = {.enabled = true, .api_key = "sk_live", .webhook_secret = "whsec_live"},
+    });
+    const auto oidc_dup = cfg::validate_oidc_options({
+        .providers = {
+            {.name = "feishu", .authorize_url = "https://a", .client_id = "c", .redirect_uri = "https://r"},
+            {.name = "feishu", .authorize_url = "https://b", .client_id = "c", .redirect_uri = "https://r"},
+        },
+    });
+    expect.check(!s3_missing && s3_valid.has_value() &&
+            !wechat_bad_key && stripe_valid.has_value() && !oidc_dup,
+        "storage/billing/oidc YAML validators enforce fail-closed production invariants");
     std::filesystem::remove_all(storage_dir, tmp_ec);
 }
 

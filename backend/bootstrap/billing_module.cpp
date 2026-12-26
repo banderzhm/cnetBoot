@@ -2,12 +2,15 @@ module cnetboot.bootstrap.modules;
 
 import std;
 import cnetmod.application;
+import cnetmod.core.log;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
 import cnetboot.billing.mapper;
 import cnetboot.billing.service.payment_rail;
+import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
@@ -53,6 +56,13 @@ void register_default_plans(billing_mod::billing_engine& engine)
 
 auto billing_module::name() const -> std::string_view { return "billing"; }
 
+void billing_module::configure_options(app::options_registry& options)
+{
+    namespace cfg = cnetboot::framework::config;
+    options.section<cfg::billing_options>(std::string{cfg::billing_section_name})
+        .validate(cfg::validate_billing_options);
+}
+
 auto billing_module::register_components(app::registration_context& context)
     -> std::expected<void, std::string>
 {
@@ -71,8 +81,46 @@ auto billing_module::register_components(app::registration_context& context)
             owned_repository<billing_mod::billing_journal_record>(r));
     });
 
-    di.singleton<billing_mod::payment_rail_registry>([](app::component_resolver&) {
-        return std::make_shared<billing_mod::payment_rail_registry>();
+    di.singleton<billing_mod::payment_rail_registry>([](app::component_resolver& r) {
+        namespace cfg = cnetboot::framework::config;
+        auto registry = std::make_shared<billing_mod::payment_rail_registry>();
+        const auto opts =
+            r.get<app::options_monitor<cfg::billing_options>>(
+                cfg::billing_section_name).current();
+        if (opts->stripe.enabled)
+        {
+            registry->register_rail(std::make_shared<billing_mod::stripe_payment_rail>(
+                billing_mod::stripe_rail_config{
+                    .api_key = opts->stripe.api_key,
+                    .webhook_secret = opts->stripe.webhook_secret,
+                    .api_base_url = opts->stripe.api_base_url,
+                    .tolerance_seconds = opts->stripe.tolerance_seconds,
+                }));
+            logger::info{"cnetboot: billing payment rail enabled: stripe"};
+        }
+        if (opts->alipay.enabled)
+        {
+            registry->register_rail(std::make_shared<billing_mod::alipay_payment_rail>(
+                billing_mod::alipay_rail_config{
+                    .app_id = opts->alipay.app_id,
+                    .merchant_private_key_pem = opts->alipay.merchant_private_key_pem,
+                    .alipay_public_key_pem = opts->alipay.alipay_public_key_pem,
+                    .gateway_url = opts->alipay.gateway_url,
+                }));
+            logger::info{"cnetboot: billing payment rail enabled: alipay"};
+        }
+        if (opts->wechat_pay.enabled)
+        {
+            registry->register_rail(std::make_shared<billing_mod::wechat_pay_v3_rail>(
+                billing_mod::wechat_pay_v3_config{
+                    .mch_id = opts->wechat_pay.mch_id,
+                    .app_id = opts->wechat_pay.app_id,
+                    .api_v3_key = opts->wechat_pay.api_v3_key,
+                    .api_base_url = opts->wechat_pay.api_base_url,
+                }));
+            logger::info{"cnetboot: billing payment rail enabled: wechat_pay"};
+        }
+        return registry;
     });
 
     di.singleton<billing_mod::billing_engine>([](app::component_resolver& r) {

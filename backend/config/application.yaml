@@ -137,3 +137,39 @@ identity:
   # In-process authorization snapshot TTL. Zero disables the cache. Session revocation is
   # checked on every request; account and role changes propagate within this TTL.
   principal_cache_seconds: 30
+
+# Object storage settings owned by tenant_module ('local' or 's3' for MinIO/AWS S3/R2).
+storage:
+  backend: local
+  local_root: data/storage
+  s3_endpoint: ${CNETBOOT_S3_ENDPOINT}
+  s3_region: us-east-1
+  s3_bucket: ${CNETBOOT_S3_BUCKET}
+  s3_access_key_id: ${CNETBOOT_S3_ACCESS_KEY}
+  s3_secret_access_key: ${CNETBOOT_S3_SECRET_KEY}
+  s3_path_style: true
+
+# Enterprise OIDC/SSO providers owned by tenant_module (add entries to enable SSO).
+oidc:
+  providers: []
+
+# Payment rails owned by billing_module (flip enabled: true and inject secrets via env).
+billing:
+  stripe:
+    enabled: false
+    api_key: ${CNETBOOT_STRIPE_API_KEY}
+    webhook_secret: ${CNETBOOT_STRIPE_WEBHOOK_SECRET}
+    api_base_url: https://api.stripe.com/v1
+    tolerance_seconds: 300
+  alipay:
+    enabled: false
+    app_id: ${CNETBOOT_ALIPAY_APP_ID}
+    merchant_private_key_pem: ${CNETBOOT_ALIPAY_PRIVATE_KEY}
+    alipay_public_key_pem: ${CNETBOOT_ALIPAY_PUBLIC_KEY}
+    gateway_url: https://openapi.alipay.com/gateway.do
+  wechat_pay:
+    enabled: false
+    mch_id: ${CNETBOOT_WECHAT_MCH_ID}
+    app_id: ${CNETBOOT_WECHAT_APP_ID}
+    api_v3_key: ${CNETBOOT_WECHAT_API_V3_KEY}
+    api_base_url: https://api.mch.weixin.qq.com/v3

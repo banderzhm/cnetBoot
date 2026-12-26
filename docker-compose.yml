@@ -41,9 +41,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_started
     environment:
+      CNETBOOT_PROFILE: ${CNETBOOT_PROFILE:-dev_memory}
       CNETBOOT_JWT_SECRET: ${CNETBOOT_JWT_SECRET:-replace-with-32-byte-production-secret}
+      CNETBOOT_VAULT_KEY: ${CNETBOOT_VAULT_KEY:-replace-with-32-byte-vault-master-key}
       CNETBOOT_DATABASE_PASSWORD: ${CNETBOOT_DATABASE_PASSWORD:-cnetboot_dev_password}
+      CNETBOOT_S3_ENDPOINT: ${CNETBOOT_S3_ENDPOINT:-http://minio:9000}
+      CNETBOOT_S3_BUCKET: ${CNETBOOT_S3_BUCKET:-cnetboot}
+      CNETBOOT_S3_ACCESS_KEY: ${CNETBOOT_S3_ACCESS_KEY:-cnetboot}
+      CNETBOOT_S3_SECRET_KEY: ${CNETBOOT_S3_SECRET_KEY:-cnetboot_minio_secret}
     ports:
       - "8080:8080"
       - "8081:8081"

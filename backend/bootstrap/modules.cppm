@@ -117,6 +117,7 @@ class tenant_module final : public cnetmod::application::application_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
+    void configure_options(cnetmod::application::options_registry& options) override;
     [[nodiscard]] auto register_components(
         cnetmod::application::registration_context& context)
         -> std::expected<void, std::string> override;
@@ -134,6 +135,7 @@ class billing_module final : public cnetmod::application::application_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
+    void configure_options(cnetmod::application::options_registry& options) override;
     [[nodiscard]] auto register_components(
         cnetmod::application::registration_context& context)
         -> std::expected<void, std::string> override;

@@ -59,6 +59,7 @@ cnetboot_module(framework_infra
         audit/audit_record.cppm
         audit/mysql_audit_log.cppm
         config/llm_settings.cppm
+        config/saas_settings.cppm
         concurrency/distributed_lock.cppm
         feature_flags/mysql_feature_flag_loader.cppm
         migration/mysql_migration_executor.cppm

@@ -6,6 +6,7 @@ import cnetmod.core.log;
 import cnetmod.coro.cancel;
 import cnetmod.coro.task;
 import cnetmod.protocol.redis;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.outbox;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
@@ -20,6 +21,7 @@ import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.storage.s3_object_storage;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.openapi;
 import cnetboot.tenant.controller.api_key_auth_middleware;
@@ -42,6 +44,15 @@ namespace tenant_mod = cnetboot::tenant;
 } // namespace
 
 auto tenant_module::name() const -> std::string_view { return "tenant"; }
+
+void tenant_module::configure_options(app::options_registry& options)
+{
+    namespace cfg = cnetboot::framework::config;
+    options.section<cfg::storage_options>(std::string{cfg::storage_section_name})
+        .validate(cfg::validate_storage_options);
+    options.section<cfg::oidc_options>(std::string{cfg::oidc_section_name})
+        .validate(cfg::validate_oidc_options);
+}
 
 auto tenant_module::register_components(app::registration_context& context)
     -> std::expected<void, std::string>
@@ -146,11 +157,32 @@ auto tenant_module::register_components(app::registration_context& context)
     });
 
     di.singleton<cnetboot::framework::storage::object_storage>(
-        [](app::component_resolver& r) -> std::shared_ptr<cnetboot::framework::storage::object_storage> {
-            const auto platform =
-                r.get<app::options_monitor<platform_options>>("platform").current();
-            return std::make_shared<cnetboot::framework::storage::local_object_storage>(
-                platform->storage_root);
+        [](app::component_resolver& r)
+            -> std::shared_ptr<cnetboot::framework::storage::object_storage>
+        {
+            namespace cfg = cnetboot::framework::config;
+            namespace st = cnetboot::framework::storage;
+            const auto storage =
+                r.get<app::options_monitor<cfg::storage_options>>(
+                    cfg::storage_section_name).current();
+            if (storage->backend == "s3")
+            {
+                logger::info{"cnetboot: object storage backend=s3 endpoint={} bucket={}",
+                             storage->s3_endpoint, storage->s3_bucket};
+                return std::make_shared<st::s3_object_storage>(
+                    st::s3_storage_config{
+                        .endpoint = storage->s3_endpoint,
+                        .region = storage->s3_region,
+                        .bucket = storage->s3_bucket,
+                        .access_key_id = storage->s3_access_key_id,
+                        .secret_access_key = storage->s3_secret_access_key,
+                        .path_style = storage->s3_path_style,
+                    },
+                    st::s3_http_transport{});
+            }
+            logger::info{"cnetboot: object storage backend=local root={}",
+                         storage->local_root};
+            return std::make_shared<st::local_object_storage>(storage->local_root);
         });
 
     return {};
@@ -205,7 +237,24 @@ auto tenant_module::compose(app::composition_context& context)
         .openapi = openapi,
     });
 
+    namespace cfg = cnetboot::framework::config;
+    const auto oidc_cfg =
+        di.get<app::options_monitor<cfg::oidc_options>>(cfg::oidc_section_name).current();
+    std::map<std::string, tenant_mod::oidc_provider_config, std::less<>> oidc_providers;
+    for (const auto& p : oidc_cfg->providers)
+    {
+        oidc_providers.emplace(p.name, tenant_mod::oidc_provider_config{
+            .name = p.name,
+            .authorize_url = p.authorize_url,
+            .token_url = p.token_url,
+            .client_id = p.client_id,
+            .redirect_uri = p.redirect_uri,
+            .scopes = p.scopes,
+        });
+    }
+
     tenant_mod::declare_oidc_auth_routes(context.routes, {
+        .providers = std::move(oidc_providers),
         .workspaces = workspaces,
         .openapi = openapi,
     });
