@@ -5,7 +5,7 @@ import cnetmod.application;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
-import cnetboot.billing.service.mysql_repository;
+import cnetboot.billing.mapper;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.saas.event_spine;
@@ -63,8 +63,8 @@ auto billing_module::register_components(app::registration_context& context)
     app::add_repository<billing_mod::billing_refund_record>(di, primary_source());
     app::add_repository<billing_mod::billing_journal_record>(di, primary_source());
 
-    di.singleton<billing_mod::mysql_billing_repository>([](app::component_resolver& r) {
-        return std::make_shared<billing_mod::mysql_billing_repository>(
+    di.singleton<billing_mod::billing_mapper>([](app::component_resolver& r) {
+        return std::make_shared<billing_mod::billing_mapper>(
             owned_repository<billing_mod::billing_invoice_record>(r),
             owned_repository<billing_mod::billing_subscription_record>(r),
             owned_repository<billing_mod::billing_refund_record>(r),
@@ -76,7 +76,7 @@ auto billing_module::register_components(app::registration_context& context)
     });
 
     di.singleton<billing_mod::billing_engine>([](app::component_resolver& r) {
-        auto repo = r.shared<billing_mod::mysql_billing_repository>();
+        auto mapper = r.shared<billing_mod::billing_mapper>();
         auto capsule_sync = r.shared<saas::mysql_tenant_capsule_sync>();
         auto& rails = r.get<billing_mod::payment_rail_registry>();
         auto& capsules = r.get<saas::tenant_capsule_store>();
@@ -87,17 +87,17 @@ auto billing_module::register_components(app::registration_context& context)
         register_default_plans(*engine);
 
         engine->set_persistence_sink({
-            .save_invoice = [repo](const billing_mod::invoice_record& inv) {
-                return repo->save_invoice(inv);
+            .save_invoice = [mapper](const billing_mod::invoice_record& inv) {
+                return mapper->save_invoice(inv);
             },
-            .save_subscription = [repo](const billing_mod::subscription_record& sub) {
-                return repo->save_subscription(sub);
+            .save_subscription = [mapper](const billing_mod::subscription_record& sub) {
+                return mapper->save_subscription(sub);
             },
-            .save_refund = [repo](const billing_mod::refund_record& ref) {
-                return repo->save_refund(ref);
+            .save_refund = [mapper](const billing_mod::refund_record& ref) {
+                return mapper->save_refund(ref);
             },
-            .append_journal = [repo](const billing_mod::journal_entry& entry) {
-                return repo->append_journal(entry);
+            .append_journal = [mapper](const billing_mod::journal_entry& entry) {
+                return mapper->append_journal(entry);
             },
             .save_capsule = [capsule_sync](const saas::tenant_capsule& cap) {
                 return capsule_sync->save(cap);
@@ -118,8 +118,8 @@ auto billing_module::compose(app::composition_context& context)
     auto engine = di.shared<billing_mod::billing_engine>();
     auto openapi = di.shared<web::openapi_builder>();
 
-    // Materialize ORM-backed billing repository so durable persistence is guaranteed.
-    (void)di.shared<billing_mod::mysql_billing_repository>();
+    // Materialize ORM-backed billing mapper so durable persistence is guaranteed.
+    (void)di.shared<billing_mod::billing_mapper>();
     if (auto wiring = di.shared<durable_wiring_state>())
     {
         wiring->durable_billing_store.store(true, std::memory_order_release);

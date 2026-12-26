@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mapper namespace="TenantMapper">
+
+  <select id="selectActiveApiKeysByTenant">
+    SELECT key_id, tenant_id, name, prefix, scopes_json, expires_at_ms, created_at_ms
+    FROM saas_api_key
+    WHERE tenant_id = #{tenant_id}
+      AND revoked = 0
+    ORDER BY created_at_ms DESC
+  </select>
+
+  <select id="selectTenantGasUsageSummary">
+    SELECT tenant_id,
+           COUNT(*) AS settlement_count,
+           COALESCE(SUM(amount), 0) AS total_gas_consumed
+    FROM saas_gas_ledger
+    WHERE tenant_id = #{tenant_id}
+    <if test="since_ms != null and since_ms &gt; 0">
+      AND settled_at_ms &gt;= #{since_ms}
+    </if>
+    GROUP BY tenant_id
+  </select>
+
+</mapper>

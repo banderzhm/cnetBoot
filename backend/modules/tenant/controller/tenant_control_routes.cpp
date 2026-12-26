@@ -15,41 +15,12 @@ import cnetboot.framework.saas.async_job;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.response;
-import cnetboot.framework.web.validation;
+import cnetboot.tenant.dto;
 import cnetboot.tenant.service.api_key_webhook;
 
 namespace cnetboot::tenant {
-namespace detail {
-
-struct create_api_key_body
-{
-    std::optional<std::string> name;
-    std::optional<std::vector<std::string>> scopes;
-    std::optional<std::int64_t> ttlMs;
-};
-
-struct create_webhook_body
-{
-    std::optional<std::string> endpointUrl;
-    std::optional<std::string> signingSecret;
-    std::optional<std::vector<std::string>> events;
-};
-
-struct create_invite_body
-{
-    std::optional<std::string> email;
-    std::optional<std::string> role;
-    std::optional<std::uint64_t> deptId;
-    std::optional<std::int64_t> ttlMs;
-};
-
-} // namespace detail
-
 namespace {
 
-using detail::create_api_key_body;
-using detail::create_invite_body;
-using detail::create_webhook_body;
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
@@ -93,7 +64,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 
     if (context.capsules && context.api_keys)
     {
-        api.post<create_api_key_body>({
+        api.post<dto::create_api_key_request>({
                 .path = "/api/v1/saas/api-keys",
                 .summary = "Issue a tenant-scoped API key",
                 .operation_id = "createTenantApiKey",
@@ -102,14 +73,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [keys = context.api_keys](const saas::tenant_scope& scope,
-                const create_api_key_body& body) -> cnetmod::task<web::api_result>
+                const dto::create_api_key_request& body) -> cnetmod::task<web::api_result>
             {
-                web::validator v;
-                v.required("name", body.name.value_or(""))
-                    .length("name", body.name.value_or(""), 1, 128);
-                if (!v.finish())
-                    co_return std::unexpected{error_code::request_invalid_argument};
-
                 const auto issued = keys->issue(scope, *body.name,
                     body.scopes.value_or(std::vector<std::string>{"*"}),
                     body.ttlMs.value_or(0));
@@ -139,7 +104,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 
     if (context.capsules && context.webhooks)
     {
-        api.post<create_webhook_body>({
+        api.post<dto::create_webhook_request>({
                 .path = "/api/v1/saas/webhooks",
                 .summary = "Register a signed tenant webhook subscription",
                 .operation_id = "createTenantWebhook",
@@ -148,14 +113,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [webhooks = context.webhooks](const saas::tenant_scope& scope,
-                const create_webhook_body& body) -> cnetmod::task<web::api_result>
+                const dto::create_webhook_request& body) -> cnetmod::task<web::api_result>
             {
-                web::validator v;
-                v.required("endpointUrl", body.endpointUrl.value_or(""))
-                    .required("signingSecret", body.signingSecret.value_or(""));
-                if (!v.finish())
-                    co_return std::unexpected{error_code::request_invalid_argument};
-
                 webhook_subscription sub{
                     .subscription_id = std::format("whsub-{}", scope.tenant_id()),
                     .endpoint_url = *body.endpointUrl,
@@ -181,7 +140,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 
     if (context.capsules && context.workspaces)
     {
-        api.post<create_invite_body>({
+        api.post<dto::create_invite_request>({
                 .path = "/api/v1/saas/workspaces/invites",
                 .summary = "Create a workspace invitation token",
                 .operation_id = "createWorkspaceInvite",
@@ -190,15 +149,8 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .success_status = 201,
             },
             [workspaces = context.workspaces](const saas::tenant_scope& scope,
-                const create_invite_body& body) -> cnetmod::task<web::api_result>
+                const dto::create_invite_request& body) -> cnetmod::task<web::api_result>
             {
-                web::validator v;
-                v.email("email", body.email.value_or(""))
-                    .one_of("role", body.role.value_or("member"),
-                        {"owner", "admin", "manager", "editor", "member", "viewer"});
-                if (!v.finish())
-                    co_return std::unexpected{error_code::request_invalid_argument};
-
                 const auto invite = workspaces->create_invite(scope, *body.email,
                     body.role.value_or("member"), body.deptId.value_or(0),
                     body.ttlMs.value_or(86'400'000));

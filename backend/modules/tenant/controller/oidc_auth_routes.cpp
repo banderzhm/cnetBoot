@@ -11,28 +11,11 @@ import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.web.api_router;
-import cnetboot.framework.web.validation;
+import cnetboot.tenant.dto;
 
 namespace cnetboot::tenant {
-namespace detail {
-
-struct oidc_callback_body
-{
-    std::optional<std::string> code;
-    std::optional<std::string> state;
-
-    void validate(cnetboot::framework::web::validator& v) const
-    {
-        v.required("code", code.value_or(""))
-            .required("state", state.value_or(""));
-    }
-};
-
-} // namespace detail
-
 namespace {
 
-using detail::oidc_callback_body;
 using error_code = cnetboot::framework::error::error_code;
 namespace web = cnetboot::framework::web;
 
@@ -90,14 +73,14 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
             });
         });
 
-    api.post_json<oidc_callback_body>(
+    api.post_json<dto::oidc_callback_request>(
         {.path = "/api/v1/auth/oidc/:provider/callback",
          .summary = "Complete enterprise OIDC/SSO login and resolve user workspaces",
          .operation_id = "oidcCallback",
          .tag = "auth",
          .is_anonymous = true},
         [ctx = shared_ctx](cnetmod::http::request_context& req,
-            const oidc_callback_body& body) -> cnetmod::task<web::api_result>
+            const dto::oidc_callback_request& body) -> cnetmod::task<web::api_result>
         {
             const auto provider_name = req.param("provider");
             const auto it = ctx->providers.find(std::string{provider_name});

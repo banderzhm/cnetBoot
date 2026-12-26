@@ -1,5 +1,4 @@
-
-module cnetboot.billing.service.mysql_repository;
+module cnetboot.billing.mapper;
 
 import std;
 import cnetmod.application;
@@ -53,7 +52,7 @@ using cnetboot::framework::now_ms;
 
 } // namespace
 
-mysql_billing_repository::mysql_billing_repository(
+billing_mapper::billing_mapper(
     cnetmod::application::managed_repository<billing_invoice_record> invoices,
     cnetmod::application::managed_repository<billing_subscription_record> subscriptions,
     cnetmod::application::managed_repository<billing_refund_record> refunds,
@@ -65,7 +64,7 @@ mysql_billing_repository::mysql_billing_repository(
 {
 }
 
-auto mysql_billing_repository::save_invoice(const invoice_record& inv)
+auto billing_mapper::save_invoice(const invoice_record& inv)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     const auto now = now_ms();
@@ -92,7 +91,7 @@ auto mysql_billing_repository::save_invoice(const invoice_record& inv)
     co_return {};
 }
 
-auto mysql_billing_repository::save_subscription(const subscription_record& sub)
+auto billing_mapper::save_subscription(const subscription_record& sub)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     billing_subscription_record row{
@@ -112,7 +111,7 @@ auto mysql_billing_repository::save_subscription(const subscription_record& sub)
     co_return {};
 }
 
-auto mysql_billing_repository::save_refund(const refund_record& ref)
+auto billing_mapper::save_refund(const refund_record& ref)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     const auto now = now_ms();
@@ -136,7 +135,7 @@ auto mysql_billing_repository::save_refund(const refund_record& ref)
     co_return {};
 }
 
-auto mysql_billing_repository::append_journal(const journal_entry& entry)
+auto billing_mapper::append_journal(const journal_entry& entry)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     billing_journal_record row{

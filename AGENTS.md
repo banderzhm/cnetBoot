@@ -47,9 +47,11 @@ mapper/      repository implementations, XML, and persistence mapping
 Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap` may depend on all layers only for composition.
 
 - Controllers parse transport input, invoke one use case, and return a typed result. No SQL, permission algorithms, cache policy, or multi-component orchestration.
-- DTOs belong in `dto/`, never `controller/*_dto.cppm`.
-- ORM records belong in `domain/`, never `mapper/`.
-- Mappers handle persistence and conversion and must not hold runtime objects.
+- **Strict 5-layer directory discipline (enforced by `cnetboot_architecture_gate`)**: Every persistent business module (`system`, `chat`, `billing`, `tenant`, and any new domain module) MUST maintain all five sibling directories — `controller/`, `dto/`, `domain/`, `mapper/`, and `service/`:
+  - **DTOs belong exclusively in `dto/`** (`<ctx>_dto.cppm`, exporting named structs with `validate(web::validator&)`). NEVER define inline request/response body structs inside `controller/*.cpp` (neither in anonymous namespaces nor in `namespace detail`), and never put `*_dto.cppm` inside `controller/`.
+  - **ORM records (`CNETMOD_MODEL`) belong exclusively in `domain/`**, never in `mapper/` or `service/`.
+  - **ORM mappers and XML mappers (`*Mapper.xml`) belong exclusively in `mapper/`**. NEVER place `*_repository.{cppm,cpp}` or persistence mappers inside `service/`.
+  - Mappers handle persistence and conversion and must not hold runtime objects.
 - Services use domain names. `batch_service`, `common_service`, `base_service`, `manager_service`, and `helper_service` are forbidden.
 - Shared HTTP, time, crypto, encoding, security, observability, and SaaS spine facilities belong in `backend/framework/`.
 - `.cppm` exports interfaces; non-template implementation belongs in matching `.cpp` files.

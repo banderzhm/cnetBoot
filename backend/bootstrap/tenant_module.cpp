@@ -22,6 +22,8 @@ import cnetboot.framework.web.openapi;
 import cnetboot.tenant.controller.api_key_auth_middleware;
 import cnetboot.tenant.controller.oidc_auth_routes;
 import cnetboot.tenant.controller.tenant_control_routes;
+import cnetboot.tenant.domain.records;
+import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
 
 namespace cnetboot::bootstrap {
@@ -44,6 +46,16 @@ auto tenant_module::register_components(app::registration_context& context)
 
     app::add_repository<saas::tenant_capsule_record>(di, primary_source());
     app::add_repository<saas::gas_ledger_record>(di, primary_source());
+    app::add_repository<tenant_mod::saas_api_key_record>(di, primary_source());
+    app::add_repository<tenant_mod::saas_webhook_record>(di, primary_source());
+    app::add_repository<tenant_mod::saas_workspace_invite_record>(di, primary_source());
+
+    di.singleton<tenant_mod::tenant_mapper>([](app::component_resolver& r) {
+        return std::make_shared<tenant_mod::tenant_mapper>(
+            owned_repository<tenant_mod::saas_api_key_record>(r),
+            owned_repository<tenant_mod::saas_webhook_record>(r),
+            owned_repository<tenant_mod::saas_workspace_invite_record>(r));
+    });
 
     di.singleton<saas::tenant_capsule_store>([](app::component_resolver&) {
         return std::make_shared<saas::tenant_capsule_store>();

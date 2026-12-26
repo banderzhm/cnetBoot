@@ -135,22 +135,24 @@ cnetboot_module(chat_web
 cnetboot_module(billing
     SOURCES
         billing/domain/money_ledger.cpp
+        billing/mapper/billing_mapper.cpp
         billing/service/payment_rail.cpp
         billing/service/payment_rails.cpp
         billing/service/settlement_engine.cpp
-        billing/service/mysql_billing_repository.cpp
     MODULES
         billing/domain/money_ledger.cppm
         billing/domain/billing_records.cppm
+        billing/dto/billing_dto.cppm
+        billing/mapper/billing_mapper.cppm
         billing/service/payment_rail.cppm
         billing/service/payment_rails.cppm
         billing/service/settlement_engine.cppm
-        billing/service/mysql_billing_repository.cppm
     CNETMOD
         cnetmod::application
         cnetmod::orm
     DEPENDS
-        cnetboot::framework_core)
+        cnetboot::framework_core
+        cnetboot::framework_web)
 
 cnetboot_module(billing_web
     SOURCES
@@ -166,11 +168,19 @@ cnetboot_module(billing_web
 
 cnetboot_module(tenant
     SOURCES
+        tenant/mapper/tenant_mapper.cpp
         tenant/service/api_key_webhook.cpp
     MODULES
+        tenant/domain/tenant_record.cppm
+        tenant/dto/tenant_dto.cppm
+        tenant/mapper/tenant_mapper.cppm
         tenant/service/api_key_webhook.cppm
+    CNETMOD
+        cnetmod::application
+        cnetmod::orm
     DEPENDS
-        cnetboot::framework_core)
+        cnetboot::framework_core
+        cnetboot::framework_web)
 
 cnetboot_module(tenant_web
     SOURCES

@@ -59,6 +59,8 @@ configure_file(config/application.yaml application.yaml COPYONLY)
 file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
 configure_file(modules/chat/mapper/ChatMapper.xml mapper/ChatMapper.xml COPYONLY)
+configure_file(modules/billing/mapper/BillingMapper.xml mapper/BillingMapper.xml COPYONLY)
+configure_file(modules/tenant/mapper/TenantMapper.xml mapper/TenantMapper.xml COPYONLY)
 
 option(CNETBOOT_RUN_ARCHITECTURE_GATE
     "Run architecture layering gate automatically on default ALL builds" ON)

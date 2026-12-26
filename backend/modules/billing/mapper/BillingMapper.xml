@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mapper namespace="BillingMapper">
+
+  <select id="selectOpenInvoicesForReconcile">
+    SELECT invoice_id, tenant_id, subscription_id, plan_id, status,
+           amount_minor, captured_minor, refunded_minor, pending_refund_minor,
+           currency, rail_name, external_payment_id, idempotency_key,
+           created_at_ms, paid_at_ms
+    FROM billing_invoice
+    WHERE status = 'open'
+    <if test="tenant_id != null and tenant_id != ''">
+      AND tenant_id = #{tenant_id}
+    </if>
+    ORDER BY created_at_ms ASC
+    LIMIT #{limit}
+  </select>
+
+  <select id="selectRevenueSummaryByTenant">
+    SELECT tenant_id,
+           currency,
+           COUNT(*) AS invoice_count,
+           COALESCE(SUM(captured_minor), 0) AS total_captured_minor,
+           COALESCE(SUM(refunded_minor), 0) AS total_refunded_minor
+    FROM billing_invoice
+    WHERE tenant_id = #{tenant_id}
+      AND status IN ('paid', 'partially_refunded', 'refunded')
+    GROUP BY tenant_id, currency
+  </select>
+
+</mapper>

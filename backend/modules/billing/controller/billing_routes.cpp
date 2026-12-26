@@ -11,38 +11,16 @@ import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.billing.domain.money_ledger;
+import cnetboot.billing.dto;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.response;
-import cnetboot.framework.web.validation;
 
 namespace cnetboot::billing {
-namespace detail {
-
-struct checkout_body
-{
-    std::optional<std::string> planId;
-    std::optional<std::string> rail;
-    std::optional<std::string> idempotencyKey;
-    std::optional<std::string> returnUrl;
-};
-
-struct refund_body
-{
-    std::optional<std::string> invoiceId;
-    std::optional<std::int64_t> amountMinor;
-    std::optional<std::string> reason;
-    std::optional<std::string> idempotencyKey;
-};
-
-} // namespace detail
-
 namespace {
 
-using detail::checkout_body;
-using detail::refund_body;
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
@@ -70,7 +48,7 @@ void declare_billing_routes(cnetmod::http::router& routes,
 
     web::api_router api{routes, context.openapi, context.capsules};
 
-    api.post<checkout_body>({
+    api.post<dto::checkout_request>({
             .path = "/api/v1/billing/checkout",
             .summary = "Create subscription invoice checkout on alipay, wechat_pay, or stripe",
             .operation_id = "createBillingCheckout",
@@ -79,15 +57,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
             .success_status = 201,
         },
         [engine = context.engine](const saas::tenant_scope& scope,
-            const checkout_body& body) -> cnetmod::task<web::api_result>
+            const dto::checkout_request& body) -> cnetmod::task<web::api_result>
         {
-            web::validator v;
-            v.required("planId", body.planId.value_or(""))
-                .required("rail", body.rail.value_or(""))
-                .required("idempotencyKey", body.idempotencyKey.value_or(""));
-            if (!v.finish())
-                co_return std::unexpected{error_code::request_invalid_argument};
-
             const auto result = co_await engine->create_subscription_checkout(
                 scope, *body.planId, *body.rail, *body.idempotencyKey,
                 body.returnUrl.value_or(""));
@@ -103,7 +74,7 @@ void declare_billing_routes(cnetmod::http::router& routes,
                 {"qrCodeUrl", result->session.qr_code_url},
             });
         })
-        .post<refund_body>({
+        .post<dto::refund_request>({
             .path = "/api/v1/billing/refunds",
             .summary = "Request guarded partial or full refund on a paid invoice",
             .operation_id = "createBillingRefund",
@@ -112,17 +83,8 @@ void declare_billing_routes(cnetmod::http::router& routes,
             .success_status = 201,
         },
         [engine = context.engine](const saas::tenant_scope& scope,
-            const refund_body& body) -> cnetmod::task<web::api_result>
+            const dto::refund_request& body) -> cnetmod::task<web::api_result>
         {
-            if (!body.amountMinor)
-                co_return std::unexpected{error_code::request_invalid_argument};
-            web::validator v;
-            v.required("invoiceId", body.invoiceId.value_or(""))
-                .required("idempotencyKey", body.idempotencyKey.value_or(""))
-                .range("amountMinor", *body.amountMinor, 1, 100'000'000'000LL);
-            if (!v.finish())
-                co_return std::unexpected{error_code::request_invalid_argument};
-
             const auto refund = co_await engine->request_refund(
                 scope, *body.invoiceId, *body.amountMinor,
                 body.reason.value_or("customer_requested"),

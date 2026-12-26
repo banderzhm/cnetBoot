@@ -161,13 +161,19 @@ auto main() -> int
             expect.require(name != "batch_service.cpp" && name != "batch_service.cppm" &&
                     name != "common_service.cpp" && name != "common_service.cppm",
                 std::format("service must be named after a concrete capability: {}", path));
+            expect.require(name.find("_repository.") == std::string::npos,
+                std::format("ORM repositories/mappers must live in the sibling mapper directory: {}", path));
         }
     }
 
-    expect.require(std::filesystem::exists(modules / "system" / "dto"),
-        "system DTOs must live beside controller/service/mapper");
-    expect.require(std::filesystem::exists(modules / "chat" / "dto"),
-        "chat DTOs must live beside controller/service/mapper");
+    for (const auto mod : {"system", "chat", "billing", "tenant"})
+    {
+        for (const auto layer : {"controller", "dto", "domain", "mapper", "service"})
+        {
+            expect.require(std::filesystem::exists(modules / mod / layer),
+                std::format("module '{}' must maintain sibling '{}' directory", mod, layer));
+        }
+    }
     expect.require(std::filesystem::exists(modules / "ai" / "service" / "model"),
         "AI provider integration must stay behind the ai service/model boundary");
 

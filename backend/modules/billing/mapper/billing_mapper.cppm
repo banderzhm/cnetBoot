@@ -1,5 +1,7 @@
-
-export module cnetboot.billing.service.mysql_repository;
+/**
+ * @brief ORM-backed persistence mapper for V009 billing entities.
+ */
+export module cnetboot.billing.mapper;
 
 import std;
 import cnetmod.application;
@@ -10,14 +12,10 @@ import cnetboot.billing.service.settlement_engine;
 
 export namespace cnetboot::billing {
 
-
-/**
- * @brief ORM-backed persistence repository for V009 billing entities.
- */
-class mysql_billing_repository
+class billing_mapper
 {
 public:
-    mysql_billing_repository(
+    billing_mapper(
         cnetmod::application::managed_repository<billing_invoice_record> invoices,
         cnetmod::application::managed_repository<billing_subscription_record> subscriptions,
         cnetmod::application::managed_repository<billing_refund_record> refunds,
@@ -41,5 +39,8 @@ private:
     cnetmod::application::managed_repository<billing_refund_record> refunds_;
     cnetmod::application::managed_repository<billing_journal_record> journals_;
 };
+
+/// Backward-compatible alias during repository -> mapper migration.
+using mysql_billing_repository = billing_mapper;
 
 } // namespace cnetboot::billing
