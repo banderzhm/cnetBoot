@@ -30,6 +30,16 @@ billing_engine::billing_engine(payment_rail_registry& rails,
 {
 }
 
+void billing_engine::set_persistence_sink(settlement_persistence_sink sink) noexcept
+{
+    sink_ = std::move(sink);
+}
+
+void billing_engine::set_gas_clawback(gas_credit_fn clawback) noexcept
+{
+    gas_clawback_ = std::move(clawback);
+}
+
 void billing_engine::register_plan(plan_definition plan)
 {
     if (plan.plan_id.empty())
@@ -111,9 +121,15 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
 
     if (!already_created)
     {
-        std::unique_lock lock{mutex_};
-        invoices_.at(invoice.invoice_id).external_payment_id = session->external_payment_id;
-        invoice.external_payment_id = session->external_payment_id;
+        {
+            std::unique_lock lock{mutex_};
+            invoices_.at(invoice.invoice_id).external_payment_id = session->external_payment_id;
+            invoice.external_payment_id = session->external_payment_id;
+        }
+        if (sink_.save_subscription)
+            (void)co_await sink_.save_subscription(sub);
+        if (sink_.save_invoice)
+            (void)co_await sink_.save_invoice(invoice);
     }
 
     co_return checkout_result{
@@ -229,6 +245,11 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
 
     std::optional<saas::tenant_event> to_publish;
     std::string publish_tenant;
+    std::optional<invoice_record> persist_invoice;
+    std::optional<subscription_record> persist_subscription;
+    std::optional<refund_record> persist_refund;
+    std::optional<journal_entry> persist_journal;
+    std::optional<saas::tenant_capsule> persist_capsule;
 
     {
         std::unique_lock lock{mutex_};
@@ -252,11 +273,15 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
             if (!fact.external_payment_id.empty())
                 inv.external_payment_id = fact.external_payment_id;
 
-            (void)ledger_.post(inv.tenant_id,
-                std::format("gateway:{}:clearing", fact.rail_name),
-                "revenue:subscription",
-                {.minor = captured, .currency = inv.amount.currency},
-                inv.invoice_id);
+            if (const auto posted = ledger_.post(inv.tenant_id,
+                    std::format("gateway:{}:clearing", fact.rail_name),
+                    "revenue:subscription",
+                    {.minor = captured, .currency = inv.amount.currency},
+                    inv.invoice_id))
+            {
+                persist_journal = *posted;
+            }
+            persist_invoice = inv;
 
             const auto sub_it = subscriptions_.find(inv.subscription_id);
             const auto plan_it = plans_.find(inv.plan_id);
@@ -267,6 +292,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 sub_it->second.status = subscription_status::active;
                 sub_it->second.current_period_start_ms = now;
                 sub_it->second.current_period_end_ms = now + period_ms;
+                persist_subscription = sub_it->second;
 
                 if (capsules_ != nullptr)
                 {
@@ -275,6 +301,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                     upgraded.plan = plan_it->second.plan_id;
                     if (const auto prev = capsules_->find(inv.tenant_id))
                         upgraded.version = prev->version + 1;
+                    persist_capsule = upgraded;
                     capsules_->put(std::move(upgraded));
                 }
                 if (gas_creditor_ && plan_it->second.included_gas > 0)
@@ -306,6 +333,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 refund_amount = ref_it->second.amount.minor;
                 policy = ref_it->second.clawback;
                 ref_it->second.status = refund_status::succeeded;
+                persist_refund = ref_it->second;
                 inv.pending_refund_minor = std::max<std::int64_t>(
                     0, inv.pending_refund_minor - refund_amount);
             }
@@ -318,18 +346,25 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
             inv.status = fully_refunded
                 ? invoice_status::refunded
                 : invoice_status::partially_refunded;
+            persist_invoice = inv;
 
-            (void)ledger_.post(inv.tenant_id,
-                "contra:refund",
-                std::format("gateway:{}:clearing", fact.rail_name),
-                {.minor = refund_amount, .currency = inv.amount.currency},
-                fact.refund_id.empty() ? inv.invoice_id : fact.refund_id);
+            if (const auto posted = ledger_.post(inv.tenant_id,
+                    "contra:refund",
+                    std::format("gateway:{}:clearing", fact.rail_name),
+                    {.minor = refund_amount, .currency = inv.amount.currency},
+                    fact.refund_id.empty() ? inv.invoice_id : fact.refund_id))
+            {
+                persist_journal = *posted;
+            }
 
             if (fully_refunded && policy == clawback_policy::immediate_downgrade)
             {
                 if (const auto sub_it = subscriptions_.find(inv.subscription_id);
                     sub_it != subscriptions_.end())
+                {
                     sub_it->second.status = subscription_status::canceled;
+                    persist_subscription = sub_it->second;
+                }
                 if (capsules_ != nullptr)
                 {
                     saas::tenant_capsule downgraded{
@@ -341,7 +376,16 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                     };
                     if (const auto prev = capsules_->find(inv.tenant_id))
                         downgraded.version = prev->version + 1;
+                    persist_capsule = downgraded;
                     capsules_->put(std::move(downgraded));
+                }
+                if (gas_clawback_)
+                {
+                    if (const auto plan_it = plans_.find(inv.plan_id);
+                        plan_it != plans_.end() && plan_it->second.included_gas > 0)
+                    {
+                        gas_clawback_(inv.tenant_id, plan_it->second.included_gas);
+                    }
                 }
             }
 
@@ -361,10 +405,14 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 if (ref_it->second.status == refund_status::pending)
                 {
                     ref_it->second.status = refund_status::failed;
+                    persist_refund = ref_it->second;
                     if (const auto inv_it = invoices_.find(ref_it->second.invoice_id);
                         inv_it != invoices_.end())
+                    {
                         inv_it->second.pending_refund_minor = std::max<std::int64_t>(
                             0, inv_it->second.pending_refund_minor - ref_it->second.amount.minor);
+                        persist_invoice = inv_it->second;
+                    }
                 }
             }
         }
@@ -372,9 +420,23 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
         {
             if (const auto sub_it = subscriptions_.find(fact.subscription_id);
                 sub_it != subscriptions_.end())
+            {
                 sub_it->second.status = subscription_status::canceled;
+                persist_subscription = sub_it->second;
+            }
         }
     }
+
+    if (persist_invoice && sink_.save_invoice)
+        (void)co_await sink_.save_invoice(*persist_invoice);
+    if (persist_subscription && sink_.save_subscription)
+        (void)co_await sink_.save_subscription(*persist_subscription);
+    if (persist_refund && sink_.save_refund)
+        (void)co_await sink_.save_refund(*persist_refund);
+    if (persist_journal && sink_.append_journal)
+        (void)co_await sink_.append_journal(*persist_journal);
+    if (persist_capsule && sink_.save_capsule)
+        (void)co_await sink_.save_capsule(*persist_capsule);
 
     if (to_publish && events_ != nullptr && capsules_ != nullptr)
     {

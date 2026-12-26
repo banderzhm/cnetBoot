@@ -82,7 +82,7 @@ target_link_libraries(cnetboot_framework_billing_clearinghouse_test PRIVATE
     cnetboot::framework_web cnetboot::billing cnetboot::billing_web)
 target_link_libraries(cnetboot_framework_production_wiring_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
-    cnetboot::framework_infra cnetboot::framework_web
+    cnetboot::framework_infra cnetboot::framework_web cnetboot::ai
     cnetboot::billing cnetboot::billing_web cnetboot::tenant cnetboot::tenant_web)
 
 add_executable(cnetboot_chat_mapper_registry_test chat_mapper_registry.cpp)

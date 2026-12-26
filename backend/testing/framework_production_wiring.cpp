@@ -2,17 +2,23 @@
 #include <cnetmod/orm.hpp>
 
 import std;
+import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware;
+import cnetboot.ai.domain.llm_contract;
+import cnetboot.ai.service.llm_service;
+import cnetboot.ai.service.metered_llm_service;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
+import cnetboot.framework.saas.event_spine;
+import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.hierarchy_orm_bridge;
 import cnetboot.framework.sql_debug;
@@ -30,6 +36,7 @@ import cnetboot.framework.web.trace_debug;
 import cnetboot.framework.web.ts_sdk_emitter;
 import cnetboot.framework.web.validation;
 import cnetboot.framework.security.permission_sync;
+import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
@@ -1299,6 +1306,174 @@ void check_preflight_bit_contracts(checklist& expect)
         "prod_durable preflight passes when all security and durable contracts hold");
 }
 
+class stub_llm_service final : public cnetboot::ai::llm_service
+{
+public:
+    [[nodiscard]] auto complete(const cnetboot::ai::llm_request&)
+        -> cnetmod::task<std::expected<cnetboot::ai::llm_completion, error_code>> override
+    {
+        co_return cnetboot::ai::llm_completion{
+            .content = "hello from pro model",
+            .reasoning_content = "step-by-step reasoning",
+            .tokens_in = 1000,
+            .tokens_out = 2000,
+        };
+    }
+};
+
+void check_commercial_loop_e2e(checklist& expect)
+{
+    namespace ai = cnetboot::ai;
+
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put({
+        .tenant_id = "acme",
+        .plan = "free",
+        .allow_thinking = false,
+        .allow_fast_mode = false,
+        .max_concurrent_streams = 1,
+    });
+
+    auto bank = std::make_shared<saas::in_memory_gas_bank>();
+    saas::event_spine events;
+    std::vector<std::string> published_topics;
+    events.add_reactor({
+        .name = "test-event-spy",
+        .topic_pattern = "billing.*",
+        .handler = [&](const saas::tenant_event& ev) -> cnetmod::task<bool> {
+            published_topics.push_back(ev.event_type);
+            co_return true;
+        },
+    });
+
+    billing::payment_rail_registry rails;
+    rails.register_rail(std::make_shared<billing::stripe_payment_rail>(
+        billing::stripe_rail_config{
+            .api_key = "sk_test_loop",
+            .webhook_secret = "whsec_loop",
+            .transport = [](const billing::gateway_http_request& req)
+                -> cnetmod::task<std::expected<billing::gateway_http_response, std::string>>
+            {
+                if (req.url.ends_with("/checkout/sessions"))
+                    co_return billing::gateway_http_response{200, R"({"id":"cs_loop_1","url":"https://checkout.test/1"})"};
+                co_return billing::gateway_http_response{200, R"({"id":"re_loop_1","status":"succeeded"})"};
+            },
+        }));
+
+    billing::billing_engine engine{
+        rails,
+        capsules.get(),
+        [bank](std::string_view tid, std::int64_t gas) { bank->credit(tid, gas); },
+        &events,
+    };
+    engine.set_gas_clawback([bank](std::string_view tid, std::int64_t gas) {
+        (void)bank->clawback(tid, gas);
+    });
+
+    int persisted_invoices = 0;
+    int persisted_subs = 0;
+    int persisted_refunds = 0;
+    int persisted_journals = 0;
+    int persisted_capsules = 0;
+    engine.set_persistence_sink({
+        .save_invoice = [&](const billing::invoice_record&)
+            -> cnetmod::task<std::expected<void, std::string>> { ++persisted_invoices; co_return {}; },
+        .save_subscription = [&](const billing::subscription_record&)
+            -> cnetmod::task<std::expected<void, std::string>> { ++persisted_subs; co_return {}; },
+        .save_refund = [&](const billing::refund_record&)
+            -> cnetmod::task<std::expected<void, std::string>> { ++persisted_refunds; co_return {}; },
+        .append_journal = [&](const billing::journal_entry&)
+            -> cnetmod::task<std::expected<void, std::string>> { ++persisted_journals; co_return {}; },
+        .save_capsule = [&](const saas::tenant_capsule&)
+            -> cnetmod::task<std::expected<void, std::string>> { ++persisted_capsules; co_return {}; },
+    });
+
+    engine.register_plan({
+        .plan_id = "pro",
+        .name = "Pro Plan",
+        .interval_days = 30,
+        .price = {.minor = 9900, .currency = "CNY"},
+        .included_gas = 50'000,
+        .capsule_template = {
+            .plan = "pro",
+            .allow_thinking = true,
+            .allow_fast_mode = true,
+            .max_concurrent_streams = 4,
+        },
+    });
+
+    ai::metered_llm_service metered_llm{
+        std::make_shared<stub_llm_service>(),
+        capsules,
+        bank,
+        {.default_tenant = "acme", .default_estimated_gas = 100, .strict_tenant_capsule = true},
+    };
+
+    // 1. Free tenant attempting fast mode is rejected with auth_forbidden
+    const auto free_blocked = cnetmod::sync_wait(metered_llm.complete({
+        .tenant_id = "acme",
+        .model = "gpt-5",
+        .service_tier = "fast",
+    }));
+    expect.check(!free_blocked && free_blocked.error() == error_code::auth_forbidden,
+        "commercial loop: free tenant fast-mode request blocked by metered_llm_service");
+
+    // 2. Checkout Pro plan -> persists subscription & invoice
+    const auto scope = *saas::tenant_scope_issuer::issue_from_store(*capsules, "acme");
+    const auto checkout = cnetmod::sync_wait(engine.create_subscription_checkout(
+        scope, "pro", "stripe", "idem-loop-1", "https://app.test/ok"));
+    expect.check(checkout.has_value() && persisted_subs == 1 && persisted_invoices == 1,
+        "commercial loop: checkout persists subscription and invoice via settlement_persistence_sink");
+
+    // 3. Payment webhook settles -> upgrades capsule to pro, credits 50,000 gas, writes journal & event
+    const auto paid = cnetmod::sync_wait(engine.ingest_fact({
+        .rail_name = "stripe",
+        .provider_event_id = "evt_loop_paid_1",
+        .kind = billing::payment_fact_kind::payment_succeeded,
+        .invoice_id = checkout->invoice.invoice_id,
+        .amount = {.minor = 9900, .currency = "CNY"},
+    }));
+    const auto pro_cap = capsules->find("acme");
+    expect.check(paid.has_value() && paid->applied &&
+            pro_cap && pro_cap->plan == "pro" && pro_cap->allow_fast_mode &&
+            bank->balance("acme") == 50'000 &&
+            persisted_journals == 1 && persisted_capsules == 1 &&
+            !published_topics.empty() && published_topics.front() == "billing.invoice.paid",
+        "commercial loop: payment upgrades capsule, credits gas, persists ledger, and emits event");
+
+    // 4. Upgraded Pro tenant succeeds on fast-mode + thinking request and deducts exact gas
+    const auto pro_reply = cnetmod::sync_wait(metered_llm.complete({
+        .tenant_id = "acme",
+        .model = "gpt-5",
+        .thinking_enabled = true,
+        .service_tier = "fast",
+    }));
+    const auto gas_after_chat = bank->balance("acme");
+    expect.check(pro_reply.has_value() && pro_reply->content == "hello from pro model" &&
+            gas_after_chat < 50'000 && gas_after_chat > 0,
+        "commercial loop: pro tenant LLM call succeeds and settles exact gas deduction");
+
+    // 5. Full refund with immediate_downgrade -> persists refund/journal, downgrades to free, clamps gas to 0
+    const auto refund = cnetmod::sync_wait(engine.request_refund(
+        scope, checkout->invoice.invoice_id, 9900, "customer_requested",
+        billing::clawback_policy::immediate_downgrade, "idem-refund-loop-1"));
+    const auto downgraded_cap = capsules->find("acme");
+    expect.check(refund.has_value() &&
+            downgraded_cap && downgraded_cap->plan == "free" && !downgraded_cap->allow_fast_mode &&
+            bank->balance("acme") == 0 &&
+            persisted_refunds >= 1 && persisted_journals == 2 && persisted_capsules == 2,
+        "commercial loop: refund persists contra-journal, downgrades capsule, and safely clamps gas to 0");
+
+    // 6. Post-refund fast-mode call is immediately rejected again
+    const auto post_refund_blocked = cnetmod::sync_wait(metered_llm.complete({
+        .tenant_id = "acme",
+        .model = "gpt-5",
+        .service_tier = "fast",
+    }));
+    expect.check(!post_refund_blocked && post_refund_blocked.error() == error_code::auth_forbidden,
+        "commercial loop: post-refund tenant immediately loses fast-mode entitlement");
+}
+
 } // namespace
 
 auto main() -> int
@@ -1312,5 +1487,6 @@ auto main() -> int
     check_dual_axis_pyramid_rls(expect);
     check_path_traversal_defense(expect);
     check_preflight_bit_contracts(expect);
+    check_commercial_loop_e2e(expect);
     return expect.report();
 }

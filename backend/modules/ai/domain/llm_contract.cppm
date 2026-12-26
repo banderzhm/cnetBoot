@@ -18,6 +18,7 @@ struct llm_message
 struct llm_request
 {
     std::vector<llm_message> messages;
+    std::string tenant_id;
     std::string provider;
     std::string model;
     double temperature{0.2};

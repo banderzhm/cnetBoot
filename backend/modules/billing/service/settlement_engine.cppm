@@ -127,6 +127,19 @@ struct settlement_outcome
 
 using gas_credit_fn = std::function<void(std::string_view tenant_id, std::int64_t amount)>;
 
+/**
+ * @brief Optional async persistence sink invoked after each pure-core state transition.
+ */
+struct settlement_persistence_sink
+{
+    std::function<cnetmod::task<std::expected<void, std::string>>(const invoice_record&)> save_invoice;
+    std::function<cnetmod::task<std::expected<void, std::string>>(const subscription_record&)> save_subscription;
+    std::function<cnetmod::task<std::expected<void, std::string>>(const refund_record&)> save_refund;
+    std::function<cnetmod::task<std::expected<void, std::string>>(const journal_entry&)> append_journal;
+    std::function<cnetmod::task<std::expected<void, std::string>>(
+        const cnetboot::framework::saas::tenant_capsule&)> save_capsule;
+};
+
 
 /**
  * @brief Platform-owned billing, subscription, guarded refund, and push/pull settlement engine.
@@ -139,6 +152,8 @@ public:
         gas_credit_fn gas_creditor = {},
         cnetboot::framework::saas::event_spine* events = nullptr) noexcept;
 
+    void set_persistence_sink(settlement_persistence_sink sink) noexcept;
+    void set_gas_clawback(gas_credit_fn clawback) noexcept;
     void register_plan(plan_definition plan);
 
     [[nodiscard]] auto create_subscription_checkout(
@@ -177,7 +192,9 @@ private:
     payment_rail_registry* rails_;
     cnetboot::framework::saas::tenant_capsule_store* capsules_{nullptr};
     gas_credit_fn gas_creditor_;
+    gas_credit_fn gas_clawback_;
     cnetboot::framework::saas::event_spine* events_{nullptr};
+    settlement_persistence_sink sink_;
     billing_ledger ledger_;
 
     mutable std::shared_mutex mutex_;

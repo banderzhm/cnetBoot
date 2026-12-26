@@ -6,8 +6,11 @@ import cnetmod.core.log;
 import cnetmod.coro.cancel;
 import cnetmod.coro.task;
 import cnetmod.protocol.redis;
+import cnetboot.framework.outbox;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
+import cnetboot.framework.saas.event_spine;
+import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.mysql_store;
@@ -60,6 +63,32 @@ auto tenant_module::register_components(app::registration_context& context)
     di.singleton<saas::redis_gas_bank>([](app::component_resolver& r) {
         auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
         return std::make_shared<saas::redis_gas_bank>(redis);
+    });
+
+    di.singleton<saas::gas_bank>([](app::component_resolver& r) -> std::shared_ptr<saas::gas_bank> {
+        return r.shared<saas::redis_gas_bank>();
+    });
+
+    di.singleton<saas::event_spine>([](app::component_resolver& r) {
+        namespace outbox = cnetboot::framework::outbox;
+        auto spine = std::make_shared<saas::event_spine>();
+        auto store = r.shared<outbox::outbox_store>();
+        spine->add_reactor({
+            .name = "outbox-durable-sink",
+            .topic_pattern = "*",
+            .handler = [store](const saas::tenant_event& ev) -> cnetmod::task<bool> {
+                const auto saved = co_await store->append(outbox::outbox_event{
+                    .tenant_id = ev.tenant_id,
+                    .aggregate_type = ev.aggregate_type,
+                    .aggregate_id = ev.aggregate_id,
+                    .event_type = ev.event_type,
+                    .payload_json = ev.payload_json,
+                    .next_attempt_at_ms = ev.occurred_at_ms,
+                });
+                co_return saved.has_value();
+            },
+        });
+        return spine;
     });
 
     di.singleton<saas::hierarchy_directory>([](app::component_resolver&) {

@@ -3,10 +3,13 @@ module cnetboot.bootstrap.modules;
 import std;
 import cnetmod.application;
 import cnetboot.billing.controller.billing_routes;
+import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
 import cnetboot.billing.service.mysql_repository;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
+import cnetboot.framework.saas.event_spine;
+import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.web.openapi;
 
@@ -17,6 +20,34 @@ namespace app = cnetmod::application;
 namespace billing_mod = cnetboot::billing;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
+
+void register_default_plans(billing_mod::billing_engine& engine)
+{
+    engine.register_plan({
+        .plan_id = "free",
+        .name = "Free",
+        .interval_days = 30,
+        .price = {.minor = 0, .currency = "CNY"},
+        .included_gas = 5'000,
+        .capsule_template = {.plan = "free", .allow_thinking = false, .allow_fast_mode = false, .max_concurrent_streams = 1},
+    });
+    engine.register_plan({
+        .plan_id = "pro",
+        .name = "Pro",
+        .interval_days = 30,
+        .price = {.minor = 9900, .currency = "CNY"},
+        .included_gas = 100'000,
+        .capsule_template = {.plan = "pro", .allow_thinking = true, .allow_fast_mode = true, .max_concurrent_streams = 4},
+    });
+    engine.register_plan({
+        .plan_id = "enterprise",
+        .name = "Enterprise",
+        .interval_days = 30,
+        .price = {.minor = 49900, .currency = "CNY"},
+        .included_gas = 1'000'000,
+        .capsule_template = {.plan = "enterprise", .allow_thinking = true, .allow_fast_mode = true, .max_concurrent_streams = 16},
+    });
+}
 
 } // namespace
 
@@ -45,9 +76,34 @@ auto billing_module::register_components(app::registration_context& context)
     });
 
     di.singleton<billing_mod::billing_engine>([](app::component_resolver& r) {
-        return std::make_shared<billing_mod::billing_engine>(
-            r.get<billing_mod::payment_rail_registry>(),
-            &r.get<saas::tenant_capsule_store>());
+        auto repo = r.shared<billing_mod::mysql_billing_repository>();
+        auto capsule_sync = r.shared<saas::mysql_tenant_capsule_sync>();
+        auto& rails = r.get<billing_mod::payment_rail_registry>();
+        auto& capsules = r.get<saas::tenant_capsule_store>();
+        auto& events = r.get<saas::event_spine>();
+
+        auto engine = std::make_shared<billing_mod::billing_engine>(
+            rails, &capsules, billing_mod::gas_credit_fn{}, &events);
+        register_default_plans(*engine);
+
+        engine->set_persistence_sink({
+            .save_invoice = [repo](const billing_mod::invoice_record& inv) {
+                return repo->save_invoice(inv);
+            },
+            .save_subscription = [repo](const billing_mod::subscription_record& sub) {
+                return repo->save_subscription(sub);
+            },
+            .save_refund = [repo](const billing_mod::refund_record& ref) {
+                return repo->save_refund(ref);
+            },
+            .append_journal = [repo](const billing_mod::journal_entry& entry) {
+                return repo->append_journal(entry);
+            },
+            .save_capsule = [capsule_sync](const saas::tenant_capsule& cap) {
+                return capsule_sync->save(cap);
+            },
+        });
+        return engine;
     });
 
     return {};

@@ -126,6 +126,19 @@ void in_memory_gas_bank::credit(std::string_view tenant_id, std::int64_t amount)
     accounts_[std::string{tenant_id}].balance += amount;
 }
 
+auto in_memory_gas_bank::clawback(std::string_view tenant_id, std::int64_t amount) -> std::int64_t
+{
+    if (tenant_id.empty() || amount <= 0)
+        return 0;
+    std::scoped_lock lock{mutex_};
+    const auto it = accounts_.find(tenant_id);
+    if (it == accounts_.end() || it->second.balance <= 0)
+        return 0;
+    const auto reclaimed = std::min(it->second.balance, amount);
+    it->second.balance -= reclaimed;
+    return reclaimed;
+}
+
 auto in_memory_gas_bank::balance(std::string_view tenant_id) const -> std::int64_t
 {
     std::scoped_lock lock{mutex_};

@@ -76,6 +76,7 @@ cnetboot_module(ai
         ai/service/llm_catalog.cppm
         ai/service/llm_service.cppm
         ai/service/llm_saas_guard.cppm
+        ai/service/metered_llm_service.cppm
     CNETMOD
         cnetmod::application
         cnetmod::openai

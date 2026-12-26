@@ -110,6 +110,8 @@ public:
     explicit in_memory_gas_bank(ledger_sink sink = {}) noexcept;
 
     void credit(std::string_view tenant_id, std::int64_t amount);
+    /// Reclaims up to `amount` gas on refund clawback, clamping balance at zero.
+    auto clawback(std::string_view tenant_id, std::int64_t amount) -> std::int64_t;
     [[nodiscard]] auto balance(std::string_view tenant_id) const -> std::int64_t;
     [[nodiscard]] auto active_streams(std::string_view tenant_id) const -> std::uint32_t;
 
