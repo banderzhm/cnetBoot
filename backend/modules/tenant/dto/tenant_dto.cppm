@@ -141,4 +141,18 @@ struct tenant_export_response
     std::uint64_t sizeBytes{};
 };
 
+struct file_upload_response
+{
+    std::string tenantId;
+    std::string key;
+    std::string contentType;
+    std::uint64_t sizeBytes{};
+};
+
+struct file_delete_response
+{
+    std::string key;
+    bool deleted{true};
+};
+
 } // namespace cnetboot::tenant::dto

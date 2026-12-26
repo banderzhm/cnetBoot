@@ -17,7 +17,9 @@ import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.time;
 import cnetboot.framework.web.api_router;
+import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.query;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.response;
 import cnetboot.tenant.domain.records;
@@ -61,6 +63,29 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
+
+constexpr std::size_t max_file_upload_bytes{10U * 1024U * 1024U};
+
+[[nodiscard]] auto sanitize_download_filename(std::string_view key) -> std::string
+{
+    const auto slash = key.find_last_of("/\\");
+    const std::string_view base =
+        slash == std::string_view::npos ? key : key.substr(slash + 1);
+    std::string out;
+    out.reserve(base.size());
+    for (const char ch : base)
+    {
+        const unsigned char u = static_cast<unsigned char>(ch);
+        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') ||
+            (u >= '0' && u <= '9') || ch == '.' || ch == '_' || ch == '-')
+        {
+            out.push_back(ch);
+        }
+    }
+    if (out.empty() || out == "." || out == "..")
+        return "download.bin";
+    return out;
+}
 
 } // namespace
 
@@ -357,6 +382,128 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     };
                 });
         }
+    }
+
+    if (context.capsules && context.storage)
+    {
+        api.raw_put({
+                .path = "/api/v1/files",
+                .summary = "Upload a tenant-scoped file to local or S3 object storage (?key=<path>)",
+                .operation_id = "uploadTenantFile",
+                .tag = "files",
+                .permission = "saas:file:write",
+                .success_status = 201,
+            },
+            [capsules = context.capsules, storage = context.storage](
+                cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                const auto scope = web::api_router::extract_scope(req, capsules.get());
+                if (!scope)
+                {
+                    web::respond_error(req, scope.error());
+                    co_return;
+                }
+                const auto key = web::query::value(req.query_string(), "key");
+                if (!key || key->empty())
+                {
+                    web::respond_error(req, error_code::request_invalid_argument);
+                    co_return;
+                }
+                const auto payload = co_await req.read_full_body();
+                if (payload.size() > max_file_upload_bytes)
+                {
+                    web::respond_error(req, error_code::request_invalid_argument);
+                    co_return;
+                }
+                const auto raw_ct = req.get_header("Content-Type");
+                std::string content_type = raw_ct.empty()
+                    ? std::string{"application/octet-stream"}
+                    : std::string{raw_ct};
+                const auto bytes = std::span<const std::byte>{
+                    reinterpret_cast<const std::byte*>(payload.data()),
+                    payload.size(),
+                };
+                const auto stored = co_await storage->put(
+                    *scope, *key, bytes, std::move(content_type));
+                if (!stored)
+                {
+                    web::respond_error(req, stored.error());
+                    co_return;
+                }
+                web::api_router::respond_expected<dto::file_upload_response>(
+                    req,
+                    dto::file_upload_response{
+                        .tenantId = stored->tenant_id,
+                        .key = stored->key,
+                        .contentType = stored->content_type,
+                        .sizeBytes = stored->size_bytes,
+                    },
+                    cnetmod::http::status::created);
+            });
+
+        api.raw_get({
+                .path = "/api/v1/files",
+                .summary = "Download a tenant-scoped file from local or S3 object storage (?key=<path>)",
+                .operation_id = "downloadTenantFile",
+                .tag = "files",
+                .permission = "saas:file:read",
+            },
+            [capsules = context.capsules, storage = context.storage](
+                cnetmod::http::request_context& req) -> cnetmod::task<void>
+            {
+                const auto scope = web::api_router::extract_scope(req, capsules.get());
+                if (!scope)
+                {
+                    web::respond_error(req, scope.error());
+                    co_return;
+                }
+                const auto key = web::query::value(req.query_string(), "key");
+                if (!key || key->empty())
+                {
+                    web::respond_error(req, error_code::request_invalid_argument);
+                    co_return;
+                }
+                const auto data = co_await storage->get(*scope, *key);
+                if (!data)
+                {
+                    web::respond_error(req, data.error());
+                    co_return;
+                }
+                std::string body(
+                    reinterpret_cast<const char*>(data->data()),
+                    data->size());
+                const auto filename = sanitize_download_filename(*key);
+                req.resp()
+                    .set_status(cnetmod::http::status::ok)
+                    .set_header("Content-Type", "application/octet-stream")
+                    .set_header("X-Content-Type-Options", "nosniff")
+                    .set_header("Content-Disposition",
+                        std::format("attachment; filename=\"{}\"", filename))
+                    .set_body(std::move(body));
+            });
+
+        api.del({
+                .path = "/api/v1/files",
+                .summary = "Delete a tenant-scoped file from local or S3 object storage (?key=<path>)",
+                .operation_id = "deleteTenantFile",
+                .tag = "files",
+                .permission = "saas:file:delete",
+            },
+            [storage = context.storage](const saas::tenant_scope& scope,
+                cnetmod::http::request_context& req)
+                -> cnetmod::task<web::typed_api_result<dto::file_delete_response>>
+            {
+                const auto key = web::query::value(req.query_string(), "key");
+                if (!key || key->empty())
+                    co_return std::unexpected{error_code::request_invalid_argument};
+                const auto removed = co_await storage->remove(scope, *key);
+                if (!removed)
+                    co_return std::unexpected{removed.error()};
+                co_return dto::file_delete_response{
+                    .key = *key,
+                    .deleted = true,
+                };
+            });
     }
 }
 

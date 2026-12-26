@@ -10,7 +10,10 @@ import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.realtime_hub;
 import cnetboot.framework.security.secret_vault;
+import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.tenant;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.test_client;
 import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.tenant.controller.tenant_control_routes;
 
@@ -171,6 +174,103 @@ void check_control_routes_and_openapi(checklist& expect)
         "SaaS control-plane routes register cleanly in OpenAPI 3.1 document");
 }
 
+void check_local_file_upload_download(checklist& expect)
+{
+    const auto temp_root = std::filesystem::temp_directory_path() / "cnetboot_file_routes_test";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_root, ec);
+
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put(saas::tenant_capsule{
+        .tenant_id = "acme",
+        .plan = "pro",
+    });
+    capsules->put(saas::tenant_capsule{
+        .tenant_id = "beta",
+        .plan = "pro",
+    });
+
+    auto storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(temp_root);
+    auto openapi = std::make_shared<web::openapi_builder>();
+    cnetmod::http::router router;
+    cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
+        .capsules = capsules,
+        .storage = storage,
+        .openapi = openapi,
+    });
+
+    const auto spec_json =
+        cnetmod::json::write_document(openapi->build_document()).value_or("");
+    expect.check(spec_json.contains("\"/api/v1/files\""),
+        "file upload/download/delete routes appear in OpenAPI 3.1 document");
+
+    web::test_client client{router, {
+        cnetboot::framework::tenant::tenant_middleware({
+            .enabled = true,
+            .require_header = true,
+            .header_name = "X-Tenant-ID",
+            .default_tenant = "default",
+        }),
+    }};
+
+    const std::string binary_payload{"\x00\x01\x02hello", 8};
+    const auto uploaded = client.request(
+        "PUT",
+        "/api/v1/files?key=avatars/logo.bin",
+        binary_payload,
+        {{"X-Tenant-ID", "acme"}, {"Content-Type", "application/octet-stream"}});
+    expect.check(uploaded.status == 201 &&
+            uploaded.body.contains("\"tenantId\":\"acme\"") &&
+            uploaded.body.contains("\"key\":\"avatars/logo.bin\"") &&
+            uploaded.body.contains("\"sizeBytes\":8"),
+        "PUT /api/v1/files writes binary payload into local_object_storage");
+
+    const auto downloaded = client.request(
+        "GET",
+        "/api/v1/files?key=avatars/logo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(downloaded.status == 200 &&
+            downloaded.body == binary_payload &&
+            downloaded.header("X-Content-Type-Options") == "nosniff" &&
+            downloaded.header("Content-Disposition") == "attachment; filename=\"logo.bin\"",
+        "GET /api/v1/files returns exact bytes with nosniff and attachment headers");
+
+    const auto cross_tenant = client.request(
+        "GET",
+        "/api/v1/files?key=avatars/logo.bin",
+        {},
+        {{"X-Tenant-ID", "beta"}});
+    expect.check(cross_tenant.status == 404,
+        "GET /api/v1/files enforces strict cross-tenant isolation");
+
+    const auto traversal = client.request(
+        "PUT",
+        "/api/v1/files?key=../../etc/passwd",
+        "evil",
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(traversal.status == 400 || traversal.status == 403,
+        "PUT /api/v1/files blocks path traversal attacks via path_guard");
+
+    const auto deleted = client.request(
+        "DELETE",
+        "/api/v1/files?key=avatars/logo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(deleted.status == 200 && deleted.body.contains("\"deleted\":true"),
+        "DELETE /api/v1/files removes stored object");
+
+    const auto after_delete = client.request(
+        "GET",
+        "/api/v1/files?key=avatars/logo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(after_delete.status == 404,
+        "GET /api/v1/files returns 404 after deletion");
+
+    std::filesystem::remove_all(temp_root, ec);
+}
+
 } // namespace
 
 auto main() -> int
@@ -179,5 +279,6 @@ auto main() -> int
     check_secret_vault(expect);
     check_realtime_hub_and_cluster_fanout(expect);
     check_control_routes_and_openapi(expect);
+    check_local_file_upload_download(expect);
     return expect.report();
 }

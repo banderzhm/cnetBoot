@@ -419,6 +419,29 @@ public:
         return *this;
     }
 
+    /// Escape hatch for raw PUT handlers (e.g. binary file uploads).
+    template <typename Handler>
+    auto raw_put(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        record_openapi<void, void>("PUT", spec);
+        routes_->put(spec.path, std::forward<Handler>(handler), build_metadata(spec));
+        return *this;
+    }
+
+    [[nodiscard]] static auto extract_scope(const cnetmod::http::request_context& req,
+        const cnetboot::framework::saas::tenant_capsule_store* capsules)
+        -> std::expected<cnetboot::framework::saas::tenant_scope,
+            cnetboot::framework::error::error_code>
+    {
+        if (capsules == nullptr)
+            return std::unexpected{cnetboot::framework::error::error_code::tenant_invalid};
+        const auto tenant_id = cnetboot::framework::tenant::current_tenant(req);
+        if (auto issued = cnetboot::framework::saas::tenant_scope_issuer::issue_from_store(
+                *capsules, tenant_id))
+            return std::move(*issued);
+        return std::unexpected{cnetboot::framework::error::error_code::tenant_invalid};
+    }
+
 private:
     [[nodiscard]] static auto to_openapi_path(std::string_view path) -> std::string
     {
@@ -489,20 +512,6 @@ private:
             !std::same_as<std::remove_cvref_t<RespDto>, cnetmod::json::document>)
             op.response_schema = json_schema_for<RespDto>();
         openapi_->add_operation(std::move(op));
-    }
-
-    [[nodiscard]] static auto extract_scope(const cnetmod::http::request_context& req,
-        const cnetboot::framework::saas::tenant_capsule_store* capsules)
-        -> std::expected<cnetboot::framework::saas::tenant_scope,
-            cnetboot::framework::error::error_code>
-    {
-        if (capsules == nullptr)
-            return std::unexpected{cnetboot::framework::error::error_code::tenant_invalid};
-        const auto tenant_id = cnetboot::framework::tenant::current_tenant(req);
-        if (auto issued = cnetboot::framework::saas::tenant_scope_issuer::issue_from_store(
-                *capsules, tenant_id))
-            return std::move(*issued);
-        return std::unexpected{cnetboot::framework::error::error_code::tenant_invalid};
     }
 
     cnetmod::http::router* routes_;
