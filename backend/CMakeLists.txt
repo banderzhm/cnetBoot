@@ -6,6 +6,36 @@ include(cmake/Toolchain.cmake)
 
 find_package(cnetmod 2 CONFIG REQUIRED)
 
+set(CNETBOOT_GIT_SHA "unknown")
+find_package(Git QUIET)
+if(Git_FOUND)
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE _cnetboot_git_sha
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _cnetboot_git_rc)
+    if(_cnetboot_git_rc EQUAL 0 AND NOT _cnetboot_git_sha STREQUAL "")
+        set(CNETBOOT_GIT_SHA "${_cnetboot_git_sha}")
+    endif()
+endif()
+string(TIMESTAMP CNETBOOT_BUILD_TIME "%Y-%m-%dT%H:%M:%SZ" UTC)
+
+set(_cnetboot_mq_backends "outbox,redis_stream")
+if(TARGET cnetmod::amqp091)
+    string(APPEND _cnetboot_mq_backends ",amqp091")
+endif()
+if(TARGET cnetmod::amqp10)
+    string(APPEND _cnetboot_mq_backends ",amqp10")
+endif()
+if(TARGET cnetmod::kafka)
+    string(APPEND _cnetboot_mq_backends ",kafka")
+endif()
+if(TARGET cnetmod::mqtt)
+    string(APPEND _cnetboot_mq_backends ",mqtt")
+endif()
+
 add_subdirectory(framework)
 add_subdirectory(modules)
 
@@ -44,6 +74,15 @@ target_link_libraries(cnetboot_server PRIVATE
     cnetboot::billing_web
     cnetboot::tenant
     cnetboot::tenant_web)
+
+target_compile_definitions(cnetboot_server PRIVATE
+    CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
+    CNETBOOT_GIT_SHA_STR="${CNETBOOT_GIT_SHA}"
+    CNETBOOT_BUILD_TIME_STR="${CNETBOOT_BUILD_TIME}"
+    CNETBOOT_MQ_BACKENDS_STR="${_cnetboot_mq_backends}")
+target_compile_definitions(cnetboot_framework_web PRIVATE
+    CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
+    CNETBOOT_GIT_SHA_STR="${CNETBOOT_GIT_SHA}")
 
 if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
     if(APPLE)

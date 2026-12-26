@@ -21,6 +21,19 @@ namespace health = cnetboot::framework::health;
 namespace saas = cnetboot::framework::saas;
 namespace web = cnetboot::framework::web;
 
+#ifndef CNETBOOT_VERSION_STR
+#define CNETBOOT_VERSION_STR "0.1.0"
+#endif
+#ifndef CNETBOOT_GIT_SHA_STR
+#define CNETBOOT_GIT_SHA_STR "unknown"
+#endif
+#ifndef CNETBOOT_BUILD_TIME_STR
+#define CNETBOOT_BUILD_TIME_STR "unknown"
+#endif
+#ifndef CNETBOOT_MQ_BACKENDS_STR
+#define CNETBOOT_MQ_BACKENDS_STR "outbox,redis_stream"
+#endif
+
 void print_help()
 {
     std::println(
@@ -32,7 +45,22 @@ void print_help()
         "                         [--profile <name>]         Override runtime_profile (dev_memory|prod_durable)\n"
         "                         [--json]                   Emit machine-readable JSON report\n"
         "  cnetboot_server export-artifacts [--out <dir>]    Export openapi.json, client.ts, rbac_seed.sql offline\n"
+        "  cnetboot_server --version [--json]                Print build version, git SHA, timestamp, and MQ protocols\n"
         "  cnetboot_server --help                            Show this help message");
+}
+
+void print_version(bool json_output)
+{
+    if (json_output)
+    {
+        std::println(
+            "{{\"name\":\"cnetboot_server\",\"version\":\"{}\",\"git_sha\":\"{}\",\"build_time\":\"{}\",\"mq_backends\":\"{}\"}}",
+            CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
+        return;
+    }
+    std::println(
+        "cnetboot_server {} (git {}, built {}, mq={})",
+        CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
 }
 
 struct offline_contract_bundle
@@ -69,9 +97,15 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
     {
         const std::string_view first{argv[i]};
         if (first == "serve" || first == "doctor" || first == "export-artifacts" ||
-            first == "--help" || first == "-h" || first == "help")
+            first == "--help" || first == "-h" || first == "help" ||
+            first == "--version" || first == "-v" || first == "version")
         {
-            cli.command = (first == "-h" || first == "help") ? "--help" : std::string{first};
+            if (first == "-h" || first == "help")
+                cli.command = "--help";
+            else if (first == "-v" || first == "version")
+                cli.command = "--version";
+            else
+                cli.command = std::string{first};
             ++i;
         }
         else if (!first.starts_with('-'))
@@ -94,6 +128,8 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
             cli.json_output = true;
         else if (arg == "--help" || arg == "-h")
             cli.command = "--help";
+        else if (arg == "--version" || arg == "-v")
+            cli.command = "--version";
     }
     return cli;
 }
@@ -272,6 +308,11 @@ auto dispatch_cli(int argc, char** argv) -> int
     if (cli.command == "--help")
     {
         print_help();
+        return 0;
+    }
+    if (cli.command == "--version")
+    {
+        print_version(cli.json_output);
         return 0;
     }
     if (cli.command == "doctor")

@@ -101,6 +101,13 @@ auto readiness_aggregator::evaluate() const -> cnetmod::task<readiness_report>
     co_return report;
 }
 
+#ifndef CNETBOOT_VERSION_STR
+#define CNETBOOT_VERSION_STR "0.1.0"
+#endif
+#ifndef CNETBOOT_GIT_SHA_STR
+#define CNETBOOT_GIT_SHA_STR "unknown"
+#endif
+
 auto liveness_handler() -> cnetmod::http::handler_fn
 {
     return [](cnetmod::http::request_context& request) -> cnetmod::task<void>
@@ -108,7 +115,9 @@ auto liveness_handler() -> cnetmod::http::handler_fn
         request.resp()
             .set_status(cnetmod::http::status::ok)
             .set_header("Content-Type", "application/json")
-            .set_body(std::string_view{"{\"status\":\"UP\"}"});
+            .set_body(std::string_view{
+                "{\"status\":\"UP\",\"version\":\"" CNETBOOT_VERSION_STR
+                "\",\"git_sha\":\"" CNETBOOT_GIT_SHA_STR "\"}"});
         co_return;
     };
 }

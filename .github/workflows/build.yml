@@ -23,6 +23,31 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
 
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: cnetboot_dev_password
+          MYSQL_DATABASE: cnetboot
+          MYSQL_USER: cnetboot
+          MYSQL_PASSWORD: cnetboot_dev_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pcnetboot_dev_password"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
     steps:
       - name: Checkout cnetBoot
         uses: actions/checkout@v5
@@ -98,9 +123,138 @@ jobs:
           CNETBOOT_CXX_LAUNCHER: sccache
         run: ./script/wsl_clang_build.sh
 
-      - name: Run tests
+      - name: Run tests (with live MySQL 8.4 + Redis 7)
         shell: bash
+        env:
+          CNETBOOT_TEST_MYSQL_HOST: 127.0.0.1
+          CNETBOOT_TEST_MYSQL_PORT: "3306"
+          CNETBOOT_TEST_MYSQL_USER: cnetboot
+          CNETBOOT_TEST_MYSQL_PASSWORD: cnetboot_dev_password
+          CNETBOOT_TEST_MYSQL_DB: cnetboot
+          CNETBOOT_TEST_REDIS_HOST: 127.0.0.1
+          CNETBOOT_TEST_REDIS_PORT: "6379"
         run: ctest --test-dir backend/build-clang --output-on-failure -j4
+
+      - name: Verify binary provenance, doctor, and live boot
+        shell: bash
+        env:
+          CNETBOOT_DATABASE_PASSWORD: cnetboot_dev_password
+          CNETBOOT_JWT_SECRET: ci-verify-secret-0123456789abcdef0123456789
+          CNETBOOT_VAULT_KEY: ci-verify-vault-master-key-0123456789abcdef
+        run: |
+          set -euo pipefail
+          ./backend/build-clang/cnetboot_server --version
+          ./backend/build-clang/cnetboot_server --version --json
+          ./backend/build-clang/cnetboot_server doctor --config backend/build-clang/application.yaml
+          (cd backend/build-clang && ./cnetboot_server serve --config application.yaml > /tmp/cnetboot-ci.log 2>&1) &
+          server_pid=$!
+          ready=0
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8080/health/ready >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [[ "$ready" != "1" ]]; then
+            cat /tmp/cnetboot-ci.log >&2
+            kill -TERM "$server_pid" 2>/dev/null || true
+            exit 1
+          fi
+          curl -fsS http://127.0.0.1:8080/health/live
+          echo
+          curl -fsS http://127.0.0.1:8080/health/ready
+          echo
+          kill -TERM "$server_pid"
+          wait "$server_pid"
+
+  linux-asan-ubsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout cnetBoot
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          submodules: false
+
+      - name: Resolve cnetmod submodule SHA
+        id: cnetmod_ref
+        shell: bash
+        run: |
+          sha="$(git ls-tree HEAD 3rdparty/cnetmod | awk '{print $3}')"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached CMake 4.1.2 (Linux)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/cmake-4.1.2
+          key: cmake-4.1.2-linux-x86_64
+
+      - name: Install build tools
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wget ninja-build liburing-dev mold
+          llvm_installer="$RUNNER_TEMP/llvm.sh"
+          wget -q https://apt.llvm.org/llvm.sh -O "$llvm_installer"
+          chmod +x "$llvm_installer"
+          sudo "$llvm_installer" 23
+          sudo apt-get install -y clang-tools-23 lld-23 libc++-23-dev libc++abi-23-dev
+          cmake_root="$RUNNER_TEMP/cmake-4.1.2"
+          if [[ ! -x "$cmake_root/bin/cmake" ]]; then
+            cmake_installer="$RUNNER_TEMP/cmake-4.1.2-linux-x86_64.sh"
+            wget -q https://github.com/Kitware/CMake/releases/download/v4.1.2/cmake-4.1.2-linux-x86_64.sh -O "$cmake_installer"
+            chmod +x "$cmake_installer"
+            mkdir -p "$cmake_root"
+            "$cmake_installer" --skip-license --prefix="$cmake_root"
+          fi
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          echo "$cmake_root/bin" >> "$GITHUB_PATH"
+
+      - name: Enable sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.16.0"
+
+      - name: Restore prebuilt cnetmod cache
+        id: cnetmod_cache
+        uses: actions/cache@v4
+        with:
+          path: 3rdparty/wsl-clang
+          key: cnetmod-linux-clang23-${{ steps.cnetmod_ref.outputs.sha }}-${{ hashFiles('script/wsl_clang_3rdparty_build.sh') }}
+
+      - name: Prebuild and install cnetmod
+        if: steps.cnetmod_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          CNETBOOT_JOBS: 4
+          CNETBOOT_FRESH: 1
+        run: ./script/wsl_clang_3rdparty_build.sh
+
+      - name: Initialize cnetmod AGENTS.md for architecture gate
+        if: steps.cnetmod_cache.outputs.cache-hit == 'true'
+        shell: bash
+        run: git submodule update --init --depth 1 -- 3rdparty/cnetmod
+
+      - name: Build cnetBoot with ASan + UBSan
+        shell: bash
+        env:
+          CNETBOOT_BUILD_DIR: backend/build-asan
+          CNETBOOT_BUILD_TYPE: RelWithDebInfo
+          CNETBOOT_SANITIZERS: address,undefined
+          CNETBOOT_BUILD_TESTING: ON
+          CNETBOOT_JOBS: 4
+          CNETBOOT_CXX_LAUNCHER: sccache
+        run: ./script/wsl_clang_build.sh
+
+      - name: Run tests under ASan + UBSan
+        shell: bash
+        env:
+          ASAN_OPTIONS: detect_leaks=0:detect_container_overflow=0:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir backend/build-asan --output-on-failure -j4
 
   windows-msvc:
     runs-on: windows-latest

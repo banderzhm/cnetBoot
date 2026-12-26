@@ -8,6 +8,8 @@ cnetmod_dir="$root/3rdparty/wsl-clang/lib/cmake/cnetmod"
 default_jobs="$(nproc 2>/dev/null || echo 4)"
 jobs="${CNETBOOT_JOBS:-$default_jobs}"
 build_testing="${CNETBOOT_BUILD_TESTING:-OFF}"
+build_type="${CNETBOOT_BUILD_TYPE:-Release}"
+sanitizers="${CNETBOOT_SANITIZERS:-}"
 
 for tool in cmake ninja clang++; do
     command -v "$tool" >/dev/null || { echo "Missing required tool: $tool" >&2; exit 1; }
@@ -33,8 +35,15 @@ if [[ "$need_configure" == 1 ]]; then
     if [[ -n "${CNETBOOT_CXX_LAUNCHER:-}" ]]; then
         cmake_extra+=("-DCMAKE_CXX_COMPILER_LAUNCHER=${CNETBOOT_CXX_LAUNCHER}")
     fi
+    if [[ -n "$sanitizers" ]]; then
+        cmake_extra+=(
+            "-DCMAKE_CXX_FLAGS=-fsanitize=${sanitizers} -fno-omit-frame-pointer"
+            "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=${sanitizers}"
+            "-DCNETBOOT_STRIP_RELEASE=OFF"
+        )
+    fi
     cmake "${fresh[@]}" -S "$source_dir" -B "$build_dir" -G Ninja \
-        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_BUILD_TYPE="$build_type" \
         -DCMAKE_CXX_COMPILER="$(command -v clang++)" \
         "${cmake_extra[@]}" \
         -DBUILD_TESTING="$build_testing" \

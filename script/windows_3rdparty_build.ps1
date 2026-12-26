@@ -3,7 +3,8 @@ param(
     [string]$InstallPrefix,
     [string]$Configuration = 'Release',
     [int]$Jobs = 0,
-    [switch]$Fresh
+    [switch]$Fresh,
+    [switch]$EnableMqProtocols
 )
 
 $ErrorActionPreference = 'Stop'
@@ -107,6 +108,15 @@ $options = @(
     '-DCNETMOD_USE_MIMALLOC=OFF',
     "-DCMAKE_INSTALL_PREFIX=$InstallPrefix"
 )
+if ($EnableMqProtocols) {
+    $options += @(
+        '-DCNETMOD_ENABLE_AMQP091=ON',
+        '-DCNETMOD_ENABLE_AMQP10=ON',
+        '-DCNETMOD_ENABLE_KAFKA=ON',
+        '-DCNETMOD_ENABLE_MQTT=ON',
+        '-DCNETMOD_ENABLE_WEBSOCKET=ON'
+    )
+}
 
 [string[]]$freshArg = @()
 if ($Fresh) { $freshArg += '--fresh' }
