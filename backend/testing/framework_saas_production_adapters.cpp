@@ -398,6 +398,30 @@ void check_local_file_upload_download(checklist& expect)
     expect.check(aborted.status == 200 && aborted.body.contains("\"aborted\":true"),
         "DELETE /api/v1/files/multipart/:uploadId aborts and purges staging parts");
 
+    // Orphan multipart GC purges stale staging uploads without touching committed files
+    const auto orphan_init = client.post_json(
+        "/api/v1/files/multipart/init",
+        cnetmod::json::object({{"key", "videos/orphan.bin"}}),
+        {{"X-Tenant-ID", "acme"}});
+    const auto orphan_doc = orphan_init.json();
+    const std::string orphan_id =
+        (orphan_doc && orphan_doc->contains("uploadId"))
+            ? (*orphan_doc)["uploadId"].get<std::string>()
+            : std::string{};
+    expect.check(orphan_init.status == 201 && !orphan_id.empty(),
+        "orphan multipart upload created for GC test");
+    const auto purged = cnetmod::sync_wait(
+        storage->purge_expired_multiparts(std::chrono::seconds{0}));
+    expect.check(purged.has_value() && *purged == 1U,
+        "purge_expired_multiparts removes stale orphan staging uploads");
+    const auto still_present = client.request(
+        "HEAD",
+        "/api/v1/files?key=videos/demo.bin",
+        {},
+        {{"X-Tenant-ID", "acme"}});
+    expect.check(still_present.status == 200,
+        "purge_expired_multiparts leaves committed objects untouched");
+
     std::filesystem::remove_all(temp_root, ec);
 }
 

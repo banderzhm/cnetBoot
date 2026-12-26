@@ -121,6 +121,12 @@ auto object_storage::abort_multipart(
     co_return std::unexpected{error_code::request_method_not_allowed};
 }
 
+auto object_storage::purge_expired_multiparts(std::chrono::seconds)
+    -> cnetmod::task<std::expected<std::size_t, error_code>>
+{
+    co_return std::size_t{0};
+}
+
 local_object_storage::local_object_storage(std::filesystem::path root_dir)
     : root_dir_{std::move(root_dir)}
 {
@@ -473,6 +479,54 @@ auto local_object_storage::abort_multipart(
     if (ec)
         co_return std::unexpected{error_code::system_internal_error};
     co_return {};
+}
+
+auto local_object_storage::purge_expired_multiparts(std::chrono::seconds max_age)
+    -> cnetmod::task<std::expected<std::size_t, error_code>>
+{
+    std::error_code ec;
+    if (!std::filesystem::is_directory(root_dir_, ec))
+        co_return std::size_t{0};
+
+    const auto now = std::filesystem::file_time_type::clock::now();
+    std::size_t purged = 0;
+
+    for (const auto& tenant_entry : std::filesystem::directory_iterator(root_dir_, ec))
+    {
+        if (!tenant_entry.is_directory())
+            continue;
+        const auto mp_root = tenant_entry.path() / ".multipart";
+        std::error_code mp_ec;
+        if (!std::filesystem::is_directory(mp_root, mp_ec))
+            continue;
+
+        for (const auto& upload_entry : std::filesystem::directory_iterator(mp_root, mp_ec))
+        {
+            if (!upload_entry.is_directory())
+                continue;
+            const auto name = upload_entry.path().filename().string();
+            if (!is_valid_upload_id(name))
+                continue;
+
+            std::error_code ts_ec;
+            const auto meta = upload_entry.path() / "meta.txt";
+            const auto mtime = std::filesystem::is_regular_file(meta, ts_ec)
+                ? std::filesystem::last_write_time(meta, ts_ec)
+                : std::filesystem::last_write_time(upload_entry.path(), ts_ec);
+            if (ts_ec)
+                continue;
+
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - mtime);
+            if (age >= max_age)
+            {
+                std::error_code rm_ec;
+                std::filesystem::remove_all(upload_entry.path(), rm_ec);
+                if (!rm_ec)
+                    ++purged;
+            }
+        }
+    }
+    co_return purged;
 }
 
 } // namespace cnetboot::framework::storage

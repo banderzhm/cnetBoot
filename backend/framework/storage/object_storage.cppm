@@ -87,6 +87,10 @@ public:
         std::string_view upload_id)
         -> cnetmod::task<std::expected<void,
             cnetboot::framework::error::error_code>>;
+
+    [[nodiscard]] virtual auto purge_expired_multiparts(std::chrono::seconds max_age)
+        -> cnetmod::task<std::expected<std::size_t,
+            cnetboot::framework::error::error_code>>;
 };
 
 
@@ -146,6 +150,10 @@ public:
         const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view upload_id)
         -> cnetmod::task<std::expected<void,
+            cnetboot::framework::error::error_code>> override;
+
+    [[nodiscard]] auto purge_expired_multiparts(std::chrono::seconds max_age)
+        -> cnetmod::task<std::expected<std::size_t,
             cnetboot::framework::error::error_code>> override;
 
 private:

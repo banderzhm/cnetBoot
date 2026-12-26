@@ -191,10 +191,12 @@ cnetboot_module(tenant
 cnetboot_module(tenant_web
     SOURCES
         tenant/controller/tenant_control_routes.cpp
+        tenant/controller/file_routes.cpp
         tenant/controller/api_key_auth_middleware.cpp
         tenant/controller/oidc_auth_routes.cpp
     MODULES
         tenant/controller/tenant_control_routes.cppm
+        tenant/controller/file_routes.cppm
         tenant/controller/api_key_auth_middleware.cppm
         tenant/controller/oidc_auth_routes.cppm
     CNETMOD cnetmod::http

@@ -23,6 +23,7 @@ import cnetboot.framework.saas.records;
 import cnetboot.framework.saas.redis_gas_bank;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.tenant_lifecycle;
+import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.s3_object_storage;
@@ -353,6 +354,35 @@ auto tenant_module::compose(app::composition_context& context)
                     .detail = "accepting traffic",
                 };
             });
+    }
+
+    if (auto scheduler = di.shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
+        scheduler && storage)
+    {
+        if (auto reg = scheduler->register_job({
+                .name = "multipart-gc",
+                .interval = std::chrono::hours{1},
+                .lock_ttl = std::chrono::minutes{5},
+                .handler = [store = storage]()
+                    -> cnetmod::task<std::expected<void, std::string>>
+                {
+                    const auto purged =
+                        co_await store->purge_expired_multiparts(std::chrono::hours{24});
+                    if (!purged)
+                        co_return std::unexpected{"multipart-gc failed"};
+                    if (*purged > 0U)
+                    {
+                        logger::info{
+                            "cnetboot: multipart-gc purged {} expired staging upload(s)",
+                            *purged};
+                    }
+                    co_return {};
+                },
+            });
+            !reg)
+        {
+            return std::unexpected{reg.error()};
+        }
     }
 
     tenant_mod::declare_tenant_control_routes(context.routes, {
