@@ -1,8 +1,13 @@
 
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 export module cnetboot.framework.web.rate_limit;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetmod.protocol.redis;
 
@@ -99,3 +104,15 @@ inline constexpr std::string_view edge_section_name{"edge"};
     -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::framework::web
+
+CNETMOD_JSON(cnetboot::framework::web::rate_limit_rule,
+    CNETMOD_JSON_FIELD(rate_per_second),
+    CNETMOD_JSON_FIELD(burst))
+
+CNETMOD_JSON(cnetboot::framework::web::rate_limit_rules,
+    CNETMOD_JSON_FIELD(login),
+    CNETMOD_JSON_FIELD(ai))
+
+CNETMOD_JSON(cnetboot::framework::web::edge_options,
+    CNETMOD_JSON_FIELD(trusted_proxies),
+    CNETMOD_JSON_FIELD(rate_limits))

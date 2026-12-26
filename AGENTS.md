@@ -339,6 +339,9 @@ cmake --build backend/build-clang -j8 && ctest --test-dir backend/build-clang --
   - Automatic fast linker detection (`mold` preferred, `lld` fallback) paired with Ninja `compile_pool` / `link_pool` job pools.
   - Never disable these options or merge `*_web` controller sources back into core `cnetboot_<ctx>` targets.
 
+- **Single-source module catalog (`cnetboot_module`)**: every module in `backend/bootstrap/modules.cppm` inherits `cnetboot_module`, overrides `declare_offline_contract(...)` alongside `compose(...)`, and is registered once in `make_module_catalog()` / `register_all_modules()`. `serve`, `doctor`, and `export-artifacts` all consume this single catalog; never duplicate route declarations in `application.cpp`. `doctor` runs `cnetmod::application::load_configuration` + every module's `configure_options()` validators against the real YAML file.
+- **Unified outbound HTTP & async MQ primitives**: all external HTTP calls (S3/MinIO, Webhooks, Stripe/Alipay/WeChat Pay, OIDC) MUST use `cnetboot.framework.web.outbound_http_client` (lock-free thread-local per-loop `cnetmod::http::client_pool`, SSRF private-network guard, retry, and `traceparent` propagation). Async/scheduled fan-out uses `cnetboot.framework.mq.message_queue` (`mq.backend: outbox | redis_stream | amqp | kafka | mqtt`). Production restart verification is automated via `script/prod_smoke_restart.sh`.
+
 Install prefixes are `3rdparty/windows/` and `3rdparty/wsl-clang/`; build/install output is never committed. Real MySQL/Redis and tenant/security changes require real-service success, failure, timeout, concurrency, revocation, deletion, cross-tenant, and hierarchy tests. Report skipped tests explicitly.
 
 ## Pre-commit checklist

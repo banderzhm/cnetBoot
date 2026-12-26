@@ -1,8 +1,13 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 export module cnetboot.bootstrap.modules;
 
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetboot.framework.config.saas_settings;
@@ -17,6 +22,7 @@ import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.security.secret_vault;
+import cnetboot.framework.web.openapi;
 import cnetboot.system.service.login_guard;
 import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
@@ -32,6 +38,24 @@ inline constexpr std::string_view session_cache{"primary"};
 
 
 inline constexpr std::string_view business_statements{"business"};
+
+
+struct offline_contract_context
+{
+    cnetmod::http::router& routes;
+    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi;
+    std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store> capsules;
+    std::shared_ptr<cnetboot::framework::saas::workspace_directory> workspaces;
+};
+
+
+/// Base class for all cnetBoot modules. Unifies runtime composition, strong-typed
+/// option validation, and offline contract/OpenAPI/RBAC declaration in one catalog.
+class cnetboot_module : public cnetmod::application::application_module
+{
+public:
+    virtual void declare_offline_contract(const offline_contract_context&) const {}
+};
 
 
 struct platform_options
@@ -93,7 +117,7 @@ struct startup_migration_state
     std::atomic<std::int64_t> current_version{0};
 };
 
-class platform_module final : public cnetmod::application::application_module
+class platform_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -124,7 +148,7 @@ private:
 };
 
 
-class tenant_module final : public cnetmod::application::application_module
+class tenant_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -134,6 +158,7 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    void declare_offline_contract(const offline_contract_context& context) const override;
     [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
         -> cnetmod::task<std::expected<void, std::error_code>> override;
     [[nodiscard]] auto on_stopping(cnetmod::application::application_runtime& runtime)
@@ -154,7 +179,7 @@ private:
 };
 
 
-class billing_module final : public cnetmod::application::application_module
+class billing_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -164,6 +189,7 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    void declare_offline_contract(const offline_contract_context& context) const override;
     [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
         -> cnetmod::task<std::expected<void, std::error_code>> override;
 
@@ -181,7 +207,7 @@ struct identity_options
 };
 
 
-class identity_module final : public cnetmod::application::application_module
+class identity_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -191,10 +217,11 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    void declare_offline_contract(const offline_contract_context& context) const override;
 };
 
 
-class ai_module final : public cnetmod::application::application_module
+class ai_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -204,10 +231,11 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    void declare_offline_contract(const offline_contract_context& context) const override;
 };
 
 
-class chat_module final : public cnetmod::application::application_module
+class chat_module final : public cnetboot_module
 {
 public:
     [[nodiscard]] auto name() const -> std::string_view override;
@@ -217,6 +245,47 @@ public:
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
+    void declare_offline_contract(const offline_contract_context& context) const override;
 };
+
+
+/// Single source of truth for all registered cnetBoot modules.
+/// Used identically by `serve`, `doctor`, and `export-artifacts`.
+[[nodiscard]] inline auto make_module_catalog()
+    -> std::vector<std::unique_ptr<cnetboot_module>>
+{
+    std::vector<std::unique_ptr<cnetboot_module>> catalog;
+    catalog.push_back(std::make_unique<platform_module>());
+    catalog.push_back(std::make_unique<tenant_module>());
+    catalog.push_back(std::make_unique<billing_module>());
+    catalog.push_back(std::make_unique<identity_module>());
+    catalog.push_back(std::make_unique<ai_module>());
+    catalog.push_back(std::make_unique<chat_module>());
+    return catalog;
+}
+
+inline void register_all_modules(cnetmod::application::application_builder& builder)
+{
+    builder.add_module<platform_module>()
+        .add_module<tenant_module>()
+        .add_module<billing_module>()
+        .add_module<identity_module>()
+        .add_module<ai_module>()
+        .add_module<chat_module>();
+}
 
 } // namespace cnetboot::bootstrap
+
+CNETMOD_JSON(cnetboot::bootstrap::platform_options,
+    CNETMOD_JSON_FIELD(mapper_directory),
+    CNETMOD_JSON_FIELD(runtime_profile),
+    CNETMOD_JSON_FIELD(cors_allow_origins),
+    CNETMOD_JSON_FIELD(auto_sync_permissions),
+    CNETMOD_JSON_FIELD(storage_root),
+    CNETMOD_JSON_FIELD(sql_debug_log),
+    CNETMOD_JSON_FIELD(slow_query_threshold_ms),
+    CNETMOD_JSON_FIELD(trace_debug_log))
+
+CNETMOD_JSON(cnetboot::bootstrap::identity_options,
+    CNETMOD_JSON_FIELD(login),
+    CNETMOD_JSON_FIELD(principal_cache_seconds))

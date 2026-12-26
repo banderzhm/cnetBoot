@@ -1,3 +1,7 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 /**
  * @brief Versioned SQL schema migration engine with checksum verification and
  *        distributed advisory locking.
@@ -6,6 +10,7 @@ export module cnetboot.framework.migration;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.json;
 
 export namespace cnetboot::framework::migration {
 
@@ -94,3 +99,10 @@ private:
 };
 
 } // namespace cnetboot::framework::migration
+
+CNETMOD_JSON(cnetboot::framework::migration::migration_options,
+    CNETMOD_JSON_FIELD(enabled),
+    CNETMOD_JSON_FIELD(verify_only),
+    CNETMOD_JSON_FIELD(directory),
+    CNETMOD_JSON_FIELD(lock_name),
+    CNETMOD_JSON_FIELD(lock_timeout_seconds))

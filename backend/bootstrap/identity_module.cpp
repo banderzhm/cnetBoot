@@ -279,4 +279,21 @@ auto identity_module::compose(application::composition_context& context)
     return {};
 }
 
+void identity_module::declare_offline_contract(const offline_contract_context& context) const
+{
+    system::detail::declare_auth_handlers(context.routes, {
+        .edge = std::make_shared<cnetboot::framework::web::edge_options>(),
+        .openapi = context.openapi,
+    });
+    system::declare_user_routes(
+        context.routes,
+        [](const cnetmod::http::request_context&)
+            -> std::expected<std::unique_ptr<system::user_service>,
+                cnetboot::framework::error::error_code> {
+            return std::unexpected{cnetboot::framework::error::error_code::upstream_unavailable};
+        },
+        context.openapi);
+    system::declare_authorization_routes(context.routes, {}, context.openapi);
+}
+
 } // namespace cnetboot::bootstrap

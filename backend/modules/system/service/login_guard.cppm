@@ -1,8 +1,13 @@
 
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 export module cnetboot.system.service.login_guard;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetmod.protocol.redis;
 import cnetboot.framework.error;
 
@@ -47,3 +52,9 @@ private:
 };
 
 } // namespace cnetboot::system
+
+CNETMOD_JSON(cnetboot::system::login_protection_options,
+    CNETMOD_JSON_FIELD(max_account_failures),
+    CNETMOD_JSON_FIELD(max_client_failures),
+    CNETMOD_JSON_FIELD(window_seconds),
+    CNETMOD_JSON_FIELD(lock_seconds))

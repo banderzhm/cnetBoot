@@ -35,6 +35,7 @@ import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.domain.records;
 import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.tenant_hydrator;
 import cnetboot.tenant.service.webhook_resource_store;
 
 namespace cnetboot::bootstrap {
@@ -434,6 +435,26 @@ auto tenant_module::compose(app::composition_context& context)
     return {};
 }
 
+void tenant_module::declare_offline_contract(const offline_contract_context& context) const
+{
+    tenant_mod::declare_tenant_control_routes(context.routes, {
+        .capsules = context.capsules,
+        .api_keys = std::make_shared<tenant_mod::api_key_store>(),
+        .webhooks = std::make_shared<tenant_mod::webhook_dispatcher>(
+            tenant_mod::webhook_transport{}),
+        .lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>(),
+        .storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(
+            std::filesystem::temp_directory_path() / "cnetboot-offline-storage"),
+        .workspaces = context.workspaces,
+        .jobs = std::make_shared<saas::async_job_runner>(),
+        .openapi = context.openapi,
+    });
+    tenant_mod::declare_oidc_auth_routes(context.routes, {
+        .workspaces = context.workspaces,
+        .openapi = context.openapi,
+    });
+}
+
 auto tenant_module::on_started(app::application_runtime& runtime)
     -> cnetmod::task<std::expected<void, std::error_code>>
 {
@@ -474,109 +495,20 @@ auto tenant_module::on_started(app::application_runtime& runtime)
     // Hydrate tenant control-plane state (API keys, webhooks, invites) from MySQL on cold start.
     if (tenant_mapper_)
     {
-        if (api_keys_)
-        {
-            if (const auto keys = co_await tenant_mapper_->list_api_keys())
-            {
-                for (const auto& row : *keys)
-                {
-                    tenant_mod::api_key_record rec{
-                        .key_id = row.key_id,
-                        .tenant_id = row.tenant_id,
-                        .name = row.name,
-                        .prefix = row.prefix,
-                        .key_hash = row.key_hash,
-                        .created_at_ms = row.created_at_ms,
-                        .expires_at_ms = row.expires_at_ms,
-                        .revoked = row.revoked != 0,
-                    };
-                    if (const auto parsed = cnetmod::json::parse<std::vector<std::string>>(
-                            row.scopes_json))
-                    {
-                        for (const auto& s : *parsed)
-                            rec.scopes.insert(s);
-                    }
-                    if (rec.scopes.empty())
-                        rec.scopes.insert("*");
-                    api_keys_->hydrate(std::move(rec));
-                }
-                logger::info{"cnetboot: hydrated {} tenant API key(s) from MySQL", keys->size()};
-            }
-            else
-            {
-                logger::warn{"cnetboot: tenant API key hydration skipped: {}", keys.error()};
-            }
-        }
-
-        if (webhook_store_ || webhooks_)
-        {
-            if (const auto hooks = co_await tenant_mapper_->list_webhooks())
-            {
-                for (const auto& row : *hooks)
-                {
-                    if (webhook_store_)
-                        webhook_store_->hydrate(row);
-                    if (webhooks_)
-                    {
-                        std::string secret = row.encrypted_secret;
-                        if (vault_ && capsules_)
-                        {
-                            if (const auto scope = saas::tenant_scope_issuer::issue_from_store(
-                                    *capsules_, row.tenant_id))
-                            {
-                                if (const auto unsealed = vault_->unseal(*scope, row.encrypted_secret))
-                                    secret = *unsealed;
-                            }
-                        }
-                        tenant_mod::webhook_subscription sub{
-                            .subscription_id = row.subscription_id,
-                            .tenant_id = row.tenant_id,
-                            .endpoint_url = row.endpoint_url,
-                            .signing_secret = std::move(secret),
-                            .enabled = row.enabled != 0,
-                        };
-                        if (const auto parsed = cnetmod::json::parse<std::vector<std::string>>(
-                                row.events_json))
-                        {
-                            for (const auto& ev : *parsed)
-                                sub.events.insert(ev);
-                        }
-                        if (sub.events.empty())
-                            sub.events.insert("*");
-                        webhooks_->hydrate(std::move(sub));
-                    }
-                }
-                logger::info{"cnetboot: hydrated {} tenant webhook(s) from MySQL", hooks->size()};
-            }
-            else
-            {
-                logger::warn{"cnetboot: tenant webhook hydration skipped: {}", hooks.error()};
-            }
-        }
-
-        if (workspaces_)
-        {
-            if (const auto invites = co_await tenant_mapper_->list_invites())
-            {
-                for (const auto& row : *invites)
-                {
-                    workspaces_->hydrate_invite(saas::workspace_invite{
-                        .token = row.token,
-                        .tenant_id = row.tenant_id,
-                        .email = row.email,
-                        .role = row.role,
-                        .dept_id = row.dept_id,
-                        .expires_at_ms = row.expires_at_ms,
-                        .accepted = row.accepted != 0,
-                    });
-                }
-                logger::info{"cnetboot: hydrated {} workspace invite(s) from MySQL", invites->size()};
-            }
-            else
-            {
-                logger::warn{"cnetboot: workspace invite hydration skipped: {}", invites.error()};
-            }
-        }
+        const auto hydrated = co_await tenant_mod::hydrate_tenant_control_plane({
+            .mapper = tenant_mapper_,
+            .capsules = capsules_,
+            .api_keys = api_keys_,
+            .webhooks = webhooks_,
+            .webhook_store = webhook_store_,
+            .workspaces = workspaces_,
+            .vault = vault_,
+        });
+        logger::info{
+            "cnetboot: hydrated tenant control plane from MySQL (api_keys={} webhooks={} invites={})",
+            hydrated.api_keys, hydrated.webhooks, hydrated.invites};
+        for (const auto& w : hydrated.warnings)
+            logger::warn{"cnetboot: {}", w};
     }
 
     // Start distributed MQ consumer worker when mq.backend != "outbox".

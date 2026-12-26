@@ -1,10 +1,15 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 /**
  * @brief Strongly-typed YAML configuration sections and fail-closed validators
- *        for object storage (local / S3), enterprise OIDC/SSO, and billing payment rails.
+ *        for object storage (local / S3), enterprise OIDC/SSO, billing payment rails, and MQ.
  */
 export module cnetboot.framework.config.saas_settings;
 
 import std;
+import cnetmod.json;
 
 export namespace cnetboot::framework::config {
 
@@ -203,3 +208,62 @@ struct mq_options
 }
 
 } // namespace cnetboot::framework::config
+
+CNETMOD_JSON(cnetboot::framework::config::storage_options,
+    CNETMOD_JSON_FIELD(backend),
+    CNETMOD_JSON_FIELD(local_root),
+    CNETMOD_JSON_FIELD(s3_endpoint),
+    CNETMOD_JSON_FIELD(s3_region),
+    CNETMOD_JSON_FIELD(s3_bucket),
+    CNETMOD_JSON_FIELD(s3_access_key_id),
+    CNETMOD_JSON_FIELD(s3_secret_access_key),
+    CNETMOD_JSON_FIELD(s3_path_style))
+
+CNETMOD_JSON(cnetboot::framework::config::oidc_provider_option,
+    CNETMOD_JSON_FIELD(name),
+    CNETMOD_JSON_FIELD(authorize_url),
+    CNETMOD_JSON_FIELD(token_url),
+    CNETMOD_JSON_FIELD(client_id),
+    CNETMOD_JSON_FIELD(redirect_uri),
+    CNETMOD_JSON_FIELD(scopes))
+
+CNETMOD_JSON(cnetboot::framework::config::oidc_options,
+    CNETMOD_JSON_FIELD(providers))
+
+CNETMOD_JSON(cnetboot::framework::config::stripe_rail_option,
+    CNETMOD_JSON_FIELD(enabled),
+    CNETMOD_JSON_FIELD(api_key),
+    CNETMOD_JSON_FIELD(webhook_secret),
+    CNETMOD_JSON_FIELD(api_base_url),
+    CNETMOD_JSON_FIELD(tolerance_seconds))
+
+CNETMOD_JSON(cnetboot::framework::config::alipay_rail_option,
+    CNETMOD_JSON_FIELD(enabled),
+    CNETMOD_JSON_FIELD(app_id),
+    CNETMOD_JSON_FIELD(merchant_private_key_pem),
+    CNETMOD_JSON_FIELD(alipay_public_key_pem),
+    CNETMOD_JSON_FIELD(gateway_url))
+
+CNETMOD_JSON(cnetboot::framework::config::wechat_pay_rail_option,
+    CNETMOD_JSON_FIELD(enabled),
+    CNETMOD_JSON_FIELD(mch_id),
+    CNETMOD_JSON_FIELD(app_id),
+    CNETMOD_JSON_FIELD(api_v3_key),
+    CNETMOD_JSON_FIELD(api_base_url))
+
+CNETMOD_JSON(cnetboot::framework::config::billing_options,
+    CNETMOD_JSON_FIELD(stripe),
+    CNETMOD_JSON_FIELD(alipay),
+    CNETMOD_JSON_FIELD(wechat_pay))
+
+CNETMOD_JSON(cnetboot::framework::config::mq_options,
+    CNETMOD_JSON_FIELD(backend),
+    CNETMOD_JSON_FIELD(topic_prefix),
+    CNETMOD_JSON_FIELD(consumer_group),
+    CNETMOD_JSON_FIELD(consumer_name),
+    CNETMOD_JSON_FIELD(stream_maxlen),
+    CNETMOD_JSON_FIELD(batch_size),
+    CNETMOD_JSON_FIELD(broker_url),
+    CNETMOD_JSON_FIELD(username),
+    CNETMOD_JSON_FIELD(password),
+    CNETMOD_JSON_FIELD(vhost))

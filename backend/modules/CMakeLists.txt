@@ -172,16 +172,19 @@ cnetboot_module(tenant
     SOURCES
         tenant/mapper/tenant_mapper.cpp
         tenant/service/api_key_webhook.cpp
+        tenant/service/tenant_hydrator.cpp
     MODULES
         tenant/domain/tenant_record.cppm
         tenant/dto/tenant_dto.cppm
         tenant/mapper/tenant_mapper.cppm
         tenant/service/api_key_webhook.cppm
+        tenant/service/tenant_hydrator.cppm
         tenant/service/webhook_resource_store.cppm
     CNETMOD
         cnetmod::application
         cnetmod::orm
     DEPENDS
+        cnetboot::security
         cnetboot::framework_core
         cnetboot::framework_web)
 

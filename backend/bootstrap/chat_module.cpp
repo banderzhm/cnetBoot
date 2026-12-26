@@ -100,4 +100,17 @@ auto chat_module::compose(application::composition_context &context)
   return {};
 }
 
+void chat_module::declare_offline_contract(
+    const offline_contract_context &context) const {
+  chat::declare_chat_routes(
+      context.routes,
+      [](const cnetmod::http::request_context &)
+          -> std::expected<std::unique_ptr<chat::chat_service_scope>,
+                           cnetboot::framework::error::error_code> {
+        return std::unexpected{
+            cnetboot::framework::error::error_code::upstream_unavailable};
+      },
+      context.openapi);
+}
+
 } // namespace cnetboot::bootstrap

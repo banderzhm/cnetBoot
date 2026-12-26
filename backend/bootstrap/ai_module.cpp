@@ -79,4 +79,12 @@ auto ai_module::compose(app::composition_context& context)
     return {};
 }
 
+void ai_module::declare_offline_contract(const offline_contract_context& context) const
+{
+    ai::declare_llm_routes(
+        context.routes,
+        std::make_shared<config::llm_directory>(),
+        context.openapi);
+}
+
 } // namespace cnetboot::bootstrap

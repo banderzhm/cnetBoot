@@ -228,6 +228,18 @@ auto billing_module::compose(app::composition_context& context)
     return {};
 }
 
+void billing_module::declare_offline_contract(const offline_contract_context& context) const
+{
+    auto rails = std::make_shared<billing_mod::payment_rail_registry>();
+    auto engine = std::make_shared<billing_mod::billing_engine>(*rails, context.capsules.get());
+    billing_mod::declare_billing_routes(context.routes, {
+        .capsules = context.capsules,
+        .rails = std::move(rails),
+        .engine = std::move(engine),
+        .openapi = context.openapi,
+    });
+}
+
 auto billing_module::on_started(app::application_runtime& runtime)
     -> cnetmod::task<std::expected<void, std::error_code>>
 {

@@ -23,7 +23,9 @@ COPY . .
 
 RUN ./script/wsl_clang_3rdparty_build.sh \
     && ./script/wsl_clang_build.sh \
-    && /src/backend/build-clang/cnetboot_server doctor --config /src/backend/build-clang/application.yaml
+    && CNETBOOT_JWT_SECRET="build-time-doctor-check-secret-0123456789" \
+       CNETBOOT_DATABASE_PASSWORD="build-time-doctor-check-password" \
+       /src/backend/build-clang/cnetboot_server doctor --config /src/backend/build-clang/application.yaml
 
 FROM ubuntu:24.04 AS runtime
 

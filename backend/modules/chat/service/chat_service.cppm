@@ -1,9 +1,14 @@
 
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 export module cnetboot.chat.service.chat_service;
 
 import std;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
@@ -210,3 +215,12 @@ private:
 };
 
 } // namespace cnetboot::chat
+
+CNETMOD_JSON(cnetboot::chat::chat_options,
+    CNETMOD_JSON_FIELD(history_limit),
+    CNETMOD_JSON_FIELD(token_budget),
+    CNETMOD_JSON_FIELD(system_prompt),
+    CNETMOD_JSON_FIELD(provider),
+    CNETMOD_JSON_FIELD(model),
+    CNETMOD_JSON_FIELD(reasoning_effort),
+    CNETMOD_JSON_FIELD(max_tokens))

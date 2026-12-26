@@ -1,3 +1,7 @@
+module;
+
+#include <cnetmod/json_codec.hpp>
+
 /**
  * @brief Request-scoped multi-tenant context propagation and cache key scoping.
  */
@@ -5,6 +9,7 @@ export module cnetboot.framework.tenant;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetmod.protocol.http;
 
 export namespace cnetboot::framework::tenant {
@@ -38,3 +43,9 @@ struct tenant_context
     -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::framework::tenant
+
+CNETMOD_JSON(cnetboot::framework::tenant::tenant_options,
+    CNETMOD_JSON_FIELD(enabled),
+    CNETMOD_JSON_FIELD(require_header),
+    CNETMOD_JSON_FIELD(header_name),
+    CNETMOD_JSON_FIELD(default_tenant))
