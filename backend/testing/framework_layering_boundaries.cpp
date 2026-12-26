@@ -137,8 +137,11 @@ auto main() -> int
         if (!entry.is_regular_file() || !source_file(entry.path()))
             continue;
         auto text = read_text(entry.path());
-        expect.require(!contains_cjk(text),
-            std::format("repository-owned text must be English-only: {}", path));
+        if (path != "readme.zh-cn.md")
+        {
+            expect.require(!contains_cjk(text),
+                std::format("repository-owned text must be English-only: {}", path));
+        }
         std::ranges::transform(text, text.begin(), [](unsigned char ch)
         {
             return static_cast<char>(std::tolower(ch));
