@@ -29,23 +29,6 @@ namespace cnetboot::chat::detail {
 namespace error = cnetboot::framework::error;
 namespace web = cnetboot::framework::web;
 
-struct done_response {
-  std::uint64_t messageId{};
-  std::string content;
-  std::int64_t tokensIn{};
-  std::int64_t tokensOut{};
-};
-
-} // namespace cnetboot::chat::detail
-
-CNETMOD_JSON(cnetboot::chat::detail::done_response,
-    CNETMOD_JSON_FIELD(messageId),
-    CNETMOD_JSON_FIELD(content),
-    CNETMOD_JSON_FIELD(tokensIn),
-    CNETMOD_JSON_FIELD(tokensOut))
-
-namespace cnetboot::chat::detail {
-
 namespace {
 
 [[nodiscard]] auto page_from(std::string_view raw)
@@ -71,7 +54,7 @@ auto chat_delta_payload(std::string_view text) -> std::string {
 auto chat_done_payload(const cnetboot::chat::chat_message &message)
     -> std::string {
   const auto payload =
-      cnetmod::json::write(done_response{.messageId = message.id,
+      cnetmod::json::write(cnetboot::chat::dto::chat_stream_done_response{.messageId = message.id,
                                          .content = message.content,
                                          .tokensIn = message.tokens_in,
                                          .tokensOut = message.tokens_out});

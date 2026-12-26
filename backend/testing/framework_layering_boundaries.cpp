@@ -150,11 +150,24 @@ auto main() -> int
         if (path.find("backend/modules/") == std::string::npos)
             continue;
         if (path.find("/controller/") != std::string::npos)
+        {
             expect.require(path.find("_dto.") == std::string::npos,
                 std::format("DTO must live in the sibling dto directory: {}", path));
+            expect.require(text.find("_status_str(") == std::string::npos &&
+                    text.find("_status_name(") == std::string::npos,
+                std::format("enum to_string must live beside the enum definition, not in controller: {}", path));
+            const std::regex inline_dto_pattern{R"(\bstruct\s+[a-z0-9_]+_(body|request|response)\b)"};
+            expect.require(!std::regex_search(text, inline_dto_pattern),
+                std::format("request/response DTO structs must live in dto/, not inline in controller: {}", path));
+        }
         if (path.find("/mapper/") != std::string::npos)
+        {
             expect.require(path.find("_record.cppm") == std::string::npos,
                 std::format("database entities must live in domain: {}", path));
+            expect.require(text.find("_status_str(") == std::string::npos &&
+                    text.find("_status_name(") == std::string::npos,
+                std::format("enum to_string must live beside the enum definition, not in mapper: {}", path));
+        }
         if (path.find("/service/") != std::string::npos)
         {
             const auto name = entry.path().filename().string();

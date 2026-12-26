@@ -67,6 +67,15 @@ struct chat_message_response
 };
 
 
+struct chat_stream_done_response
+{
+    std::uint64_t messageId{};
+    std::string content;
+    std::int64_t tokensIn{};
+    std::int64_t tokensOut{};
+};
+
+
 template <typename T> struct chat_page_response
 {
     std::vector<T> items;
