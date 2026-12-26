@@ -37,11 +37,7 @@ void declare_user_routes(cnetmod::http::router& routes,
             -> cnetmod::task<web::typed_api_result<user_page_response>>
         {
             const auto query = request.query_string();
-            const cnetboot::framework::pagination::page_request page{
-                .page = web::query::integer(query, "page").value_or(1),
-                .page_size = web::query::integer(query, "pageSize")
-                                 .value_or(cnetboot::framework::pagination::default_page_size),
-            };
+            const auto page = web::query::page(query);
             auto service = resolve(request);
             if (!service)
             {

@@ -33,11 +33,7 @@ namespace {
 
 [[nodiscard]] auto page_from(std::string_view raw)
     -> cnetboot::framework::pagination::page_request {
-  cnetboot::framework::pagination::page_request page;
-  page.page = web::query::integer(raw, "page").value_or(1);
-  page.page_size = web::query::integer(raw, "page_size")
-                       .value_or(cnetboot::framework::pagination::default_page_size);
-  return cnetboot::framework::pagination::normalize(page);
+  return web::query::page(raw);
 }
 
 [[nodiscard]] auto actor_from(cnetmod::http::request_context &context) {

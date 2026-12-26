@@ -2,6 +2,8 @@ module cnetboot.framework.web.query;
 
 import std;
 import cnetmod.protocol.http;
+import cnetboot.framework.error;
+import cnetboot.framework.pagination;
 
 namespace cnetboot::framework::web::query {
 
@@ -65,6 +67,61 @@ auto path_id(std::string_view raw) -> std::optional<std::uint64_t>
     if (parsed.ec != std::errc{} || parsed.ptr != raw.data() + raw.size() || result == 0)
         return std::nullopt;
     return result;
+}
+
+auto page(std::string_view query,
+    cnetboot::framework::pagination::page_bounds bounds)
+    -> cnetboot::framework::pagination::page_request
+{
+    namespace pg = cnetboot::framework::pagination;
+    pg::page_request req;
+    req.page = integer(query, "page").value_or(1);
+    if (const auto sz = integer(query, "pageSize"))
+        req.page_size = *sz;
+    else if (const auto alt = integer(query, "page_size"))
+        req.page_size = *alt;
+    else
+        req.page_size = pg::default_page_size;
+    return pg::normalize(req, bounds);
+}
+
+auto strict_page(std::string_view query,
+    cnetboot::framework::pagination::page_bounds bounds)
+    -> std::expected<cnetboot::framework::pagination::page_request,
+        cnetboot::framework::error::error_code>
+{
+    namespace pg = cnetboot::framework::pagination;
+    using error_code = cnetboot::framework::error::error_code;
+
+    pg::page_request req;
+    if (const auto raw_page = value(query, "page"); raw_page && !raw_page->empty())
+    {
+        const auto parsed = integer(query, "page");
+        if (!parsed)
+            return std::unexpected{error_code::request_invalid_argument};
+        req.page = *parsed;
+    }
+
+    const auto raw_size = value(query, "pageSize");
+    const auto raw_alt = value(query, "page_size");
+    if (raw_size && !raw_size->empty())
+    {
+        const auto parsed = integer(query, "pageSize");
+        if (!parsed)
+            return std::unexpected{error_code::request_invalid_argument};
+        req.page_size = *parsed;
+    }
+    else if (raw_alt && !raw_alt->empty())
+    {
+        const auto parsed = integer(query, "page_size");
+        if (!parsed)
+            return std::unexpected{error_code::request_invalid_argument};
+        req.page_size = *parsed;
+    }
+
+    if (const auto checked = pg::validate(req, bounds); !checked)
+        return std::unexpected{error_code::request_invalid_argument};
+    return req;
 }
 
 } // namespace cnetboot::framework::web::query

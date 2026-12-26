@@ -177,6 +177,7 @@ cnetboot_module(tenant
         tenant/dto/tenant_dto.cppm
         tenant/mapper/tenant_mapper.cppm
         tenant/service/api_key_webhook.cppm
+        tenant/service/webhook_resource_store.cppm
     CNETMOD
         cnetmod::application
         cnetmod::orm

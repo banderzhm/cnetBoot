@@ -100,6 +100,7 @@ cnetboot_module(framework_web
         web/openapi.cppm
         web/ts_sdk_emitter.cppm
         web/api_router.cppm
+        web/resource_firewall.cppm
         web/resource_engine.cppm
         web/test_client.cppm
         tenant/tenant_context.cppm

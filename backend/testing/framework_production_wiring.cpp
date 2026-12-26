@@ -16,11 +16,13 @@ import cnetboot.framework.error;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.hierarchy_orm_bridge;
+import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.sql_debug;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.storage.path_guard;
@@ -29,6 +31,7 @@ import cnetboot.framework.tenant;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.idempotency;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.query;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
 import cnetboot.framework.web.test_client;
@@ -43,6 +46,7 @@ import cnetboot.billing.service.settlement_engine;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.framework.saas.async_job;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.webhook_resource_store;
 import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.controller.oidc_auth_routes;
 
@@ -1474,6 +1478,86 @@ void check_commercial_loop_e2e(checklist& expect)
         "commercial loop: post-refund tenant immediately loses fast-mode entitlement");
 }
 
+void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
+{
+    cnetmod::http::router routes;
+    auto openapi = std::make_shared<web::openapi_builder>();
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put({.tenant_id = "acme", .plan = "enterprise"});
+    capsules->put({.tenant_id = "globex", .plan = "enterprise"});
+
+    auto vault = std::make_shared<cnetboot::security::secret_vault>();
+    (void)vault->add_passphrase_key("k1", "test-vault-master-key-32-bytes-long", true);
+
+    auto store = std::make_shared<tenant::webhook_resource_store>();
+    auto lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>();
+    std::error_code tmp_ec;
+    const auto storage_dir =
+        std::filesystem::temp_directory_path(tmp_ec) / "cnetboot_tenant_dogfood_storage";
+    std::filesystem::remove_all(storage_dir, tmp_ec);
+    auto storage = std::make_shared<storage::local_object_storage>(storage_dir);
+
+    tenant::declare_tenant_control_routes(routes, {
+        .capsules = capsules,
+        .webhooks = std::make_shared<tenant::webhook_dispatcher>(tenant::webhook_transport{}),
+        .webhook_store = store,
+        .vault = vault,
+        .lifecycle = lifecycle,
+        .storage = storage,
+        .openapi = openapi,
+    });
+
+    cnetboot::framework::tenant::tenant_options topts{
+        .enabled = true, .require_header = false,
+        .header_name = "X-Tenant-Id", .default_tenant = "acme"};
+    std::vector<cnetmod::http::middleware_fn> mw;
+    mw.push_back(cnetboot::framework::tenant::tenant_middleware(topts));
+    web::test_client client{routes, std::move(mw)};
+
+    // 1. Create webhook -> signingSecret is sealed by secret_vault (never stored in plaintext)
+    const auto created = client.post_json("/api/v1/saas/webhooks",
+        cnetmod::json::object({
+            {"endpointUrl", "https://hooks.acme.test/events"},
+            {"signingSecret", "whsec_super_secret_plaintext"},
+        }),
+        {{"X-Tenant-Id", "acme"}});
+    const auto stored = cnetmod::sync_wait(store->find("acme", "whsub-acme"));
+    expect.check(created.status == 201 && stored && stored->has_value() &&
+            (*stored)->encrypted_secret.starts_with("v1:k1:") &&
+            !(*stored)->encrypted_secret.contains("whsec_super_secret_plaintext"),
+        "tenant webhook create seals signingSecret via secret_vault AES-256-GCM envelope");
+
+    // 2. GET via resource_engine enforces field firewall (never leaks encrypted_secret) & tenant RLS
+    const auto got = client.get("/api/v1/saas/webhooks/whsub-acme", {{"X-Tenant-Id", "acme"}});
+    const auto cross = client.get("/api/v1/saas/webhooks/whsub-acme", {{"X-Tenant-Id", "globex"}});
+    expect.check(got.status == 200 &&
+            got.body.contains("hooks.acme.test") &&
+            !got.body.contains("encrypted_secret") &&
+            !got.body.contains("v1:k1:") &&
+            cross.status == 404,
+        "tenant webhook resource_engine hides encrypted_secret and enforces cross-tenant 404");
+
+    // 3. Tenant lifecycle suspend & compliance export endpoints
+    const auto suspended = client.post_json("/api/v1/saas/tenants/suspend",
+        cnetmod::json::object({}), {{"X-Tenant-Id", "acme"}});
+    const auto exported = client.post_json("/api/v1/saas/tenants/export",
+        cnetmod::json::object({}), {{"X-Tenant-Id", "acme"}});
+    expect.check(suspended.status == 200 && suspended.body.contains("\"suspended\":true") &&
+            exported.status == 200 && exported.body.contains("exports/tenant-acme-"),
+        "tenant lifecycle suspend & compliance export endpoints operate end-to-end");
+
+    // 4. Oversized pagination guard (strict_page rejects huge pageSize/deep offset; normalize clamps)
+    const auto huge_size = web::query::strict_page("page=1&pageSize=100000");
+    const auto deep_offset = web::query::strict_page("page=50000&pageSize=100");
+    const auto clamped = web::query::page("page=50000&pageSize=100000");
+    expect.check(!huge_size && huge_size.error() == error_code::request_invalid_argument &&
+            !deep_offset && deep_offset.error() == error_code::request_invalid_argument &&
+            clamped.page_size == cnetboot::framework::pagination::max_page_size &&
+            clamped.offset() <= cnetboot::framework::pagination::max_page_offset,
+        "pagination bounds protect DB from oversized pageSize and deep-offset table scans");
+    std::filesystem::remove_all(storage_dir, tmp_ec);
+}
+
 } // namespace
 
 auto main() -> int
@@ -1488,5 +1572,6 @@ auto main() -> int
     check_path_traversal_defense(expect);
     check_preflight_bit_contracts(expect);
     check_commercial_loop_e2e(expect);
+    check_tenant_dogfooding_webhook_and_lifecycle(expect);
     return expect.report();
 }

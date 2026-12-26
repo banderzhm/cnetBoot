@@ -18,7 +18,10 @@ import cnetboot.framework.health.preflight;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.security.permission_sync;
+import cnetboot.framework.security.secret_vault;
+import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.route_handler;
@@ -104,12 +107,15 @@ struct offline_contract_bundle
         },
         bundle.openapi);
 
-    // 4. Tenant module (control plane & OIDC/SSO)
+    // 4. Tenant module (control plane, declarative webhook CRUD, lifecycle & OIDC/SSO)
     tenant_mod::declare_tenant_control_routes(bundle.routes, {
         .capsules = capsules,
         .api_keys = api_keys,
         .webhooks = std::make_shared<tenant_mod::webhook_dispatcher>(
             tenant_mod::webhook_transport{}),
+        .lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>(),
+        .storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(
+            std::filesystem::temp_directory_path() / "cnetboot-offline-storage"),
         .workspaces = workspaces,
         .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = bundle.openapi,

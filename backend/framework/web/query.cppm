@@ -1,6 +1,8 @@
 export module cnetboot.framework.web.query;
 
 import std;
+import cnetboot.framework.error;
+import cnetboot.framework.pagination;
 
 export namespace cnetboot::framework::web::query {
 
@@ -21,5 +23,22 @@ export namespace cnetboot::framework::web::query {
  * malformed, zero, or outside the uint64_t range.
  */
 [[nodiscard]] auto path_id(std::string_view raw) -> std::optional<std::uint64_t>;
+
+/**
+ * @brief Parses and clamps pagination parameters (page + pageSize/page_size)
+ *        within safe database bounds.
+ */
+[[nodiscard]] auto page(std::string_view query,
+    cnetboot::framework::pagination::page_bounds bounds = {})
+    -> cnetboot::framework::pagination::page_request;
+
+/**
+ * @brief Strictly parses and validates pagination parameters, rejecting malformed
+ *        or oversized page/pageSize/offset inputs with request_invalid_argument (400).
+ */
+[[nodiscard]] auto strict_page(std::string_view query,
+    cnetboot::framework::pagination::page_bounds bounds = {})
+    -> std::expected<cnetboot::framework::pagination::page_request,
+        cnetboot::framework::error::error_code>;
 
 } // namespace cnetboot::framework::web::query

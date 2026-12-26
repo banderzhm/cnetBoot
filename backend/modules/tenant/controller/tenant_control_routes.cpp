@@ -12,13 +12,49 @@ import cnetboot.framework.error;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.async_job;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.tenant_lifecycle;
+import cnetboot.framework.security.secret_vault;
+import cnetboot.framework.storage.object_storage;
+import cnetboot.framework.time;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.response;
+import cnetboot.tenant.domain.records;
 import cnetboot.tenant.dto;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.webhook_resource_store;
 
 namespace cnetboot::tenant {
+namespace detail {
+
+namespace web = cnetboot::framework::web;
+
+/// Declarative CRUD policy for tenant webhooks:
+/// - Compile-time field firewall blocks encrypted_secret and tenant_id from reads/writes.
+struct webhook_resource_spec
+{
+    using entity = saas_webhook_record;
+    static constexpr std::string_view base_path = "/api/v1/saas/webhooks";
+    static constexpr std::string_view tag = "saas";
+    static constexpr std::string_view perm_prefix = "saas:webhook";
+    static constexpr auto id_field = &entity::subscription_id;
+    static constexpr auto tenant_field = &entity::tenant_id;
+    static constexpr auto readable = web::fields<
+        &entity::subscription_id,
+        &entity::endpoint_url,
+        &entity::events_json,
+        &entity::enabled,
+        &entity::created_at>;
+    static constexpr auto writable = web::fields<
+        &entity::endpoint_url,
+        &entity::events_json,
+        &entity::enabled>;
+    static constexpr auto filterable = web::fields<&entity::enabled>;
+};
+
+} // namespace detail
+
 namespace {
 
 using error_code = cnetboot::framework::error::error_code;
@@ -93,6 +129,17 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 
     if (context.capsules && context.webhooks)
     {
+        auto store = context.webhook_store
+            ? context.webhook_store
+            : std::make_shared<webhook_resource_store>();
+
+        // Declarative multi-tenant CRUD (list / read / update / delete) with
+        // compile-time field firewall hiding encrypted_secret.
+        web::resource<detail::webhook_resource_spec>(api, store)
+            .without(web::crud_op::create)
+            .mount();
+
+        // Typed create route sealing signingSecret via secret_vault (AES-256-GCM + tenant AAD).
         api.post<dto::create_webhook_request>({
                 .path = "/api/v1/saas/webhooks",
                 .summary = "Register a signed tenant webhook subscription",
@@ -101,12 +148,23 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:webhook:create",
                 .success_status = 201,
             },
-            [webhooks = context.webhooks](const saas::tenant_scope& scope,
+            [webhooks = context.webhooks, store, vault = context.vault](
+                const saas::tenant_scope& scope,
                 const dto::create_webhook_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_webhook_response>>
             {
+                std::string sealed_secret = *body.signingSecret;
+                if (vault)
+                {
+                    const auto sealed = vault->seal(scope, *body.signingSecret);
+                    if (!sealed)
+                        co_return std::unexpected{sealed.error()};
+                    sealed_secret = *sealed;
+                }
+
+                const auto sub_id = std::format("whsub-{}", scope.tenant_id());
                 webhook_subscription sub{
-                    .subscription_id = std::format("whsub-{}", scope.tenant_id()),
+                    .subscription_id = sub_id,
                     .endpoint_url = *body.endpointUrl,
                     .signing_secret = *body.signingSecret,
                 };
@@ -119,8 +177,17 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 {
                     sub.events.insert("*");
                 }
-                const auto sub_id = sub.subscription_id;
                 webhooks->register_subscription(scope, std::move(sub));
+
+                (void)co_await store->save(saas_webhook_record{
+                    .subscription_id = sub_id,
+                    .tenant_id = std::string{scope.tenant_id()},
+                    .endpoint_url = *body.endpointUrl,
+                    .encrypted_secret = std::move(sealed_secret),
+                    .enabled = 1,
+                    .created_at = cnetboot::framework::now_ms(),
+                }, true);
+
                 co_return dto::create_webhook_response{
                     .subscriptionId = sub_id,
                     .enabled = true,
@@ -179,6 +246,58 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                     .errorMessage = found->error_message,
                 };
             });
+    }
+
+    if (context.capsules && context.lifecycle)
+    {
+        api.post<dto::tenant_action_request>({
+                .path = "/api/v1/saas/tenants/suspend",
+                .summary = "Suspend the active tenant across all lifecycle participants",
+                .operation_id = "suspendTenant",
+                .tag = "saas",
+                .permission = "saas:tenant:suspend",
+            },
+            [lifecycle = context.lifecycle](const saas::tenant_scope& scope,
+                const dto::tenant_action_request&)
+                -> cnetmod::task<web::typed_api_result<dto::tenant_suspend_response>>
+            {
+                const auto res = co_await lifecycle->suspend(scope);
+                if (!res)
+                    co_return std::unexpected{res.error()};
+                co_return dto::tenant_suspend_response{
+                    .tenantId = std::string{scope.tenant_id()},
+                    .suspended = true,
+                };
+            });
+
+        if (context.storage)
+        {
+            api.post<dto::tenant_action_request>({
+                    .path = "/api/v1/saas/tenants/export",
+                    .summary = "Stream GDPR/compliance tenant data export into object storage",
+                    .operation_id = "exportTenantArchive",
+                    .tag = "saas",
+                    .permission = "saas:tenant:export",
+                },
+                [lifecycle = context.lifecycle, storage = context.storage](
+                    const saas::tenant_scope& scope,
+                    const dto::tenant_action_request&)
+                    -> cnetmod::task<web::typed_api_result<dto::tenant_export_response>>
+                {
+                    const auto key = std::format("exports/tenant-{}-{}.ndjson",
+                        scope.tenant_id(), cnetboot::framework::now_ms());
+                    const auto summary =
+                        co_await lifecycle->export_to_storage(scope, *storage, key);
+                    if (!summary)
+                        co_return std::unexpected{summary.error()};
+                    co_return dto::tenant_export_response{
+                        .tenantId = std::string{scope.tenant_id()},
+                        .recordCount = static_cast<std::uint64_t>(summary->record_count),
+                        .objectKey = summary->artifact.key,
+                        .sizeBytes = summary->artifact.size_bytes,
+                    };
+                });
+        }
     }
 }
 

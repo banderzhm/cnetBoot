@@ -17,6 +17,9 @@ import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.records;
 import cnetboot.framework.saas.redis_gas_bank;
 import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.framework.saas.tenant_lifecycle;
+import cnetboot.framework.security.secret_vault;
+import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.openapi;
 import cnetboot.tenant.controller.api_key_auth_middleware;
@@ -25,6 +28,7 @@ import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.domain.records;
 import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.webhook_resource_store;
 
 namespace cnetboot::bootstrap {
 namespace {
@@ -119,6 +123,36 @@ auto tenant_module::register_components(app::registration_context& context)
         return std::make_shared<saas::workspace_directory>();
     });
 
+    di.singleton<tenant_mod::webhook_resource_store>([](app::component_resolver& r) {
+        return std::make_shared<tenant_mod::webhook_resource_store>(
+            r.shared<tenant_mod::tenant_mapper>());
+    });
+
+    const auto jwt_secret = context.configuration.security.jwt.secret;
+    di.singleton<cnetboot::security::secret_vault>([jwt_secret](app::component_resolver&) {
+        auto vault = std::make_shared<cnetboot::security::secret_vault>();
+        const auto* env_key = std::getenv("CNETBOOT_VAULT_KEY");
+        const std::string_view material =
+            (env_key != nullptr && *env_key != '\0')
+                ? std::string_view{env_key}
+                : (!jwt_secret.empty() ? std::string_view{jwt_secret}
+                                       : std::string_view{"cnetboot-dev-vault-key"});
+        (void)vault->add_passphrase_key("v1", material, true);
+        return vault;
+    });
+
+    di.singleton<saas::tenant_lifecycle_coordinator>([](app::component_resolver&) {
+        return std::make_shared<saas::tenant_lifecycle_coordinator>();
+    });
+
+    di.singleton<cnetboot::framework::storage::object_storage>(
+        [](app::component_resolver& r) -> std::shared_ptr<cnetboot::framework::storage::object_storage> {
+            const auto platform =
+                r.get<app::options_monitor<platform_options>>("platform").current();
+            return std::make_shared<cnetboot::framework::storage::local_object_storage>(
+                platform->storage_root);
+        });
+
     return {};
 }
 
@@ -145,18 +179,27 @@ auto tenant_module::compose(app::composition_context& context)
     {
         wiring->durable_saas_store.store(true, std::memory_order_release);
         wiring->durable_gas_bank.store(true, std::memory_order_release);
+        wiring->durable_object_storage.store(true, std::memory_order_release);
     }
 
     auto openapi = di.shared<web::openapi_builder>();
     auto drain = di.shared<saas::drain_tracker>();
     auto api_keys = di.shared<tenant_mod::api_key_store>();
     auto workspaces = di.shared<saas::workspace_directory>();
+    auto webhook_store = di.shared<tenant_mod::webhook_resource_store>();
+    auto vault = di.shared<cnetboot::security::secret_vault>();
+    auto lifecycle = di.shared<saas::tenant_lifecycle_coordinator>();
+    auto storage = di.shared<cnetboot::framework::storage::object_storage>();
 
     tenant_mod::declare_tenant_control_routes(context.routes, {
         .capsules = capsules,
         .api_keys = api_keys,
         .webhooks = std::make_shared<tenant_mod::webhook_dispatcher>(
             tenant_mod::webhook_transport{}),
+        .webhook_store = std::move(webhook_store),
+        .vault = std::move(vault),
+        .lifecycle = std::move(lifecycle),
+        .storage = std::move(storage),
         .workspaces = workspaces,
         .jobs = std::make_shared<saas::async_job_runner>(drain.get()),
         .openapi = openapi,
