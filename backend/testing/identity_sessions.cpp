@@ -3,7 +3,9 @@ import std;
 import cnetmod.coro;
 import cnetmod.io;
 import cnetmod.protocol.redis;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.error;
+import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.security.jwt_security;
 import cnetboot.system.service.login_guard;
 
@@ -161,6 +163,91 @@ auto exercise_sessions(std::shared_ptr<cnetmod::redis::redis_template> store,
     expect.check((co_await sessions.revoke(*rotated)).has_value(), "revoke is idempotent");
 }
 
+auto exercise_redis_stream_mq(
+    const std::shared_ptr<cnetmod::redis::redis_template>& store,
+    assertions& expect) -> cnetmod::task<void>
+{
+    namespace cfg = cnetboot::framework::config;
+    namespace mq = cnetboot::framework::mq;
+
+    const auto prefix = std::format("cnetboot-mqtest-{}",
+        std::chrono::steady_clock::now().time_since_epoch().count());
+
+    mq::redis_stream_message_queue node1{*store, cfg::mq_options{
+        .backend = "redis_stream",
+        .topic_prefix = prefix,
+        .consumer_group = "workers",
+        .consumer_name = "node-1",
+        .stream_maxlen = 1000,
+        .batch_size = 10,
+    }};
+    mq::redis_stream_message_queue node2{*store, cfg::mq_options{
+        .backend = "redis_stream",
+        .topic_prefix = prefix,
+        .consumer_group = "workers",
+        .consumer_name = "node-2",
+        .stream_maxlen = 1000,
+        .batch_size = 10,
+    }};
+
+    // 1. Publish 3 messages via XADD
+    const auto id1 = co_await node1.publish({
+        .topic = "events",
+        .tenant_id = "acme",
+        .event_type = "billing.invoice.paid",
+        .payload_json = "{\"seq\":1}",
+    });
+    const auto id2 = co_await node1.publish({
+        .topic = "events",
+        .tenant_id = "acme",
+        .event_type = "billing.invoice.paid",
+        .payload_json = "{\"seq\":2}",
+    });
+    const auto id3 = co_await node1.publish({
+        .topic = "events",
+        .tenant_id = "globex",
+        .event_type = "tenant.suspended",
+        .payload_json = "{\"seq\":3}",
+    });
+    expect.check(id1.has_value() && id2.has_value() && id3.has_value(),
+        "redis_stream XADD publishes messages and returns stream IDs");
+
+    // 2. Consumer node-1 claims first 2 messages via XREADGROUP + XACK
+    std::vector<std::string> seen1;
+    const auto c1 = co_await node1.consume_batch("events", 2,
+        [&seen1](const mq::mq_message& m)
+            -> cnetmod::task<std::expected<void, std::string>>
+        {
+            seen1.push_back(std::format("{}:{}:{}", m.tenant_id, m.event_type, m.payload_json));
+            co_return {};
+        });
+    expect.check(c1.has_value() && *c1 == 2 && seen1.size() == 2 &&
+            seen1[0] == "acme:billing.invoice.paid:{\"seq\":1}" &&
+            seen1[1] == "acme:billing.invoice.paid:{\"seq\":2}",
+        "redis_stream node-1 consumes & ACKs first 2 messages in order");
+
+    // 3. Consumer node-2 in the SAME consumer group claims the remaining 3rd message
+    std::vector<std::string> seen2;
+    const auto c2 = co_await node2.consume_batch("events", 5,
+        [&seen2](const mq::mq_message& m)
+            -> cnetmod::task<std::expected<void, std::string>>
+        {
+            seen2.push_back(std::format("{}:{}:{}", m.tenant_id, m.event_type, m.payload_json));
+            co_return {};
+        });
+    expect.check(c2.has_value() && *c2 == 1 && seen2.size() == 1 &&
+            seen2[0] == "globex:tenant.suspended:{\"seq\":3}",
+        "redis_stream node-2 load-balances remaining message in shared consumer group");
+
+    // 4. Subsequent consume returns 0 (no duplicate delivery after XACK)
+    const auto c3 = co_await node1.consume_batch("events", 5,
+        [](const mq::mq_message&) -> cnetmod::task<std::expected<void, std::string>> {
+            co_return {};
+        });
+    expect.check(c3.has_value() && *c3 == 0,
+        "redis_stream returns 0 after all messages are ACKed (no duplicates)");
+}
+
 } // namespace
 
 auto main() -> int
@@ -186,6 +273,7 @@ auto main() -> int
                     {}, {}, io.get()});
             co_await exercise_guard(store, expect);
             co_await exercise_sessions(store, expect);
+            co_await exercise_redis_stream_mq(store, expect);
         });
     if (!reachable)
     {
