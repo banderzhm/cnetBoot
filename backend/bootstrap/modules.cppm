@@ -1,13 +1,15 @@
-
 export module cnetboot.bootstrap.modules;
 
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.orm;
+import cnetmod.protocol.http;
 import cnetboot.framework.feature_flags;
 import cnetboot.framework.feature_flags.mysql;
+import cnetboot.framework.health.preflight;
 import cnetboot.framework.migration;
+import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.system.service.login_guard;
 
@@ -26,9 +28,22 @@ inline constexpr std::string_view business_statements{"business"};
 struct platform_options
 {
     std::string mapper_directory{"mapper"};
+    std::string runtime_profile{"dev_memory"};
+    std::vector<std::string> cors_allow_origins{"*"};
+    bool auto_sync_permissions{true};
+    std::string storage_root{"data/storage"};
     bool sql_debug_log{false};
     std::int64_t slow_query_threshold_ms{200};
     bool trace_debug_log{false};
+};
+
+
+struct durable_wiring_state
+{
+    std::atomic<bool> durable_saas_store{false};
+    std::atomic<bool> durable_billing_store{false};
+    std::atomic<bool> durable_gas_bank{false};
+    std::atomic<bool> durable_object_storage{false};
 };
 
 
@@ -85,8 +100,45 @@ public:
 private:
     std::shared_ptr<cnetboot::framework::migration::schema_migrator> migrator_;
     std::shared_ptr<startup_migration_state> migration_state_;
+    std::shared_ptr<durable_wiring_state> wiring_state_;
     std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
     std::shared_ptr<cnetboot::framework::feature_flags::mysql_feature_flag_loader> flag_loader_;
+    std::shared_ptr<cnetmod::application::mysql_service> mysql_;
+    const cnetmod::http::router* routes_{nullptr};
+    cnetboot::framework::health::runtime_profile profile_{
+        cnetboot::framework::health::runtime_profile::dev_memory};
+    std::string jwt_secret_;
+    std::vector<std::string> cors_allow_origins_;
+    bool auto_sync_permissions_{true};
+};
+
+
+class tenant_module final : public cnetmod::application::application_module
+{
+public:
+    [[nodiscard]] auto name() const -> std::string_view override;
+    [[nodiscard]] auto register_components(
+        cnetmod::application::registration_context& context)
+        -> std::expected<void, std::string> override;
+    [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
+        -> std::expected<void, std::string> override;
+    [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
+        -> cnetmod::task<std::expected<void, std::error_code>> override;
+
+private:
+    std::shared_ptr<cnetboot::framework::saas::mysql_tenant_capsule_sync> capsule_sync_;
+};
+
+
+class billing_module final : public cnetmod::application::application_module
+{
+public:
+    [[nodiscard]] auto name() const -> std::string_view override;
+    [[nodiscard]] auto register_components(
+        cnetmod::application::registration_context& context)
+        -> std::expected<void, std::string> override;
+    [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
+        -> std::expected<void, std::string> override;
 };
 
 

@@ -13,6 +13,8 @@ add_executable(cnetboot_server
     bootstrap/main.cpp
     bootstrap/application.cpp
     bootstrap/platform_module.cpp
+    bootstrap/tenant_module.cpp
+    bootstrap/billing_module.cpp
     bootstrap/identity_module.cpp
     bootstrap/ai_module.cpp
     bootstrap/chat_module.cpp)

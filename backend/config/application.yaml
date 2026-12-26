@@ -72,6 +72,15 @@ services:
     pool_timeout_ms: 500
 platform:
   mapper_directory: mapper
+  # Runtime profile: 'dev_memory' (local dev) or 'prod_durable' (fail-closed production).
+  # Override via environment variable CNETBOOT_PROFILE=prod_durable.
+  runtime_profile: dev_memory
+  # In prod_durable, wildcard '*' is rejected by boot preflight; list explicit origins.
+  cors_allow_origins:
+    - "*"
+  # Automatically synchronize discovered route RBAC permissions into sys_menu on startup.
+  auto_sync_permissions: true
+  storage_root: data/storage
   # Set sql_debug_log: true (or env CNETBOOT_SQL_DEBUG=1) with logging.level: debug
   # to print executable SQL statements in the console for local troubleshooting.
   sql_debug_log: false

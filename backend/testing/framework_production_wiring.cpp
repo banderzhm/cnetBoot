@@ -9,6 +9,7 @@ import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
+import cnetboot.framework.health.preflight;
 import cnetboot.framework.pagination;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
@@ -1234,6 +1235,70 @@ void check_path_traversal_defense(checklist& expect)
     std::filesystem::remove_all(base, ec);
 }
 
+void check_preflight_bit_contracts(checklist& expect)
+{
+    namespace health = cnetboot::framework::health;
+
+    cnetmod::http::router routes;
+    web::api_router api{routes};
+    api.get_json(
+        {.path = "/api/v1/demo/health-item",
+         .summary = "Demo",
+         .operation_id = "demoHealthItem",
+         .tag = "demo",
+         .permission = "demo:health:read"},
+        [](cnetmod::http::request_context&) -> cnetmod::task<web::api_result>
+        {
+            co_return cnetmod::json::object({{"ok", true}});
+        });
+
+    // 1. prod_durable MUST fail-closed on weak JWT, wildcard CORS, or missing durable stores
+    const auto fail_report = health::run_preflight_checks({
+        .profile = health::runtime_profile::prod_durable,
+        .jwt_secret = "short",
+        .cors_allow_origins = {"*"},
+        .durable_saas_store = false,
+        .durable_billing_store = false,
+        .durable_gas_bank = false,
+        .routes = &routes,
+    });
+    expect.check(!fail_report.ok() && fail_report.failure_count() == 3 &&
+            fail_report.to_text().contains("FAIL") &&
+            fail_report.to_text().contains("wildcard '*'"),
+        "prod_durable preflight fails closed on weak JWT, wildcard CORS, and in-memory stores");
+
+    // 2. dev_memory permits local dev defaults without failing boot
+    const auto dev_report = health::run_preflight_checks({
+        .profile = health::runtime_profile::dev_memory,
+        .jwt_secret = "dev-secret",
+        .cors_allow_origins = {"*"},
+        .durable_saas_store = false,
+        .durable_billing_store = false,
+        .durable_gas_bank = false,
+        .routes = &routes,
+    });
+    expect.check(dev_report.ok() && dev_report.failure_count() == 0,
+        "dev_memory preflight allows local developer defaults with non-fatal warnings");
+
+    // 3. Fully-wired prod_durable passes and emits structured JSON report
+    const auto prod_ok = health::run_preflight_checks({
+        .profile = health::runtime_profile::prod_durable,
+        .jwt_secret = "0123456789abcdef0123456789abcdef_prod_key",
+        .cors_allow_origins = {"https://app.cnetboot.dev"},
+        .durable_saas_store = true,
+        .durable_billing_store = true,
+        .durable_gas_bank = true,
+        .durable_object_storage = true,
+        .routes = &routes,
+    });
+    const auto report_json =
+        cnetmod::json::write_document(prod_ok.to_json()).value_or("");
+    expect.check(prod_ok.ok() && prod_ok.failure_count() == 0 &&
+            report_json.contains("\"profile\":\"prod_durable\"") &&
+            report_json.contains("\"ok\":true"),
+        "prod_durable preflight passes when all security and durable contracts hold");
+}
+
 } // namespace
 
 auto main() -> int
@@ -1246,5 +1311,6 @@ auto main() -> int
     check_in_process_e2e_pipeline(expect);
     check_dual_axis_pyramid_rls(expect);
     check_path_traversal_defense(expect);
+    check_preflight_bit_contracts(expect);
     return expect.report();
 }

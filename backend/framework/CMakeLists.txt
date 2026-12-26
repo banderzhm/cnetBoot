@@ -110,12 +110,14 @@ cnetboot_module(framework_web
 # Tier 4: Authentication, RBAC authorization, and request principal binding.
 cnetboot_module(security
     SOURCES
+        health/preflight.cpp
         security/jwt_security.cpp
         security/authorization.cpp
         security/permission_sync.cpp
         security/request_identity.cpp
         security/secret_vault.cpp
     MODULES
+        health/preflight.cppm
         security/current_user.cppm
         security/jwt_security.cppm
         security/authorization.cppm
