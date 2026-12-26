@@ -69,12 +69,28 @@ struct offline_contract_bundle
     std::shared_ptr<web::openapi_builder> openapi;
 };
 
+[[nodiscard]] auto build_full_catalog(const bootstrap_options& options)
+    -> std::vector<std::shared_ptr<cnetboot_module>>
+{
+    auto catalog = make_module_catalog();
+    if (options.extra_modules)
+    {
+        for (auto& mod : options.extra_modules())
+        {
+            if (mod)
+                catalog.push_back(std::move(mod));
+        }
+    }
+    return catalog;
+}
+
 [[nodiscard]] auto build_offline_contract_bundle(
-    const std::vector<std::unique_ptr<cnetboot_module>>& catalog) -> offline_contract_bundle
+    const std::vector<std::shared_ptr<cnetboot_module>>& catalog,
+    const bootstrap_options& options) -> offline_contract_bundle
 {
     offline_contract_bundle bundle;
     bundle.openapi = std::make_shared<web::openapi_builder>(
-        web::openapi_info{.title = "cnetBoot SaaS API", .version = "1.0.0"});
+        web::openapi_info{.title = options.api_title, .version = options.api_version});
 
     const offline_contract_context ctx{
         .routes = bundle.routes,
@@ -134,31 +150,33 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
     return cli;
 }
 
-auto run(std::string configuration_file) -> int
+auto run(std::string configuration_file, const bootstrap_options& options) -> int
 {
-    auto builder = app::application_builder{"cnetboot"}
+    auto builder = app::application_builder{options.app_name}
                        .configuration_file(std::move(configuration_file))
                        .enable_auto_configuration();
-    register_all_modules(builder);
+    register_modules(builder, build_full_catalog(options));
 
     auto host = builder.build();
     if (!host)
     {
-        logger::critical{"cnetboot: application build failed: {}", host.error().describe()};
+        logger::critical{"{}: application build failed: {}",
+            options.app_name, host.error().describe()};
         return 1;
     }
 
     if (const auto served = host->run(); !served)
     {
-        logger::critical{"cnetboot: application run failed: {}", served.error().message()};
+        logger::critical{"{}: application run failed: {}",
+            options.app_name, served.error().message()};
         return 1;
     }
     return 0;
 }
 
-auto run_doctor(const cli_invocation& cli) -> int
+auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> int
 {
-    const auto catalog = make_module_catalog();
+    const auto catalog = build_full_catalog(options);
 
     // 1. Load YAML via cnetmod's real configuration loader (with env expansion)
     //    and execute every module's strong-typed configure_options() validators.
@@ -217,7 +235,7 @@ auto run_doctor(const cli_invocation& cli) -> int
         return 2;
     }
 
-    const auto bundle = build_offline_contract_bundle(catalog);
+    const auto bundle = build_offline_contract_bundle(catalog, options);
     auto report = health::run_preflight_checks({
         .profile = *parsed_profile,
         .jwt_secret = jwt_secret,
@@ -258,7 +276,8 @@ auto run_doctor(const cli_invocation& cli) -> int
     return report.ok() ? 0 : 1;
 }
 
-auto run_export_artifacts(const cli_invocation& cli) -> int
+auto run_export_artifacts(const cli_invocation& cli,
+    const bootstrap_options& options) -> int
 {
     std::error_code ec;
     const std::filesystem::path out_dir{cli.output_dir};
@@ -270,8 +289,8 @@ auto run_export_artifacts(const cli_invocation& cli) -> int
         return 1;
     }
 
-    const auto catalog = make_module_catalog();
-    const auto bundle = build_offline_contract_bundle(catalog);
+    const auto catalog = build_full_catalog(options);
+    const auto bundle = build_offline_contract_bundle(catalog, options);
     const auto openapi_json = cnetmod::json::write_document(bundle.openapi->build_document()).value_or("{}");
     const auto ts_sdk = web::emit_typescript_sdk(*bundle.openapi);
     const auto catalog_perms = cnetboot::security::extract_permission_catalog(bundle.routes);
@@ -302,7 +321,7 @@ auto run_export_artifacts(const cli_invocation& cli) -> int
     return 0;
 }
 
-auto dispatch_cli(int argc, char** argv) -> int
+auto dispatch_cli(int argc, char** argv, const bootstrap_options& options) -> int
 {
     const auto cli = parse_cli(argc, argv);
     if (cli.command == "--help")
@@ -316,10 +335,10 @@ auto dispatch_cli(int argc, char** argv) -> int
         return 0;
     }
     if (cli.command == "doctor")
-        return run_doctor(cli);
+        return run_doctor(cli, options);
     if (cli.command == "export-artifacts")
-        return run_export_artifacts(cli);
-    return run(cli.config_file);
+        return run_export_artifacts(cli, options);
+    return run(cli.config_file, options);
 }
 
 } // namespace cnetboot::bootstrap

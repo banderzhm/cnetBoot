@@ -80,6 +80,20 @@ void respond_error(cnetmod::http::request_context& context,
     context.json(error_http_status(code), error_body_json(code, detail_message));
 }
 
+void respond_custom_error(cnetmod::http::request_context& context,
+    int http_status, std::string_view status_code, std::string_view message,
+    bool retryable)
+{
+    context.json(
+        http_status,
+        encode(error_response{
+            .code = std::to_string(http_status),
+            .status = std::string{status_code},
+            .message = std::string{message},
+            .retryable = retryable,
+        }));
+}
+
 auto error_registry_body() -> error_registry_response
 {
     error_registry_response result;

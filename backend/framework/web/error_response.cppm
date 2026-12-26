@@ -48,6 +48,9 @@ void respond_error(cnetmod::http::request_context& context,
     cnetboot::framework::error::error_code code);
 void respond_error(cnetmod::http::request_context& context,
     cnetboot::framework::error::error_code code, std::string_view detail_message);
+void respond_custom_error(cnetmod::http::request_context& context,
+    int http_status, std::string_view status_code, std::string_view message,
+    bool retryable = false);
 [[nodiscard]] auto error_registry_body() -> error_registry_response;
 
 } // namespace cnetboot::framework::web

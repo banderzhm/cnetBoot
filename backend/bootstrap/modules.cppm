@@ -252,26 +252,32 @@ public:
 /// Single source of truth for all registered cnetBoot modules.
 /// Used identically by `serve`, `doctor`, and `export-artifacts`.
 [[nodiscard]] inline auto make_module_catalog()
-    -> std::vector<std::unique_ptr<cnetboot_module>>
+    -> std::vector<std::shared_ptr<cnetboot_module>>
 {
-    std::vector<std::unique_ptr<cnetboot_module>> catalog;
-    catalog.push_back(std::make_unique<platform_module>());
-    catalog.push_back(std::make_unique<tenant_module>());
-    catalog.push_back(std::make_unique<billing_module>());
-    catalog.push_back(std::make_unique<identity_module>());
-    catalog.push_back(std::make_unique<ai_module>());
-    catalog.push_back(std::make_unique<chat_module>());
+    std::vector<std::shared_ptr<cnetboot_module>> catalog;
+    catalog.push_back(std::make_shared<platform_module>());
+    catalog.push_back(std::make_shared<tenant_module>());
+    catalog.push_back(std::make_shared<billing_module>());
+    catalog.push_back(std::make_shared<identity_module>());
+    catalog.push_back(std::make_shared<ai_module>());
+    catalog.push_back(std::make_shared<chat_module>());
     return catalog;
+}
+
+inline void register_modules(
+    cnetmod::application::application_builder& builder,
+    const std::vector<std::shared_ptr<cnetboot_module>>& catalog)
+{
+    for (const auto& mod : catalog)
+    {
+        if (mod)
+            builder.add_module(mod);
+    }
 }
 
 inline void register_all_modules(cnetmod::application::application_builder& builder)
 {
-    builder.add_module<platform_module>()
-        .add_module<tenant_module>()
-        .add_module<billing_module>()
-        .add_module<identity_module>()
-        .add_module<ai_module>()
-        .add_module<chat_module>();
+    register_modules(builder, make_module_catalog());
 }
 
 } // namespace cnetboot::bootstrap

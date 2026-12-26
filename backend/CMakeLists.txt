@@ -39,8 +39,7 @@ endif()
 add_subdirectory(framework)
 add_subdirectory(modules)
 
-add_executable(cnetboot_server
-    bootstrap/main.cpp
+add_library(cnetboot_bootstrap STATIC
     bootstrap/application.cpp
     bootstrap/platform_module.cpp
     bootstrap/tenant_module.cpp
@@ -48,11 +47,12 @@ add_executable(cnetboot_server
     bootstrap/identity_module.cpp
     bootstrap/ai_module.cpp
     bootstrap/chat_module.cpp)
-target_sources(cnetboot_server PRIVATE
+add_library(cnetboot::bootstrap ALIAS cnetboot_bootstrap)
+target_sources(cnetboot_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES bootstrap/modules.cppm bootstrap/application.cppm)
-target_link_libraries(cnetboot_server PRIVATE
+target_link_libraries(cnetboot_bootstrap PUBLIC
     cnetmod::runtime
     cnetmod::application
     cnetmod::http
@@ -75,7 +75,7 @@ target_link_libraries(cnetboot_server PRIVATE
     cnetboot::tenant
     cnetboot::tenant_web)
 
-target_compile_definitions(cnetboot_server PRIVATE
+target_compile_definitions(cnetboot_bootstrap PRIVATE
     CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
     CNETBOOT_GIT_SHA_STR="${CNETBOOT_GIT_SHA}"
     CNETBOOT_BUILD_TIME_STR="${CNETBOOT_BUILD_TIME}"
@@ -84,48 +84,61 @@ target_compile_definitions(cnetboot_framework_web PRIVATE
     CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
     CNETBOOT_GIT_SHA_STR="${CNETBOOT_GIT_SHA}")
 
-if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
-    if(APPLE)
-        target_link_options(cnetboot_server PRIVATE
-            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-S,-x>)
-    else()
-        target_link_options(cnetboot_server PRIVATE
-            $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--strip-all>)
+option(CNETBOOT_BUILD_SERVER
+    "Build standalone cnetboot_server executable" ${PROJECT_IS_TOP_LEVEL})
+
+if(CNETBOOT_BUILD_SERVER)
+    add_executable(cnetboot_server bootstrap/main.cpp)
+    target_link_libraries(cnetboot_server PRIVATE cnetboot::bootstrap)
+
+    if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
+        if(APPLE)
+            target_link_options(cnetboot_server PRIVATE
+                $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,-S,-x>)
+        else()
+            target_link_options(cnetboot_server PRIVATE
+                $<$<OR:$<CONFIG:Release>,$<CONFIG:MinSizeRel>>:-Wl,--strip-all>)
+        endif()
     endif()
 endif()
 
-configure_file(config/application.yaml application.yaml COPYONLY)
-file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
-file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
-configure_file(modules/chat/mapper/ChatMapper.xml mapper/ChatMapper.xml COPYONLY)
-configure_file(modules/billing/mapper/BillingMapper.xml mapper/BillingMapper.xml COPYONLY)
-configure_file(modules/tenant/mapper/TenantMapper.xml mapper/TenantMapper.xml COPYONLY)
-
-option(CNETBOOT_RUN_ARCHITECTURE_GATE
-    "Run architecture layering gate automatically on default ALL builds" ON)
-
-add_executable(cnetboot_framework_layering_boundaries_test
-    testing/framework_layering_boundaries.cpp)
-target_link_libraries(cnetboot_framework_layering_boundaries_test PRIVATE
-    cnetmod::runtime)
-if(CNETBOOT_RUN_ARCHITECTURE_GATE)
-    add_custom_target(cnetboot_architecture_gate ALL
-        COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
-        DEPENDS cnetboot_framework_layering_boundaries_test
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Running mandatory cnetBoot architecture gate"
-        VERBATIM
-        USES_TERMINAL)
-else()
-    add_custom_target(cnetboot_architecture_gate
-        COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
-        DEPENDS cnetboot_framework_layering_boundaries_test
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Running cnetBoot architecture gate"
-        VERBATIM
-        USES_TERMINAL)
+if(PROJECT_IS_TOP_LEVEL)
+    configure_file(config/application.yaml application.yaml COPYONLY)
+    file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    configure_file(modules/chat/mapper/ChatMapper.xml mapper/ChatMapper.xml COPYONLY)
+    configure_file(modules/billing/mapper/BillingMapper.xml mapper/BillingMapper.xml COPYONLY)
+    configure_file(modules/tenant/mapper/TenantMapper.xml mapper/TenantMapper.xml COPYONLY)
 endif()
 
-if(BUILD_TESTING)
-    add_subdirectory(testing)
+option(CNETBOOT_RUN_ARCHITECTURE_GATE
+    "Run architecture layering gate automatically on default ALL builds"
+    ${PROJECT_IS_TOP_LEVEL})
+
+if(PROJECT_IS_TOP_LEVEL)
+    add_executable(cnetboot_framework_layering_boundaries_test
+        testing/framework_layering_boundaries.cpp)
+    target_link_libraries(cnetboot_framework_layering_boundaries_test PRIVATE
+        cnetmod::runtime)
+    if(CNETBOOT_RUN_ARCHITECTURE_GATE)
+        add_custom_target(cnetboot_architecture_gate ALL
+            COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
+            DEPENDS cnetboot_framework_layering_boundaries_test
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMENT "Running mandatory cnetBoot architecture gate"
+            VERBATIM
+            USES_TERMINAL)
+    else()
+        add_custom_target(cnetboot_architecture_gate
+            COMMAND $<TARGET_FILE:cnetboot_framework_layering_boundaries_test>
+            DEPENDS cnetboot_framework_layering_boundaries_test
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            COMMENT "Running cnetBoot architecture gate"
+            VERBATIM
+            USES_TERMINAL)
+    endif()
+
+    if(BUILD_TESTING)
+        add_subdirectory(testing)
+    endif()
 endif()
