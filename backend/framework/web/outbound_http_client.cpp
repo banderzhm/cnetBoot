@@ -4,8 +4,16 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.io.io_context;
 import cnetmod.protocol.http;
+import cnetmod.protocol.http.client.pool;
 
 namespace cnetboot::framework::web {
+
+struct outbound_http_client::pool_registry
+{
+    mutable std::mutex mutex;
+    std::map<cnetmod::io_context*, std::unique_ptr<cnetmod::http::client_pool>> by_io;
+};
+
 namespace {
 
 [[nodiscard]] auto to_lower_ascii(std::string_view sv) -> std::string
@@ -92,6 +100,94 @@ namespace {
     return false;
 }
 
+struct parsed_endpoint
+{
+    std::string host;
+    std::uint16_t port{80};
+    bool tls{false};
+};
+
+[[nodiscard]] auto parse_and_validate_url(std::string_view url,
+    bool allow_private_network) -> std::expected<parsed_endpoint, std::string>
+{
+    if (url.empty())
+        return std::unexpected{"outbound url is empty"};
+
+    for (const char ch : url)
+    {
+        if (static_cast<unsigned char>(ch) <= 0x20 || ch == 0x7f)
+            return std::unexpected{"outbound url contains whitespace or control characters"};
+    }
+
+    const auto scheme_end = url.find("://");
+    if (scheme_end == std::string_view::npos)
+        return std::unexpected{"outbound url must include http:// or https:// scheme"};
+
+    const auto scheme = to_lower_ascii(url.substr(0, scheme_end));
+    if (scheme != "http" && scheme != "https")
+        return std::unexpected{"outbound url scheme must be http or https"};
+    const bool tls = (scheme == "https");
+
+    auto authority = url.substr(scheme_end + 3);
+    if (const auto slash = authority.find_first_of("/?#"); slash != std::string_view::npos)
+        authority = authority.substr(0, slash);
+    if (authority.empty())
+        return std::unexpected{"outbound url host is empty"};
+    if (authority.find('@') != std::string_view::npos)
+        return std::unexpected{"outbound url userinfo credentials are not permitted"};
+
+    std::string_view host = authority;
+    std::uint16_t port = tls ? 443 : 80;
+    if (host.front() == '[')
+    {
+        const auto close = host.find(']');
+        if (close == std::string_view::npos)
+            return std::unexpected{"outbound url has malformed IPv6 host"};
+        if (close + 1 < authority.size())
+        {
+            if (authority[close + 1] != ':')
+                return std::unexpected{"outbound url has invalid port separator"};
+            const auto port_sv = authority.substr(close + 2);
+            unsigned parsed_port = 0;
+            const auto [ptr, ec] = std::from_chars(
+                port_sv.data(), port_sv.data() + port_sv.size(), parsed_port);
+            if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() ||
+                parsed_port == 0 || parsed_port > 65535)
+            {
+                return std::unexpected{"outbound url port is invalid"};
+            }
+            port = static_cast<std::uint16_t>(parsed_port);
+        }
+        host = authority.substr(0, close + 1);
+    }
+    else if (const auto colon = host.rfind(':'); colon != std::string_view::npos)
+    {
+        const auto port_sv = authority.substr(colon + 1);
+        unsigned parsed_port = 0;
+        const auto [ptr, ec] = std::from_chars(
+            port_sv.data(), port_sv.data() + port_sv.size(), parsed_port);
+        if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() ||
+            parsed_port == 0 || parsed_port > 65535)
+        {
+            return std::unexpected{"outbound url port is invalid"};
+        }
+        port = static_cast<std::uint16_t>(parsed_port);
+        host = authority.substr(0, colon);
+    }
+
+    const auto host_lower = to_lower_ascii(host);
+    if (host_lower.empty())
+        return std::unexpected{"outbound url host is empty"};
+
+    if (!allow_private_network && is_private_host(host_lower))
+    {
+        return std::unexpected{
+            std::format("outbound url host '{}' is blocked by SSRF private-network guard",
+                host_lower)};
+    }
+    return parsed_endpoint{.host = host_lower, .port = port, .tls = tls};
+}
+
 [[nodiscard]] auto parse_http_method(std::string_view method) noexcept
     -> std::optional<cnetmod::http::http_method>
 {
@@ -116,54 +212,8 @@ namespace {
 auto validate_outbound_url(std::string_view url, bool allow_private_network)
     -> std::expected<void, std::string>
 {
-    if (url.empty())
-        return std::unexpected{"outbound url is empty"};
-
-    for (const char ch : url)
-    {
-        if (static_cast<unsigned char>(ch) <= 0x20 || ch == 0x7f)
-            return std::unexpected{"outbound url contains whitespace or control characters"};
-    }
-
-    const auto scheme_end = url.find("://");
-    if (scheme_end == std::string_view::npos)
-        return std::unexpected{"outbound url must include http:// or https:// scheme"};
-
-    const auto scheme = to_lower_ascii(url.substr(0, scheme_end));
-    if (scheme != "http" && scheme != "https")
-        return std::unexpected{"outbound url scheme must be http or https"};
-
-    auto authority = url.substr(scheme_end + 3);
-    if (const auto slash = authority.find_first_of("/?#"); slash != std::string_view::npos)
-        authority = authority.substr(0, slash);
-    if (authority.empty())
-        return std::unexpected{"outbound url host is empty"};
-    if (authority.find('@') != std::string_view::npos)
-        return std::unexpected{"outbound url userinfo credentials are not permitted"};
-
-    std::string_view host = authority;
-    if (host.front() == '[')
-    {
-        const auto close = host.find(']');
-        if (close == std::string_view::npos)
-            return std::unexpected{"outbound url has malformed IPv6 host"};
-        host = host.substr(0, close + 1);
-    }
-    else if (const auto colon = host.rfind(':'); colon != std::string_view::npos)
-    {
-        host = host.substr(0, colon);
-    }
-
-    const auto host_lower = to_lower_ascii(host);
-    if (host_lower.empty())
-        return std::unexpected{"outbound url host is empty"};
-
-    if (!allow_private_network && is_private_host(host_lower))
-    {
-        return std::unexpected{
-            std::format("outbound url host '{}' is blocked by SSRF private-network guard",
-                host_lower)};
-    }
+    if (const auto parsed = parse_and_validate_url(url, allow_private_network); !parsed)
+        return std::unexpected{parsed.error()};
     return {};
 }
 
@@ -172,8 +222,36 @@ outbound_http_client::outbound_http_client(cnetmod::io_context* fallback_io,
     outbound_http_override override_transport) noexcept
     : fallback_io_{fallback_io},
       options_{std::move(options)},
-      override_transport_{std::move(override_transport)}
+      override_transport_{std::move(override_transport)},
+      pools_{std::make_shared<pool_registry>()}
 {
+}
+
+auto outbound_http_client::idle_connections() const noexcept -> std::size_t
+{
+    if (!pools_)
+        return 0;
+    std::lock_guard lock{pools_->mutex};
+    std::size_t total = 0;
+    for (const auto& [_, pool] : pools_->by_io)
+    {
+        if (pool)
+            total += pool->idle_count();
+    }
+    return total;
+}
+
+void outbound_http_client::clear_pools() noexcept
+{
+    if (!pools_)
+        return;
+    std::lock_guard lock{pools_->mutex};
+    for (auto& [_, pool] : pools_->by_io)
+    {
+        if (pool)
+            pool->clear();
+    }
+    pools_->by_io.clear();
 }
 
 auto outbound_http_client::send(const outbound_http_request& request) const
@@ -181,8 +259,9 @@ auto outbound_http_client::send(const outbound_http_request& request) const
 {
     const bool allow_private =
         request.allow_private_network || !options_.block_private_networks;
-    if (const auto valid = validate_outbound_url(request.url, allow_private); !valid)
-        co_return std::unexpected{valid.error()};
+    const auto endpoint = parse_and_validate_url(request.url, allow_private);
+    if (!endpoint)
+        co_return std::unexpected{endpoint.error()};
 
     const auto method = parse_http_method(request.method);
     if (!method)
@@ -214,34 +293,64 @@ auto outbound_http_client::send(const outbound_http_request& request) const
     if (!io)
         co_return std::unexpected{"no active cnetmod::io_context for outbound HTTP request"};
 
-    cnetmod::http::client_options opts;
-    opts.connect_timeout = options_.connect_timeout;
-    opts.request_timeout = options_.request_timeout;
-    opts.verify_peer = options_.verify_peer;
-    opts.user_agent = options_.user_agent;
-    opts.follow_redirects = false; // Prevent SSRF redirect bypasses
-    opts.enable_cookies = false;
+    const cnetmod::http::client_pool_key pool_key{
+        .host = endpoint->host,
+        .port = endpoint->port,
+        .tls = endpoint->tls,
+    };
+
+    auto acquire_pooled = [&]() -> std::unique_ptr<cnetmod::http::client>
+    {
+        std::lock_guard lock{pools_->mutex};
+        auto& pool = pools_->by_io[io];
+        if (!pool)
+        {
+            cnetmod::http::client_options opts;
+            opts.connect_timeout = options_.connect_timeout;
+            opts.request_timeout = options_.request_timeout;
+            opts.verify_peer = options_.verify_peer;
+            opts.user_agent = options_.user_agent;
+            opts.keep_alive = true;
+            opts.follow_redirects = false; // Prevent SSRF redirect bypasses
+            opts.enable_cookies = false;
+            pool = std::make_unique<cnetmod::http::client_pool>(
+                *io, std::move(opts), options_.max_idle_per_loop);
+        }
+        return pool->acquire(pool_key);
+    };
+
+    auto release_pooled = [&](std::unique_ptr<cnetmod::http::client> client)
+    {
+        if (!client)
+            return;
+        std::lock_guard lock{pools_->mutex};
+        if (const auto it = pools_->by_io.find(io); it != pools_->by_io.end() && it->second)
+            it->second->release(pool_key, std::move(client));
+    };
 
     std::string last_error;
     for (std::uint32_t attempt = 0; attempt <= retries; ++attempt)
     {
-        cnetmod::http::client client(*io, opts);
+        auto client = acquire_pooled();
         cnetmod::http::request http_req(*method, effective.url);
         for (const auto& [k, v] : effective.headers)
             http_req.set_header(k, v);
         if (!effective.body.empty())
             http_req.set_body(effective.body);
 
-        auto resp = co_await client.send(http_req);
+        auto resp = co_await client->send(http_req);
         if (!resp)
         {
             last_error = resp.error().message();
+            // Do not recycle broken transport sockets back into the pool.
             continue;
         }
 
         outbound_http_response out;
         out.status_code = resp->status_code();
         out.body = resp->body();
+        release_pooled(std::move(client));
+
         if (!is_retryable_status(out.status_code) || attempt == retries)
             co_return out;
         last_error = std::format("HTTP {}", out.status_code);

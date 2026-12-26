@@ -11,6 +11,7 @@ struct outbound_http_options
     std::chrono::milliseconds connect_timeout{5000};
     std::chrono::milliseconds request_timeout{15000};
     std::uint32_t default_max_retries{1};
+    std::size_t max_idle_per_loop{64};
     bool block_private_networks{true};
     bool verify_peer{true};
     std::string user_agent{"cnetBoot/1.0"};
@@ -62,10 +63,16 @@ public:
         return options_;
     }
 
+    [[nodiscard]] auto idle_connections() const noexcept -> std::size_t;
+    void clear_pools() noexcept;
+
 private:
+    struct pool_registry;
+
     cnetmod::io_context* fallback_io_{nullptr};
     outbound_http_options options_;
     outbound_http_override override_transport_;
+    std::shared_ptr<pool_registry> pools_;
 };
 
 } // namespace cnetboot::framework::web
