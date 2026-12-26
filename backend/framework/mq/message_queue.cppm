@@ -2,6 +2,7 @@ export module cnetboot.framework.mq.message_queue;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.io.io_context;
 import cnetmod.protocol.redis;
 import cnetboot.framework.config.saas_settings;
 
@@ -97,7 +98,8 @@ private:
 /// at SDK build time).
 [[nodiscard]] auto make_message_queue(
     const cnetboot::framework::config::mq_options& options,
-    cnetmod::redis::redis_template* redis = nullptr)
+    cnetmod::redis::redis_template* redis = nullptr,
+    cnetmod::io_context* io = nullptr)
     -> std::expected<std::shared_ptr<message_queue>, std::string>;
 
 } // namespace cnetboot::framework::mq

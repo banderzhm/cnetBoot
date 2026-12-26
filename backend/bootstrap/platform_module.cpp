@@ -225,7 +225,8 @@ auto platform_module::register_components(app::registration_context& context)
             r.get<app::options_monitor<fw::config::mq_options>>(
                 fw::config::mq_section_name).current();
         auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
-        auto mq = fw::mq::make_message_queue(*opts, &redis);
+        auto& exec = r.get<app::execution_context>();
+        auto mq = fw::mq::make_message_queue(*opts, &redis, &exec.control_event_loop());
         if (!mq)
             throw std::runtime_error{mq.error()};
         logger::info{"cnetboot: async MQ backend={}", (*mq)->backend_name()};

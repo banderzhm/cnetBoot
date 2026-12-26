@@ -91,6 +91,12 @@ target_link_libraries(cnetboot_chat_mapper_registry_test PRIVATE
 add_test(NAME cnetboot_chat_mapper_registry
     COMMAND cnetboot_chat_mapper_registry_test "${CMAKE_BINARY_DIR}/mapper")
 
+add_executable(cnetboot_mq_brokers_test mq_brokers.cpp)
+target_link_libraries(cnetboot_mq_brokers_test PRIVATE
+    cnetmod::runtime cnetboot::framework_core cnetboot::framework_infra)
+add_test(NAME cnetboot_mq_brokers COMMAND cnetboot_mq_brokers_test)
+set_tests_properties(cnetboot_mq_brokers PROPERTIES SKIP_RETURN_CODE 77)
+
 set_tests_properties(cnetboot_framework_error_contract PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 add_test(NAME cnetboot_framework_layering_boundaries

@@ -69,6 +69,16 @@ for relative_path in "${required_files[@]}"; do
     }
 done
 
+mq_flags=()
+if [[ "${CNETBOOT_ENABLE_MQ_PROTOCOLS:-0}" == 1 ]]; then
+    mq_flags+=(
+        -DCNETMOD_ENABLE_AMQP091=ON
+        -DCNETMOD_ENABLE_KAFKA=ON
+        -DCNETMOD_ENABLE_MQTT=ON
+        -DCNETMOD_ENABLE_WEBSOCKET=ON
+    )
+fi
+
 fresh=()
 if [[ "${CNETBOOT_FRESH:-0}" == 1 ]]; then fresh+=(--fresh); fi
 cmake "${fresh[@]}" -S "$cnetmod_source" -B "$build_dir" -G Ninja \
@@ -85,6 +95,7 @@ cmake "${fresh[@]}" -S "$cnetmod_source" -B "$build_dir" -G Ninja \
     -DCNETMOD_ENABLE_REDIS=ON \
     -DCNETMOD_ENABLE_OPENAI=ON \
     -DCNETMOD_ENABLE_ORM=ON \
+    "${mq_flags[@]}" \
     -DCNETMOD_BUILD_C_API=OFF \
     -DCNETMOD_BUILD_PYTHON_BINDINGS=OFF \
     -DCNETMOD_BUILD_EXAMPLES=OFF \

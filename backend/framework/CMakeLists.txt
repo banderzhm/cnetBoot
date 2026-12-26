@@ -76,6 +76,12 @@ cnetboot_module(framework_infra
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)
 
+foreach(_mq_target IN ITEMS cnetmod::amqp091 cnetmod::kafka cnetmod::mqtt)
+    if(TARGET ${_mq_target})
+        target_link_libraries(cnetboot_framework_infra PUBLIC ${_mq_target})
+    endif()
+endforeach()
+
 # Tier 3: HTTP/Web middleware, tenant context, idempotency, rate limit, health probes.
 cnetboot_module(framework_web
     SOURCES
