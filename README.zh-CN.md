@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/banderzhm/cnetBoot/actions/workflows/build.yml/badge.svg)](https://github.com/banderzhm/cnetBoot/actions/workflows/build.yml)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)](https://isocpp.org/)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **一个开箱即用、单二进制交付的 C++23 多租户 SaaS 后端基座（基于 [`cnetmod`](https://github.com/banderzhm/cnetmod) 构建）。**
 

@@ -4,7 +4,7 @@ English | [Chinese (zh-CN)](README.zh-CN.md)
 
 [![CI](https://github.com/banderzhm/cnetBoot/actions/workflows/build.yml/badge.svg)](https://github.com/banderzhm/cnetBoot/actions/workflows/build.yml)
 [![C++23](https://img.shields.io/badge/C%2B%2B-23-00599C.svg)](https://isocpp.org/)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 **A ready-to-ship, single-binary C++23 multi-tenant SaaS backend foundation built on [`cnetmod`](https://github.com/banderzhm/cnetmod).**
 
