@@ -10,7 +10,6 @@ import cnetmod.protocol.mysql;
 import cnetboot.framework.db.transient_retry;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
-import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.records;
 
 namespace cnetboot::framework::saas {
@@ -64,6 +63,7 @@ auto mysql_tenant_capsule_sync::sync_once()
     co_return co_await cnetboot::framework::db::retry_idempotent_db(
         [this]() -> cnetmod::task<std::expected<std::size_t, std::string>>
         {
+            const auto base_ver = store_->snapshot_version();
             cnetmod::orm::query_wrapper<tenant_capsule_record> query;
             query.eq(&tenant_capsule_record::status, std::string{"active"});
             const auto rows = co_await capsules_.list(query);
@@ -90,7 +90,7 @@ auto mysql_tenant_capsule_sync::sync_once()
                     cap.features.insert(std::move(feat));
                 batch.push_back(std::move(cap));
             }
-            store_->replace_all(std::move(batch));
+            store_->replace_all(std::move(batch), base_ver);
             co_return rows.data.size();
         });
 }
@@ -160,30 +160,6 @@ auto mysql_tenant_capsule_sync::save(const tenant_capsule& cap)
     const auto res = co_await capsules_.save_or_update(row);
     if (!res.ok())
         co_return std::unexpected{res.error_msg};
-    co_return {};
-}
-
-mysql_gas_ledger_writer::mysql_gas_ledger_writer(
-    cnetmod::application::managed_repository<gas_ledger_record> ledger) noexcept
-    : ledger_{std::move(ledger)}
-{
-}
-
-auto mysql_gas_ledger_writer::append(const ledger_entry& entry)
-    -> cnetmod::task<std::expected<void, std::string>>
-{
-    gas_ledger_record row{
-        .reservation_id = entry.reservation_id,
-        .tenant_id = entry.tenant_id,
-        .debit_account = entry.debit_account,
-        .credit_account = entry.credit_account,
-        .amount = entry.amount,
-        .reference = entry.reference,
-        .settled_at_ms = entry.settled_at_ms,
-    };
-    const auto saved = co_await ledger_.save(row);
-    if (!saved.ok())
-        co_return std::unexpected{saved.error_msg};
     co_return {};
 }
 

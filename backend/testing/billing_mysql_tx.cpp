@@ -376,6 +376,15 @@ auto main(int argc, char** argv) -> int
         expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id).has_value(),
             "paid invoice is intentionally excluded from bounded startup snapshot");
 
+        // 3b. Async cache-aside query (used by GET /api/v1/billing/invoices/:id) transparently
+        //     hydrates historical paid invoice & subscription from MySQL after restart!
+        const auto queried_inv = co_await restarted.get_invoice(scope, co_res->invoice.invoice_id);
+        expect.check(queried_inv.has_value() && queried_inv->status == billing::invoice_status::paid,
+            "async get_invoice hydrates historical paid invoice from MySQL after restart");
+        const auto queried_sub = co_await restarted.get_subscription(scope, co_res->subscription.subscription_id);
+        expect.check(queried_sub.has_value() && queried_sub->status == billing::subscription_status::active,
+            "async get_subscription hydrates subscription from MySQL after restart");
+
         const auto dup_after_restart = co_await restarted.ingest_fact(pay_fact);
         expect.check(dup_after_restart.has_value() && dup_after_restart->deduplicated && !dup_after_restart->applied,
             "restarted instance deduplicates replayed webhook against real MySQL primary key");
@@ -399,6 +408,59 @@ auto main(int argc, char** argv) -> int
         expect.check(co_await count_rows(probe_conn->get(),
                 "SELECT COUNT(*) FROM sys_outbox_event WHERE tenant_id = 'tx_it_tenant' AND event_type = 'billing.refund.succeeded'") == 1,
             "billing.refund.succeeded appended to sys_outbox_event in MySQL");
+
+        // 4. Multi-instance concurrent settlement test: two independent billing_engine nodes
+        //    sharing the same live MySQL race to ingest the exact same payment webhook.
+        billing::billing_engine node_a{rails, &capsules, {}, &spine};
+        billing::billing_engine node_b{rails, &capsules, {}, &spine};
+        wire_engine(node_a);
+        wire_engine(node_b);
+
+        const auto multi_co = co_await node_a.create_subscription_checkout(
+            scope, "pro_cny", "live_mock", "idem-mysql-multi-co-1", "");
+        expect.check(multi_co.has_value(), "multi-instance checkout succeeds on node_a");
+
+        const billing::payment_fact multi_fact{
+            .rail_name = "live_mock",
+            .provider_event_id = "mysql_evt_multi_race_1",
+            .kind = billing::payment_fact_kind::payment_succeeded,
+            .invoice_id = multi_co->invoice.invoice_id,
+            .external_payment_id = multi_co->session.external_payment_id,
+            .amount = {.minor = 9900, .currency = "CNY"},
+        };
+
+        std::expected<billing::settlement_outcome, error_code> res_a =
+            std::unexpected{error_code::upstream_unavailable};
+        std::expected<billing::settlement_outcome, error_code> res_b =
+            std::unexpected{error_code::upstream_unavailable};
+        int race_done = 0;
+        auto run_a = [&]() -> cnetmod::task<void>
+        {
+            res_a = co_await node_a.ingest_fact(multi_fact);
+            ++race_done;
+        };
+        auto run_b = [&]() -> cnetmod::task<void>
+        {
+            res_b = co_await node_b.ingest_fact(multi_fact);
+            ++race_done;
+        };
+        cnetmod::spawn(io, run_a());
+        cnetmod::spawn(io, run_b());
+        while (race_done < 2)
+            co_await cnetmod::async_sleep(io, std::chrono::milliseconds{2});
+
+        const bool exactly_one_applied =
+            res_a.has_value() && res_b.has_value() &&
+            ((res_a->applied && res_b->deduplicated) || (res_b->applied && res_a->deduplicated));
+        expect.check(exactly_one_applied,
+            "multi-instance concurrent settlement applies exactly once and deduplicates the racer");
+        expect.check(co_await count_rows(probe_conn->get(),
+                "SELECT COUNT(*) FROM billing_payment_fact_dedup WHERE provider_event_id = 'mysql_evt_multi_race_1'") == 1,
+            "MySQL dedup primary key records exactly 1 row under dual-instance race");
+        expect.check(co_await count_rows(probe_conn->get(),
+                "SELECT COUNT(*) FROM billing_ledger_journal WHERE tenant_id = 'tx_it_tenant' AND reference = '" +
+                multi_co->invoice.invoice_id + "'") == 1,
+            "MySQL ledger journal records exactly 1 credit entry under dual-instance race");
 
         exit_code = expect.report("cnetboot_billing_mysql_tx");
         co_await pool.cancel();

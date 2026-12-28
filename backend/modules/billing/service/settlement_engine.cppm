@@ -273,9 +273,19 @@ public:
         std::string_view invoice_id) const
         -> std::expected<invoice_record, cnetboot::framework::error::error_code>;
 
+    /// Cache-aside async invoice lookup: checks memory first, falls back to DB on miss.
+    [[nodiscard]] auto get_invoice(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view invoice_id)
+        -> cnetmod::task<std::expected<invoice_record, cnetboot::framework::error::error_code>>;
+
     [[nodiscard]] auto find_subscription(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view subscription_id) const
         -> std::expected<subscription_record, cnetboot::framework::error::error_code>;
+
+    /// Cache-aside async subscription lookup: checks memory first, falls back to DB on miss.
+    [[nodiscard]] auto get_subscription(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view subscription_id)
+        -> cnetmod::task<std::expected<subscription_record, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto ledger() const noexcept -> const billing_ledger& { return ledger_; }
 

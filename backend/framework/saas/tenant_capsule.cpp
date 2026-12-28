@@ -69,13 +69,16 @@ void tenant_capsule_store::put(tenant_capsule capsule)
         return;
     auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
     std::lock_guard lock{write_mutex_};
+    const auto next_ver = version_.load(std::memory_order_relaxed) + 1;
     auto next = std::make_shared<snapshot_map>(*snapshot_);
+    put_versions_[entry->tenant_id] = next_ver;
     (*next)[entry->tenant_id] = std::move(entry);
     snapshot_ = std::move(next);
-    version_.fetch_add(1, std::memory_order_release);
+    version_.store(next_ver, std::memory_order_release);
 }
 
-void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules)
+void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules,
+    std::uint64_t expected_base_version)
 {
     // Build the full immutable snapshot map outside write_mutex_ in O(N log N)
     // instead of O(N^2) per-item COW copies.
@@ -87,22 +90,43 @@ void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules)
         auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
         next->insert_or_assign(entry->tenant_id, std::move(entry));
     }
+
     std::lock_guard lock{write_mutex_};
-    // Monotonic version guard: never let a stale batch sync snapshot overwrite a
-    // newer single-tenant capsule that was committed via put() while sync was in flight.
+    const auto current_ver = version_.load(std::memory_order_relaxed);
+    const auto next_ver = current_ver + 1;
+
+    // Uncontended fast path: zero map traversal under lock when no concurrent put() occurred.
+    if (expected_base_version != 0 && expected_base_version == current_ver)
+    {
+        put_versions_.clear();
+        snapshot_ = std::move(next);
+        version_.store(next_ver, std::memory_order_release);
+        return;
+    }
+
+    // Conflict merge path: preserve both newer versions of existing tenants AND
+    // newly created tenants inserted via put() after expected_base_version.
     if (snapshot_)
     {
         for (const auto& [tid, current] : *snapshot_)
         {
-            if (const auto it = next->find(tid);
-                it != next->end() && current->version > it->second->version)
+            if (const auto it = next->find(tid); it != next->end())
             {
-                it->second = current;
+                if (current->version > it->second->version)
+                    it->second = current;
+            }
+            else if (expected_base_version != 0)
+            {
+                if (const auto pv = put_versions_.find(tid);
+                    pv != put_versions_.end() && pv->second > expected_base_version)
+                {
+                    next->emplace(tid, current);
+                }
             }
         }
     }
     snapshot_ = std::move(next);
-    version_.fetch_add(1, std::memory_order_release);
+    version_.store(next_ver, std::memory_order_release);
 }
 
 void tenant_capsule_store::invalidate(std::string_view tenant_id)
@@ -113,6 +137,8 @@ void tenant_capsule_store::invalidate(std::string_view tenant_id)
     auto next = std::make_shared<snapshot_map>(*snapshot_);
     if (const auto it = next->find(tenant_id); it != next->end())
         next->erase(it);
+    if (const auto pv = put_versions_.find(tenant_id); pv != put_versions_.end())
+        put_versions_.erase(pv);
     snapshot_ = std::move(next);
     version_.fetch_add(1, std::memory_order_release);
 }

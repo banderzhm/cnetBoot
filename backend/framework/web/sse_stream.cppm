@@ -9,6 +9,8 @@ import cnetboot.framework.web.query;
 export namespace cnetboot::framework::web {
 
 
+void format_sse_delta_into(std::string& out, std::string_view text);
+
 [[nodiscard]] auto sse_delta_payload(std::string_view text) -> std::string;
 
 

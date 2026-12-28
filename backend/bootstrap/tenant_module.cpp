@@ -21,6 +21,7 @@ import cnetboot.framework.saas.hierarchy_scope;
 import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.records;
 import cnetboot.framework.saas.redis_gas_bank;
+import cnetboot.platform.metering.mysql_ledger;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.tenant_lifecycle;
 import cnetboot.framework.scheduler.job_scheduler;

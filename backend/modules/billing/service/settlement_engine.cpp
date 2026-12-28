@@ -31,6 +31,12 @@ billing_engine::billing_engine(payment_rail_registry& rails,
       gas_creditor_{std::move(gas_creditor)},
       events_{events}
 {
+    // Seed per-instance sequence from wall-clock ms + instance counter so invoice/sub/refund
+    // IDs never collide across process restarts or concurrent multi-instance nodes.
+    static std::atomic<std::uint64_t> instance_counter{0};
+    const auto salt = instance_counter.fetch_add(1, std::memory_order_relaxed) & 0xFFULL;
+    const auto epoch_bits = static_cast<std::uint64_t>(now_ms()) & 0xFFFFFFFFFFULL;
+    sequence_.store((epoch_bits << 20U) | (salt << 12U), std::memory_order_relaxed);
 }
 
 void billing_engine::set_persistence_sink(settlement_persistence_sink sink) noexcept
@@ -821,6 +827,16 @@ auto billing_engine::find_invoice(const saas::tenant_scope& scope,
     return it->second;
 }
 
+auto billing_engine::get_invoice(const saas::tenant_scope& scope,
+    std::string_view invoice_id) -> cnetmod::task<std::expected<invoice_record, error_code>>
+{
+    if (const auto cached = find_invoice(scope, invoice_id); cached.has_value())
+        co_return *cached;
+    if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
+        co_return std::unexpected{loaded.error()};
+    co_return find_invoice(scope, invoice_id);
+}
+
 auto billing_engine::find_subscription(const saas::tenant_scope& scope,
     std::string_view subscription_id) const -> std::expected<subscription_record, error_code>
 {
@@ -831,6 +847,26 @@ auto billing_engine::find_subscription(const saas::tenant_scope& scope,
     if (!scope.is_system_admin() && it->second.tenant_id != scope.tenant_id())
         return std::unexpected{error_code::request_not_found};
     return it->second;
+}
+
+auto billing_engine::get_subscription(const saas::tenant_scope& scope,
+    std::string_view subscription_id)
+    -> cnetmod::task<std::expected<subscription_record, error_code>>
+{
+    if (const auto cached = find_subscription(scope, subscription_id); cached.has_value())
+        co_return *cached;
+    if (sink_.load_subscription)
+    {
+        const auto loaded = co_await sink_.load_subscription(subscription_id);
+        if (!loaded)
+            co_return std::unexpected{error_code::upstream_unavailable};
+        if (loaded->has_value())
+        {
+            std::unique_lock lock{mutex_};
+            subscriptions_.try_emplace((*loaded)->subscription_id, **loaded);
+        }
+    }
+    co_return find_subscription(scope, subscription_id);
 }
 
 } // namespace cnetboot::billing

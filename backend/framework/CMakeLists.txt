@@ -23,6 +23,7 @@ cnetboot_module(framework_core
         transaction/unit_of_work.cppm
         outbox/outbox.cppm
         feature_flags/feature_flags.cppm
+        concurrency/graceful_drain.cppm
         saas/tenant_capsule.cppm
         saas/hierarchy_scope.cppm
         storage/path_guard.cppm

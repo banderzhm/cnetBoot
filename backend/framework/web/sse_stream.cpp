@@ -25,7 +25,6 @@ CNETMOD_JSON(cnetboot::framework::web::dto::sse_delta_dto,
     CNETMOD_JSON_FIELD(text))
 
 namespace cnetboot::framework::web {
-namespace {
 
 void format_sse_delta_into(std::string& out, std::string_view text)
 {
@@ -60,8 +59,6 @@ void format_sse_delta_into(std::string& out, std::string_view text)
     }
     out.append("\"}");
 }
-
-} // namespace
 
 auto sse_delta_payload(std::string_view text) -> std::string
 {

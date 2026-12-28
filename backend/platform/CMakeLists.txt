@@ -1,8 +1,9 @@
-# SaaS Platform Layer organized into 4 independently linkable capability domains:
-#   - cnetboot::platform_metering      : gas meter & Redis gas bank
+# SaaS Platform Layer organized into 4 independently linkable capability domains
+# with ZERO cross-domain transitive dependencies:
+#   - cnetboot::platform_metering      : gas meter, Redis gas bank, MySQL gas ledger
 #   - cnetboot::platform_organization  : dual-axis hierarchy ORM bridge
 #   - cnetboot::platform_eventing      : event spine, async jobs, real-time hub
-#   - cnetboot::platform_tenancy       : lifecycle, access scope, capsule sync, graceful drain, SQL debug
+#   - cnetboot::platform_tenancy       : lifecycle, access scope, capsule sync, SQL debug
 # Strictly layered ABOVE the technical kernel (backend/framework); the kernel
 # never depends on backend/platform.
 
@@ -10,11 +11,14 @@ cnetboot_module(platform_metering
     SOURCES
         metering/gas_meter.cpp
         metering/redis_gas_bank.cpp
+        metering/mysql_gas_ledger.cpp
     MODULES
         metering/gas_meter.cppm
         metering/redis_gas_bank.cppm
+        metering/mysql_gas_ledger.cppm
     CNETMOD
         cnetmod::application
+        cnetmod::orm
         cnetmod::redis
     DEPENDS
         cnetboot::framework_core
@@ -36,7 +40,6 @@ cnetboot_module(platform_tenancy
     MODULES
         tenancy/access_scope.cppm
         tenancy/tenant_lifecycle.cppm
-        tenancy/graceful_drain.cppm
         tenancy/saas_records.cppm
         tenancy/mysql_saas_store.cppm
         tenancy/sql_debug.cppm
@@ -46,8 +49,7 @@ cnetboot_module(platform_tenancy
         cnetmod::orm
     DEPENDS
         cnetboot::framework_core
-        cnetboot::framework_infra
-        cnetboot::platform_metering)
+        cnetboot::framework_infra)
 
 cnetboot_module(platform_eventing
     SOURCES
@@ -59,8 +61,7 @@ cnetboot_module(platform_eventing
         eventing/async_job.cppm
         eventing/realtime_hub.cppm
     DEPENDS
-        cnetboot::framework_core
-        cnetboot::platform_tenancy)
+        cnetboot::framework_core)
 
 # Umbrella targets preserved for convenience and backward compatibility.
 add_library(cnetboot_platform_core INTERFACE)
