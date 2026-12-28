@@ -3,7 +3,6 @@ module cnetboot.framework.web.idempotency;
 import std;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
-import cnetmod.protocol.redis;
 import cnetboot.framework.crypto;
 import cnetboot.framework.error;
 import cnetboot.framework.tenant;
@@ -11,55 +10,6 @@ import cnetboot.framework.web.error_response;
 
 namespace cnetboot::framework::web {
 namespace {
-
-constexpr std::string_view in_progress_marker{"IN_PROGRESS"};
-constexpr std::string_view completed_prefix{"DONE|"};
-
-constexpr std::string_view claim_script =
-    "if redis.call('SET',KEYS[1],ARGV[1],'NX','EX',ARGV[2]) then return 1 else return 0 end";
-
-[[nodiscard]] auto encode_completed(const cached_idempotent_response& resp) -> std::string
-{
-    return std::format("{}{}|{}|{}",
-        completed_prefix, resp.status_code, resp.content_type.size(), resp.content_type) +
-        resp.body;
-}
-
-[[nodiscard]] auto decode_completed(std::string_view raw)
-    -> std::optional<cached_idempotent_response>
-{
-    if (!raw.starts_with(completed_prefix))
-        return std::nullopt;
-    raw.remove_prefix(completed_prefix.size());
-    const auto sep1 = raw.find('|');
-    if (sep1 == std::string_view::npos)
-        return std::nullopt;
-    int status_code{};
-    const auto status_sv = raw.substr(0U, sep1);
-    const auto [p1, ec1] = std::from_chars(
-        status_sv.data(), status_sv.data() + status_sv.size(), status_code);
-    if (ec1 != std::errc{} || p1 != status_sv.data() + status_sv.size())
-        return std::nullopt;
-    raw.remove_prefix(sep1 + 1U);
-
-    const auto sep2 = raw.find('|');
-    if (sep2 == std::string_view::npos)
-        return std::nullopt;
-    std::size_t ct_len{};
-    const auto len_sv = raw.substr(0U, sep2);
-    const auto [p2, ec2] = std::from_chars(
-        len_sv.data(), len_sv.data() + len_sv.size(), ct_len);
-    if (ec2 != std::errc{} || p2 != len_sv.data() + len_sv.size())
-        return std::nullopt;
-    raw.remove_prefix(sep2 + 1U);
-    if (ct_len > raw.size())
-        return std::nullopt;
-    return cached_idempotent_response{
-        .status_code = status_code,
-        .content_type = std::string{raw.substr(0U, ct_len)},
-        .body = std::string{raw.substr(ct_len)},
-    };
-}
 
 [[nodiscard]] auto valid_idempotency_key(std::string_view key, std::size_t max_len) noexcept -> bool
 {
@@ -123,60 +73,6 @@ auto in_memory_idempotency_store::abandon(std::string_view key)
 {
     std::scoped_lock guard{mutex_};
     records_.erase(std::string{key});
-    co_return;
-}
-
-redis_idempotency_store::redis_idempotency_store(
-    cnetmod::redis::redis_template& redis) noexcept
-    : redis_{&redis}
-{
-}
-
-auto redis_idempotency_store::claim(
-    std::string_view key, std::chrono::seconds in_progress_ttl)
-    -> cnetmod::task<std::expected<idempotency_claim_result, std::string>>
-{
-    const auto ttl_s = std::to_string(std::max<std::int64_t>(1, in_progress_ttl.count()));
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 2> args{std::string{in_progress_marker}, ttl_s};
-    const auto acquired = co_await redis_->eval_integer(claim_script, keys, args);
-    if (!acquired)
-        co_return std::unexpected{acquired.error().message()};
-    if (*acquired == 1)
-        co_return idempotency_claim_result{.state = idempotency_claim_state::acquired};
-
-    const auto existing = co_await redis_->get(key);
-    if (!existing)
-        co_return std::unexpected{existing.error().message()};
-    if (!existing->has_value() || **existing == in_progress_marker)
-        co_return idempotency_claim_result{.state = idempotency_claim_state::in_progress};
-    auto decoded = decode_completed(**existing);
-    if (!decoded)
-        co_return idempotency_claim_result{.state = idempotency_claim_state::in_progress};
-    co_return idempotency_claim_result{
-        .state = idempotency_claim_state::completed,
-        .replay = std::move(*decoded),
-    };
-}
-
-auto redis_idempotency_store::complete(
-    std::string_view key,
-    const cached_idempotent_response& response,
-    std::chrono::seconds completed_ttl)
-    -> cnetmod::task<std::expected<void, std::string>>
-{
-    const auto encoded = encode_completed(response);
-    const auto saved = co_await redis_->set(
-        key, encoded, cnetmod::redis::ttl_seconds{completed_ttl});
-    if (!saved)
-        co_return std::unexpected{saved.error().message()};
-    co_return {};
-}
-
-auto redis_idempotency_store::abandon(std::string_view key)
-    -> cnetmod::task<void>
-{
-    (void)co_await redis_->del(key);
     co_return;
 }
 

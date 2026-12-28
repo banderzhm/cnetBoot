@@ -9,7 +9,6 @@ import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
-import cnetmod.protocol.redis;
 
 export namespace cnetboot::framework::web {
 
@@ -29,19 +28,6 @@ public:
     [[nodiscard]] virtual auto allow(
         std::string_view key, double rate_per_second, double burst)
         -> cnetmod::task<std::expected<rate_limit_decision, std::string>> = 0;
-};
-
-class redis_rate_limit_store final : public distributed_rate_limit_store
-{
-public:
-    explicit redis_rate_limit_store(cnetmod::redis::redis_template& redis) noexcept;
-
-    [[nodiscard]] auto allow(
-        std::string_view key, double rate_per_second, double burst)
-        -> cnetmod::task<std::expected<rate_limit_decision, std::string>> override;
-
-private:
-    cnetmod::redis::redis_template* redis_;
 };
 
 

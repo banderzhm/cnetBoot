@@ -50,6 +50,7 @@ cnetboot_module(framework_infra
         config/llm_settings.cppm
         config/saas_settings.cppm
         concurrency/distributed_lock.cppm
+        db/sql_debug.cppm
         feature_flags/mysql_feature_flag_loader.cppm
         migration/mysql_migration_executor.cppm
         mq/message_queue.cppm
@@ -100,8 +101,17 @@ cnetboot_module(framework_web
         web/test_client.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
-    CNETMOD cnetmod::http cnetmod::redis cnetmod::reflection
+    CNETMOD cnetmod::http cnetmod::reflection
     DEPENDS cnetboot::framework_core)
+
+# Optional Redis adapters for distributed HTTP rate limiting & idempotency.
+cnetboot_module(framework_web_redis
+    SOURCES
+        web/redis_web_stores.cpp
+    MODULES
+        web/redis_web_stores.cppm
+    CNETMOD cnetmod::redis
+    DEPENDS cnetboot::framework_web)
 
 # Tier 4: Authentication, RBAC authorization, and request principal binding.
 cnetboot_module(security

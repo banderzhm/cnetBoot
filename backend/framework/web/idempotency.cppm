@@ -7,7 +7,6 @@ export module cnetboot.framework.web.idempotency;
 import std;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
-import cnetmod.protocol.redis;
 
 export namespace cnetboot::framework::web {
 
@@ -100,28 +99,6 @@ private:
 
     std::mutex mutex_;
     std::unordered_map<std::string, record> records_;
-};
-
-class redis_idempotency_store final : public idempotency_store
-{
-public:
-    explicit redis_idempotency_store(cnetmod::redis::redis_template& redis) noexcept;
-
-    [[nodiscard]] auto claim(
-        std::string_view key, std::chrono::seconds in_progress_ttl)
-        -> cnetmod::task<std::expected<idempotency_claim_result, std::string>> override;
-
-    [[nodiscard]] auto complete(
-        std::string_view key,
-        const cached_idempotent_response& response,
-        std::chrono::seconds completed_ttl)
-        -> cnetmod::task<std::expected<void, std::string>> override;
-
-    [[nodiscard]] auto abandon(std::string_view key)
-        -> cnetmod::task<void> override;
-
-private:
-    cnetmod::redis::redis_template* redis_;
 };
 
 [[nodiscard]] auto with_idempotency(

@@ -41,6 +41,19 @@ add_subdirectory(framework)
 add_subdirectory(platform)
 add_subdirectory(modules)
 
+# Ultra-lightweight pure-HTTP kernel target: ZERO MySQL, Redis, ORM, MQ, or Platform.
+add_library(cnetboot_http_kernel STATIC)
+add_library(cnetboot::http_kernel ALIAS cnetboot_http_kernel)
+target_sources(cnetboot_http_kernel PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/http_kernel.cppm)
+target_link_libraries(cnetboot_http_kernel PUBLIC
+    cnetmod::runtime
+    cnetmod::http
+    cnetboot::framework_core
+    cnetboot::framework_web)
+
 add_library(cnetboot_kernel_bootstrap STATIC
     bootstrap/platform_module.cpp)
 add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
@@ -49,14 +62,14 @@ target_sources(cnetboot_kernel_bootstrap PUBLIC
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm)
 target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
-    cnetmod::runtime
+    cnetboot::http_kernel
     cnetmod::application
-    cnetmod::http
     cnetmod::mysql
     cnetmod::redis
     cnetmod::orm
     cnetboot::kernel
-    cnetboot::platform)
+    cnetboot::framework_web_redis
+    cnetboot::platform_tenancy)
 
 add_library(cnetboot_tenant_bootstrap STATIC bootstrap/tenant_module.cpp)
 add_library(cnetboot::tenant_bootstrap ALIAS cnetboot_tenant_bootstrap)
@@ -66,6 +79,7 @@ target_sources(cnetboot_tenant_bootstrap PUBLIC
     FILES bootstrap/tenant_bootstrap.cppm)
 target_link_libraries(cnetboot_tenant_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
+    cnetboot::platform
     cnetboot::tenant
     cnetboot::tenant_web)
 

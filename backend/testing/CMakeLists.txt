@@ -103,6 +103,12 @@ target_link_libraries(cnetboot_framework_overhead_bench_test PRIVATE
 add_test(NAME cnetboot_framework_overhead_bench
     COMMAND cnetboot_framework_overhead_bench_test)
 
+cnetboot_application(cnetboot_minimal_http_app_test
+    SOURCES minimal_http_app.cpp
+    MODULES http)
+add_test(NAME cnetboot_minimal_http_app
+    COMMAND cnetboot_minimal_http_app_test)
+
 cnetboot_application(cnetboot_downstream_billing_app_test
     SOURCES downstream_billing_app.cpp
     MODULES billing)

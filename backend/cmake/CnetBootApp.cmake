@@ -1,13 +1,16 @@
 # Declarative CMake helper for compile-time module selection and pruning.
 #
-# Usage:
+# Pure-HTTP minimal API (ZERO MySQL / Redis / ORM / MQ / Platform):
+#   cnetboot_application(my_http_api
+#       SOURCES src/main.cpp
+#       MODULES http
+#   )
+#
+# Modular SaaS application (links only selected business bootstraps + transitive deps):
 #   cnetboot_application(myapp
 #       SOURCES src/main.cpp
 #       MODULES system tenant billing
 #   )
-#
-# Only the selected modules (plus their transitive dependencies) are linked;
-# unselected built-in business modules are excluded from the target graph.
 include_guard(GLOBAL)
 
 function(cnetboot_application target_name)
@@ -17,6 +20,16 @@ function(cnetboot_application target_name)
     endif()
 
     set(_mods ${ARG_MODULES})
+    list(REMOVE_ITEM _mods "http")
+
+    # Pure-HTTP mode: no SaaS/DB modules requested -> link ONLY cnetboot::http_kernel.
+    if(NOT _mods)
+        add_executable(${target_name} ${ARG_SOURCES})
+        target_link_libraries(${target_name} PRIVATE
+            cnetboot::http_kernel
+            ${ARG_EXTRA_LIBS})
+        return()
+    endif()
 
     # Transitive dependency closure for built-in cnetBoot modules.
     if("chat" IN_LIST _mods AND NOT "ai" IN_LIST _mods)

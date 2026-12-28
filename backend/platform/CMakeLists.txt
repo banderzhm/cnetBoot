@@ -42,7 +42,6 @@ cnetboot_module(platform_tenancy
         tenancy/tenant_lifecycle.cppm
         tenancy/saas_records.cppm
         tenancy/mysql_saas_store.cppm
-        tenancy/sql_debug.cppm
     CNETMOD
         cnetmod::application
         cnetmod::mysql
