@@ -4,6 +4,8 @@ export module cnetboot.billing.service.settlement_engine;
 import std;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
+import cnetboot.framework.outbox;
+import cnetboot.framework.transaction.unit_of_work;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.event_spine;
@@ -165,7 +167,21 @@ struct settlement_outcome
 using gas_credit_fn = std::function<void(std::string_view tenant_id, std::int64_t amount)>;
 
 /**
- * @brief Optional async persistence sink invoked after each pure-core state transition.
+ * @brief Durable state snapshot loaded on startup to restore in-memory read cache
+ *        and deduplication state across process restarts.
+ */
+struct billing_snapshot
+{
+    std::vector<invoice_record> invoices;
+    std::vector<subscription_record> subscriptions;
+    std::vector<refund_record> refunds;
+    std::vector<journal_entry> journals;
+    std::vector<std::pair<std::string, std::string>> processed_facts;
+};
+
+/**
+ * @brief Async persistence sink executed inside a unit-of-work transaction boundary
+ *        before in-memory caches are updated.
  */
 struct settlement_persistence_sink
 {
@@ -175,6 +191,11 @@ struct settlement_persistence_sink
     std::function<cnetmod::task<std::expected<void, std::string>>(const journal_entry&)> append_journal;
     std::function<cnetmod::task<std::expected<void, std::string>>(
         const cnetboot::framework::saas::tenant_capsule&)> save_capsule;
+    /// Durable cross-instance fact deduplication: returns true if newly inserted, false if duplicate.
+    std::function<cnetmod::task<std::expected<bool, std::string>>(const payment_fact&)> record_payment_fact;
+    /// Durable transactional outbox append executed in the same transaction boundary.
+    std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
+        cnetboot::framework::outbox::outbox_event)> append_outbox;
 };
 
 
@@ -190,7 +211,9 @@ public:
         cnetboot::framework::saas::event_spine* events = nullptr) noexcept;
 
     void set_persistence_sink(settlement_persistence_sink sink) noexcept;
+    void set_transaction_backend(cnetboot::framework::transaction::transaction_backend* backend) noexcept;
     void set_gas_clawback(gas_credit_fn clawback) noexcept;
+    void hydrate(const billing_snapshot& snapshot);
     void register_plan(plan_definition plan);
 
     [[nodiscard]] auto create_subscription_checkout(
@@ -231,6 +254,7 @@ private:
     gas_credit_fn gas_creditor_;
     gas_credit_fn gas_clawback_;
     cnetboot::framework::saas::event_spine* events_{nullptr};
+    cnetboot::framework::transaction::transaction_backend* tx_backend_{nullptr};
     settlement_persistence_sink sink_;
     billing_ledger ledger_;
 

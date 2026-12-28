@@ -16,6 +16,13 @@ option(CNETBOOT_STRIP_RELEASE
     "Strip symbol tables from cnetboot_server in Release builds on Unix" ON)
 option(CNETBOOT_ENABLE_THINLTO
     "Enable Clang ThinLTO in Release builds for extra production size reduction" OFF)
+set(CNETBOOT_PGO_MODE "OFF" CACHE STRING
+    "Profile-Guided Optimization mode: OFF, GENERATE, or USE")
+set_property(CACHE CNETBOOT_PGO_MODE PROPERTY STRINGS OFF GENERATE USE)
+set(CNETBOOT_PGO_PROFILE "" CACHE FILEPATH
+    "Path to merged .profdata file when CNETBOOT_PGO_MODE=USE")
+set(CNETBOOT_TARGET_ARCH "" CACHE STRING
+    "Optional -march=<arch> target CPU tuning (e.g. x86-64-v3, native) for extreme performance builds")
 
 if(CNETBOOT_SHARED_WEB AND UNIX)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -79,6 +86,22 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
             add_compile_options($<$<AND:$<COMPILE_LANGUAGE:CXX>,${_cnetboot_release_cond}>:-flto=thin>)
             add_link_options($<${_cnetboot_release_cond}:-flto=thin>)
         endif()
+    endif()
+    if(CNETBOOT_TARGET_ARCH)
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-march=${CNETBOOT_TARGET_ARCH}>)
+    endif()
+    if(CNETBOOT_PGO_MODE STREQUAL "GENERATE")
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-generate>)
+        add_link_options(-fprofile-instr-generate)
+        message(STATUS "cnetBoot PGO: GENERATE instrumentation enabled")
+    elseif(CNETBOOT_PGO_MODE STREQUAL "USE")
+        if(NOT CNETBOOT_PGO_PROFILE OR NOT EXISTS "${CNETBOOT_PGO_PROFILE}")
+            message(FATAL_ERROR
+                "CNETBOOT_PGO_MODE=USE requires CNETBOOT_PGO_PROFILE pointing to an existing .profdata file")
+        endif()
+        add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fprofile-instr-use=${CNETBOOT_PGO_PROFILE}>)
+        add_link_options(-fprofile-instr-use=${CNETBOOT_PGO_PROFILE})
+        message(STATUS "cnetBoot PGO: USE profile ${CNETBOOT_PGO_PROFILE}")
     endif()
 endif()
 

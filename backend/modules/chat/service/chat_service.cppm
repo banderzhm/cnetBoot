@@ -10,7 +10,7 @@ import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetboot.chat.domain.chat_domain;
-import cnetboot.chat.mapper.chat_mapper;
+import cnetboot.chat.domain.chat_repository;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
@@ -111,7 +111,7 @@ struct chat_context_assembly
 class chat_service
 {
 public:
-    chat_service(mysql_chat_mapper& mapper, cnetboot::ai::llm_service& llm,
+    chat_service(chat_repository& mapper, cnetboot::ai::llm_service& llm,
         cnetboot::framework::audit_log_service* audit) noexcept
         : mapper_{&mapper},
           llm_{&llm},
@@ -172,7 +172,8 @@ public:
 
 
     [[nodiscard]] auto stream_events(std::uint64_t session_id, chat_message_request request,
-        cnetboot::framework::audit_actor actor)
+        cnetboot::framework::audit_actor actor,
+        std::optional<cnetboot::chat::chat_session> preloaded_session = std::nullopt)
         -> cnetmod::async_generator<chat_stream_event>;
 
 
@@ -191,7 +192,8 @@ private:
 
 
     [[nodiscard]] auto prepare_turn(std::uint64_t session_id, const chat_message_request& request,
-        const cnetboot::framework::audit_actor& actor)
+        const cnetboot::framework::audit_actor& actor,
+        std::optional<cnetboot::chat::chat_session> preloaded_session = std::nullopt)
         -> cnetmod::task<std::expected<turn_plan, error::error_code>>;
 
 
@@ -208,7 +210,7 @@ private:
         std::string_view content, const cnetboot::framework::audit_actor& actor)
         -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error::error_code>>;
 
-    mysql_chat_mapper* mapper_;
+    chat_repository* mapper_;
     cnetboot::ai::llm_service* llm_;
     cnetboot::framework::audit_log_service* audit_{nullptr};
     chat_options options_{};

@@ -3,6 +3,7 @@ project(cnetboot VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
 include(cmake/Toolchain.cmake)
+include(cmake/CnetBootApp.cmake)
 
 find_package(cnetmod 2 CONFIG REQUIRED)
 
@@ -39,9 +40,24 @@ endif()
 add_subdirectory(framework)
 add_subdirectory(modules)
 
+add_library(cnetboot_kernel_bootstrap STATIC
+    bootstrap/platform_module.cpp)
+add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
+target_sources(cnetboot_kernel_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm)
+target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
+    cnetmod::mysql
+    cnetmod::redis
+    cnetmod::orm
+    cnetboot::kernel)
+
 add_library(cnetboot_bootstrap STATIC
     bootstrap/application.cpp
-    bootstrap/platform_module.cpp
     bootstrap/tenant_module.cpp
     bootstrap/billing_module.cpp
     bootstrap/identity_module.cpp
@@ -53,17 +69,8 @@ target_sources(cnetboot_bootstrap PUBLIC
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES bootstrap/modules.cppm bootstrap/application.cppm)
 target_link_libraries(cnetboot_bootstrap PUBLIC
-    cnetmod::runtime
-    cnetmod::application
-    cnetmod::http
-    cnetmod::mysql
-    cnetmod::redis
-    cnetmod::orm
+    cnetboot::kernel_bootstrap
     cnetmod::openai
-    cnetboot::framework_core
-    cnetboot::framework_infra
-    cnetboot::framework_web
-    cnetboot::security
     cnetboot::system
     cnetboot::system_web
     cnetboot::ai

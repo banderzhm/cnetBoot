@@ -1,4 +1,4 @@
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.kernel;
 
 import std;
 import cnetmod.application;
@@ -10,7 +10,6 @@ import cnetmod.protocol.http;
 import cnetmod.protocol.http.middleware;
 import cnetmod.protocol.mysql;
 import cnetmod.protocol.redis;
-import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.audit.mysql;
 import cnetboot.framework.audit.record;
@@ -85,8 +84,6 @@ constexpr std::size_t request_body_limit{1024 * 1024};
     auto registry = std::make_shared<cnetmod::orm::mapper_registry>();
     if (auto loaded = registry->load_directory(directory); !loaded)
         throw std::runtime_error{loaded.error()};
-    if (auto valid = cnetboot::chat::validate_chat_mapper_registry(*registry); !valid)
-        throw std::runtime_error{valid.error()};
     return registry;
 }
 

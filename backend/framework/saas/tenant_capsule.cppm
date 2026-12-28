@@ -56,15 +56,28 @@ private:
 class tenant_capsule_store
 {
 public:
+    tenant_capsule_store();
+
     void put(tenant_capsule capsule);
     void invalidate(std::string_view tenant_id);
 
     [[nodiscard]] auto find(std::string_view tenant_id) const
         -> std::shared_ptr<const tenant_capsule>;
 
+    [[nodiscard]] auto snapshot_version() const noexcept -> std::uint64_t
+    {
+        return version_.load(std::memory_order_acquire);
+    }
+
 private:
-    mutable std::shared_mutex mutex_;
-    std::map<std::string, std::shared_ptr<const tenant_capsule>, std::less<>> capsules_;
+    using snapshot_map =
+        std::map<std::string, std::shared_ptr<const tenant_capsule>, std::less<>>;
+
+    [[nodiscard]] auto load_snapshot() const -> std::shared_ptr<const snapshot_map>;
+
+    mutable std::mutex write_mutex_;
+    std::shared_ptr<const snapshot_map> snapshot_;
+    std::atomic<std::uint64_t> version_{1};
 };
 
 

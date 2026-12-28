@@ -25,11 +25,49 @@ CNETMOD_JSON(cnetboot::framework::web::dto::sse_delta_dto,
     CNETMOD_JSON_FIELD(text))
 
 namespace cnetboot::framework::web {
+namespace {
+
+void format_sse_delta_into(std::string& out, std::string_view text)
+{
+    out.clear();
+    out.reserve(text.size() + 16);
+    out.append("{\"text\":\"");
+    for (const unsigned char ch : text)
+    {
+        switch (ch)
+        {
+        case '"':  out.append("\\\""); break;
+        case '\\': out.append("\\\\"); break;
+        case '\b': out.append("\\b"); break;
+        case '\f': out.append("\\f"); break;
+        case '\n': out.append("\\n"); break;
+        case '\r': out.append("\\r"); break;
+        case '\t': out.append("\\t"); break;
+        default:
+            if (ch < 0x20U)
+            {
+                constexpr char hex[] = "0123456789abcdef";
+                out.append("\\u00");
+                out.push_back(hex[(ch >> 4U) & 0x0FU]);
+                out.push_back(hex[ch & 0x0FU]);
+            }
+            else
+            {
+                out.push_back(static_cast<char>(ch));
+            }
+            break;
+        }
+    }
+    out.append("\"}");
+}
+
+} // namespace
 
 auto sse_delta_payload(std::string_view text) -> std::string
 {
-    auto payload = cnetmod::json::write(dto::sse_delta_dto{.text = std::string{text}});
-    return payload ? std::move(*payload) : std::string{};
+    std::string out;
+    format_sse_delta_into(out, text);
+    return out;
 }
 
 auto sse_reasoning_payload(std::string_view text) -> std::string
@@ -69,12 +107,14 @@ auto sse_writer::write_event(std::string_view payload, std::string_view event) -
 
 auto sse_writer::delta(std::string_view text) -> cnetmod::task<bool>
 {
-    co_return co_await write_event(sse_delta_payload(text), "delta");
+    format_sse_delta_into(delta_buf_, text);
+    co_return co_await write_event(delta_buf_, "delta");
 }
 
 auto sse_writer::reasoning(std::string_view text) -> cnetmod::task<bool>
 {
-    co_return co_await write_event(sse_reasoning_payload(text), "reasoning");
+    format_sse_delta_into(delta_buf_, text);
+    co_return co_await write_event(delta_buf_, "reasoning");
 }
 
 auto sse_writer::done(std::string_view payload) -> cnetmod::task<bool>

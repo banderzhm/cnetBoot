@@ -97,6 +97,12 @@ target_link_libraries(cnetboot_mq_brokers_test PRIVATE
 add_test(NAME cnetboot_mq_brokers COMMAND cnetboot_mq_brokers_test)
 set_tests_properties(cnetboot_mq_brokers PROPERTIES SKIP_RETURN_CODE 77)
 
+add_executable(cnetboot_framework_overhead_bench_test framework_overhead_bench.cpp)
+target_link_libraries(cnetboot_framework_overhead_bench_test PRIVATE
+    cnetboot::kernel_bootstrap)
+add_test(NAME cnetboot_framework_overhead_bench
+    COMMAND cnetboot_framework_overhead_bench_test)
+
 set_tests_properties(cnetboot_framework_error_contract PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 add_test(NAME cnetboot_framework_layering_boundaries

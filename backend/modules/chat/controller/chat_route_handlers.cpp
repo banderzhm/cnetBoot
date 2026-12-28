@@ -348,7 +348,7 @@ auto handle_message_send(cnetmod::http::request_context &context,
         if (!co_await writer.begin())
           co_return;
 
-        auto events = chat.stream_events(*id, request, actor);
+        auto events = chat.stream_events(*id, request, actor, *session);
         while (auto event = co_await events.next()) {
           if (const auto *r = std::get_if<cnetboot::ai::reasoning_delta>(&*event)) {
             if (!co_await writer.reasoning(r->text))

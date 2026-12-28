@@ -278,7 +278,8 @@ auto chat_service::refresh_title(const cnetboot::chat::chat_session& session,
 }
 
 auto chat_service::prepare_turn(std::uint64_t session_id, const chat_message_request& request,
-    const cnetboot::framework::audit_actor& actor)
+    const cnetboot::framework::audit_actor& actor,
+    std::optional<cnetboot::chat::chat_session> preloaded_session)
     -> cnetmod::task<std::expected<turn_plan, error_code>>
 {
     if (llm_ == nullptr || !llm_->configured())
@@ -291,14 +292,20 @@ auto chat_service::prepare_turn(std::uint64_t session_id, const chat_message_req
             cnetboot::chat::max_reference_context_characters)
         co_return std::unexpected{error_code::request_invalid_argument};
 
-    const auto found = co_await mapper_->find_session(session_id);
-    if (!found)
-        co_return std::unexpected{found.error()};
-    if (!found->has_value())
-        co_return std::unexpected{error_code::chat_session_not_found};
-
     turn_plan plan;
-    plan.session = found->value();
+    if (preloaded_session && preloaded_session->id == session_id)
+    {
+        plan.session = std::move(*preloaded_session);
+    }
+    else
+    {
+        const auto found = co_await mapper_->find_session(session_id);
+        if (!found)
+            co_return std::unexpected{found.error()};
+        if (!found->has_value())
+            co_return std::unexpected{error_code::chat_session_not_found};
+        plan.session = found->value();
+    }
 
     if (plan.session.message_count == 0 &&
         (plan.session.title.empty() || plan.session.title == default_session_title))
@@ -388,10 +395,11 @@ auto chat_service::stream_message(std::uint64_t session_id, const chat_message_r
 }
 
 auto chat_service::stream_events(std::uint64_t session_id, chat_message_request request,
-    cnetboot::framework::audit_actor actor)
+    cnetboot::framework::audit_actor actor,
+    std::optional<cnetboot::chat::chat_session> preloaded_session)
     -> cnetmod::async_generator<chat_stream_event>
 {
-    auto plan = co_await prepare_turn(session_id, request, actor);
+    auto plan = co_await prepare_turn(session_id, request, actor, std::move(preloaded_session));
     if (!plan)
     {
         co_yield cnetboot::ai::stream_error{plan.error()};

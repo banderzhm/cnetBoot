@@ -106,6 +106,7 @@ cnetboot_module(chat
     MODULES
         chat/domain/chat_domain.cppm
         chat/domain/chat_record.cppm
+        chat/domain/chat_repository.cppm
         chat/mapper/chat_mapper.cppm
         chat/service/chat_service.cppm
         chat/service/chat_service_factory.cppm

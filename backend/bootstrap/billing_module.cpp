@@ -13,6 +13,7 @@ import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.config.saas_settings;
+import cnetboot.framework.outbox;
 import cnetboot.framework.saas.event_spine;
 import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
@@ -82,7 +83,8 @@ auto billing_module::register_components(app::registration_context& context)
             owned_repository<billing_mod::billing_invoice_record>(r),
             owned_repository<billing_mod::billing_subscription_record>(r),
             owned_repository<billing_mod::billing_refund_record>(r),
-            owned_repository<billing_mod::billing_journal_record>(r));
+            owned_repository<billing_mod::billing_journal_record>(r),
+            owned_repository<billing_mod::billing_payment_fact_record>(r));
     });
 
     di.singleton<billing_mod::payment_rail_registry>([](app::component_resolver& r) {
@@ -152,6 +154,7 @@ auto billing_module::register_components(app::registration_context& context)
     di.singleton<billing_mod::billing_engine>([](app::component_resolver& r) {
         auto mapper = r.shared<billing_mod::billing_mapper>();
         auto capsule_sync = r.shared<saas::mysql_tenant_capsule_sync>();
+        auto outbox_store = r.shared<cnetboot::framework::outbox::outbox_store>();
         auto& rails = r.get<billing_mod::payment_rail_registry>();
         auto& capsules = r.get<saas::tenant_capsule_store>();
         auto& events = r.get<saas::event_spine>();
@@ -176,6 +179,16 @@ auto billing_module::register_components(app::registration_context& context)
             .save_capsule = [capsule_sync](const saas::tenant_capsule& cap) {
                 return capsule_sync->save(cap);
             },
+            .record_payment_fact = [mapper](const billing_mod::payment_fact& fact) {
+                return mapper->record_payment_fact(fact);
+            },
+            .append_outbox = outbox_store
+                ? std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
+                    cnetboot::framework::outbox::outbox_event)>{
+                    [outbox_store](cnetboot::framework::outbox::outbox_event ev) {
+                        return outbox_store->append(std::move(ev));
+                    }}
+                : nullptr,
         });
         return engine;
     });
@@ -192,8 +205,10 @@ auto billing_module::compose(app::composition_context& context)
     auto engine = di.shared<billing_mod::billing_engine>();
     auto openapi = di.shared<web::openapi_builder>();
 
-    // Materialize ORM-backed billing mapper so durable persistence is guaranteed.
-    (void)di.shared<billing_mod::billing_mapper>();
+    // Materialize ORM-backed billing mapper and retain references for cold-start hydration.
+    mapper_ = di.shared<billing_mod::billing_mapper>();
+    engine_ = engine;
+    auto mapper = mapper_;
     if (auto wiring = di.shared<durable_wiring_state>())
     {
         wiring->durable_billing_store.store(true, std::memory_order_release);
@@ -206,10 +221,24 @@ auto billing_module::compose(app::composition_context& context)
                 .name = "billing-maintenance",
                 .interval = std::chrono::seconds{60},
                 .lock_ttl = std::chrono::seconds{30},
-                .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
+                .handler = [engine, mapper]() -> cnetmod::task<std::expected<void, std::string>>
                 {
-                    logger::debug{"cnetboot: billing-maintenance sweep executed"};
-                    (void)engine;
+                    static std::atomic<bool> hydrated{false};
+                    if (!hydrated.exchange(true, std::memory_order_acq_rel) && mapper)
+                    {
+                        const auto snap = co_await mapper->load_snapshot();
+                        if (snap)
+                        {
+                            engine->hydrate(*snap);
+                            logger::info{
+                                "cnetboot: hydrated billing engine ({} invoices, {} subs, {} facts)",
+                                snap->invoices.size(), snap->subscriptions.size(),
+                                snap->processed_facts.size()};
+                        }
+                    }
+                    const auto settled = co_await engine->reconcile_open_invoices();
+                    logger::debug{"cnetboot: billing-maintenance reconciled {} open invoices",
+                        settled};
                     co_return {};
                 },
             });
@@ -243,6 +272,23 @@ void billing_module::declare_offline_contract(const offline_contract_context& co
 auto billing_module::on_started(app::application_runtime& runtime)
     -> cnetmod::task<std::expected<void, std::error_code>>
 {
+    // Cold-start hydration: restore durable invoices, subscriptions, refunds, and dedup facts.
+    if (mapper_ && engine_)
+    {
+        const auto snap = co_await mapper_->load_snapshot();
+        if (snap)
+        {
+            engine_->hydrate(*snap);
+            logger::info{
+                "cnetboot: cold-start hydrated billing engine ({} invoices, {} subs, {} facts)",
+                snap->invoices.size(), snap->subscriptions.size(), snap->processed_facts.size()};
+        }
+        else
+        {
+            logger::warn{"cnetboot: billing cold-start hydration skipped: {}", snap.error()};
+        }
+    }
+
     if (scheduler_)
     {
         auto sched = scheduler_;

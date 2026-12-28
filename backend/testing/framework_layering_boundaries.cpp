@@ -200,5 +200,121 @@ auto main() -> int
     expect.require(std::filesystem::exists(modules / "ai" / "service" / "model"),
         "AI provider integration must stay behind the ai service/model boundary");
 
+    // -------------------------------------------------------------------------
+    // C++23 Module Import Dependency Graph Gate (real architectural invariants)
+    // -------------------------------------------------------------------------
+    const std::regex module_decl_re{R"(^\s*(?:export\s+)?module\s+([a-z0-9_.]+)\s*;)"};
+    const std::regex import_decl_re{R"(^\s*(?:export\s+)?import\s+([a-z0-9_.]+)\s*;)"};
+    std::map<std::string, std::set<std::string>> module_graph;
+
+    auto extract_bounded_context = [&](std::string_view mod_name) -> std::string
+    {
+        constexpr std::string_view prefix = "cnetboot.";
+        if (!mod_name.starts_with(prefix))
+            return {};
+        const auto rest = mod_name.substr(prefix.size());
+        const auto dot = rest.find('.');
+        const auto first = std::string{dot == std::string_view::npos ? rest : rest.substr(0, dot)};
+        if (allowed_modules.contains(first))
+            return first;
+        return {};
+    };
+
+    for (const auto& scan_dir : {root / "framework", root / "modules", root / "bootstrap"})
+    {
+        if (!std::filesystem::exists(scan_dir))
+            continue;
+        for (const auto& entry : std::filesystem::recursive_directory_iterator{scan_dir})
+        {
+            if (!entry.is_regular_file())
+                continue;
+            const auto ext = entry.path().extension().string();
+            if (ext != ".cpp" && ext != ".cppm")
+                continue;
+
+            const auto rel = normalized(std::filesystem::relative(entry.path(), repository_root));
+            std::ifstream in{entry.path()};
+            std::string line;
+            std::string current_module;
+            std::vector<std::string> imports;
+            while (std::getline(in, line))
+            {
+                std::smatch m;
+                if (current_module.empty() && std::regex_search(line, m, module_decl_re))
+                    current_module = m[1].str();
+                else if (std::regex_search(line, m, import_decl_re))
+                    imports.push_back(m[1].str());
+            }
+
+            const auto src_ctx = extract_bounded_context(current_module);
+            const bool is_framework = current_module.starts_with("cnetboot.framework.") ||
+                current_module.starts_with("cnetboot.security.");
+            const bool is_domain = !src_ctx.empty() && current_module.contains(".domain.");
+            const bool is_controller = !src_ctx.empty() && current_module.contains(".controller.");
+            const bool is_platform_kernel = rel.ends_with("bootstrap/platform_module.cpp");
+
+            for (const auto& imp : imports)
+            {
+                const auto dst_ctx = extract_bounded_context(imp);
+                if (is_framework)
+                {
+                    expect.require(dst_ctx.empty(),
+                        std::format("framework module '{}' must not import business module '{}' ({})",
+                            current_module, imp, rel));
+                }
+                if (is_platform_kernel)
+                {
+                    expect.require(dst_ctx.empty(),
+                        std::format("kernel platform_module must not import business module '{}' ({})",
+                            imp, rel));
+                }
+                if (is_domain)
+                {
+                    expect.require(!imp.starts_with("cnetboot.framework.web.") &&
+                            !imp.contains(".controller."),
+                        std::format("domain module '{}' must not import web/controller '{}' ({})",
+                            current_module, imp, rel));
+                }
+                if (is_controller)
+                {
+                    expect.require(!imp.contains(".mapper."),
+                        std::format("controller module '{}' must not import mapper '{}' directly ({})",
+                            current_module, imp, rel));
+                }
+                if (!src_ctx.empty() && !dst_ctx.empty() && src_ctx != dst_ctx)
+                {
+                    module_graph[src_ctx].insert(dst_ctx);
+                }
+            }
+        }
+    }
+
+    // DFS 3-color cycle detection across business bounded contexts.
+    std::map<std::string, int> color; // 0=white, 1=gray, 2=black
+    auto has_cycle = [&](auto&& self, const std::string& node) -> bool
+    {
+        color[node] = 1;
+        if (const auto it = module_graph.find(node); it != module_graph.end())
+        {
+            for (const auto& next : it->second)
+            {
+                if (color[next] == 1)
+                    return true;
+                if (color[next] == 0 && self(self, next))
+                    return true;
+            }
+        }
+        color[node] = 2;
+        return false;
+    };
+    for (const auto& mod : allowed_modules)
+    {
+        if (color[mod] == 0)
+        {
+            expect.require(!has_cycle(has_cycle, mod),
+                std::format("circular dependency detected between business modules starting at '{}'", mod));
+        }
+    }
+
     return expect.failures == 0 ? 0 : 1;
 }

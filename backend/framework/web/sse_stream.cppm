@@ -49,6 +49,7 @@ private:
     auto write_event(std::string_view payload, std::string_view event) -> cnetmod::task<bool>;
 
     cnetmod::http::sse_stream* stream_;
+    std::string delta_buf_;
 };
 
 

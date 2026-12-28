@@ -52,28 +52,63 @@ auto tenant_scope::scoped_key(std::string_view key) const -> std::string
     return std::format("tenant:{}:{}", capsule_->tenant_id, key);
 }
 
+tenant_capsule_store::tenant_capsule_store()
+    : snapshot_{std::make_shared<const snapshot_map>()}
+{
+}
+
+auto tenant_capsule_store::load_snapshot() const -> std::shared_ptr<const snapshot_map>
+{
+    std::lock_guard lock{write_mutex_};
+    return snapshot_;
+}
+
 void tenant_capsule_store::put(tenant_capsule capsule)
 {
     if (capsule.tenant_id.empty())
         return;
     auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
-    std::unique_lock lock{mutex_};
-    capsules_[entry->tenant_id] = std::move(entry);
+    std::lock_guard lock{write_mutex_};
+    auto next = std::make_shared<snapshot_map>(*snapshot_);
+    (*next)[entry->tenant_id] = std::move(entry);
+    snapshot_ = std::move(next);
+    version_.fetch_add(1, std::memory_order_release);
 }
 
 void tenant_capsule_store::invalidate(std::string_view tenant_id)
 {
-    std::unique_lock lock{mutex_};
-    if (const auto it = capsules_.find(tenant_id); it != capsules_.end())
-        capsules_.erase(it);
+    std::lock_guard lock{write_mutex_};
+    if (!snapshot_->contains(tenant_id))
+        return;
+    auto next = std::make_shared<snapshot_map>(*snapshot_);
+    if (const auto it = next->find(tenant_id); it != next->end())
+        next->erase(it);
+    snapshot_ = std::move(next);
+    version_.fetch_add(1, std::memory_order_release);
 }
 
 auto tenant_capsule_store::find(std::string_view tenant_id) const
     -> std::shared_ptr<const tenant_capsule>
 {
-    std::shared_lock lock{mutex_};
-    const auto it = capsules_.find(tenant_id);
-    return it != capsules_.end() ? it->second : nullptr;
+    // Lock-free steady-state read via thread-local versioned immutable COW snapshot.
+    struct tls_cache_entry
+    {
+        const tenant_capsule_store* store{nullptr};
+        std::uint64_t version{0};
+        std::shared_ptr<const snapshot_map> snapshot;
+    };
+    thread_local tls_cache_entry tls{};
+
+    const auto current_ver = version_.load(std::memory_order_acquire);
+    if (tls.store != this || tls.version != current_ver || !tls.snapshot)
+    {
+        tls.snapshot = load_snapshot();
+        tls.store = this;
+        tls.version = current_ver;
+    }
+
+    const auto it = tls.snapshot->find(tenant_id);
+    return it != tls.snapshot->end() ? it->second : nullptr;
 }
 
 auto tenant_scope_issuer::issue(std::shared_ptr<const tenant_capsule> capsule)

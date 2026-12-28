@@ -72,6 +72,15 @@ struct billing_journal_record
     std::int64_t created_at_ms{};
 };
 
+struct billing_payment_fact_record
+{
+    std::string rail_name;
+    std::string provider_event_id;
+    std::string fact_kind;
+    std::string invoice_id;
+    std::int64_t processed_at_ms{};
+};
+
 } // namespace cnetboot::billing
 
 CNETMOD_MODEL(cnetboot::billing::billing_invoice_record, "billing_invoice",
@@ -128,3 +137,10 @@ CNETMOD_MODEL(cnetboot::billing::billing_journal_record, "billing_ledger_journal
     CNETMOD_FIELD(currency, "currency", varchar),
     CNETMOD_FIELD(reference, "reference", varchar),
     CNETMOD_FIELD(created_at_ms, "created_at_ms", bigint))
+
+CNETMOD_MODEL(cnetboot::billing::billing_payment_fact_record, "billing_payment_fact_dedup",
+    CNETMOD_FIELD(rail_name, "rail_name", varchar, PK),
+    CNETMOD_FIELD(provider_event_id, "provider_event_id", varchar, PK),
+    CNETMOD_FIELD(fact_kind, "fact_kind", varchar),
+    CNETMOD_FIELD(invoice_id, "invoice_id", varchar),
+    CNETMOD_FIELD(processed_at_ms, "processed_at_ms", bigint))

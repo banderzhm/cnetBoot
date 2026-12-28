@@ -9,6 +9,8 @@ import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
+import cnetboot.framework.outbox;
+import cnetboot.framework.transaction.unit_of_work;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.event_spine;
@@ -331,6 +333,141 @@ void check_all_three_rails_and_settlement(checklist& expect)
             spec_json.contains("\"/api/v1/billing/refunds\"") &&
             spec_json.contains("\"/api/v1/billing/webhooks/{rail}\""),
         "billing REST and webhook routes register cleanly in OpenAPI 3.1");
+
+    // 7. Transactional rollback on DB sink failure preserves zero memory/DB drift.
+    struct fake_tx_backend final : public cnetboot::framework::transaction::transaction_backend
+    {
+        int begins{};
+        int commits{};
+        int rollbacks{};
+        auto begin() -> cnetmod::task<std::expected<void, std::string>> override
+        {
+            ++begins;
+            co_return {};
+        }
+        auto commit() -> cnetmod::task<std::expected<void, std::string>> override
+        {
+            ++commits;
+            co_return {};
+        }
+        auto rollback() -> cnetmod::task<void> override
+        {
+            ++rollbacks;
+            co_return;
+        }
+    };
+
+    fake_tx_backend tx_backend;
+    auto outbox_store = std::make_shared<cnetboot::framework::outbox::in_memory_outbox_store>();
+    auto tx_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &events);
+    tx_engine->register_plan(billing::plan_definition{
+        .plan_id = "pro_cny",
+        .name = "Pro Monthly (CNY)",
+        .interval_days = 30,
+        .price = {.minor = 9900, .currency = "CNY"},
+        .included_gas = 0,
+        .capsule_template = {.plan = "pro_cny", .allow_fast_mode = true, .max_concurrent_streams = 4},
+    });
+    tx_engine->set_transaction_backend(&tx_backend);
+
+    bool fail_journal = true;
+    std::set<std::pair<std::string, std::string>> db_facts;
+    tx_engine->set_persistence_sink({
+        .save_invoice = [](const billing::invoice_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .save_subscription = [](const billing::subscription_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .append_journal = [&](const billing::journal_entry&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            if (fail_journal)
+                co_return std::unexpected{std::string{"simulated db write failure"}};
+            co_return {};
+        },
+        .record_payment_fact = [&](const billing::payment_fact& f) -> cnetmod::task<std::expected<bool, std::string>>
+        {
+            if (fail_journal)
+                co_return true;
+            co_return db_facts.emplace(f.rail_name, f.provider_event_id).second;
+        },
+        .append_outbox = [outbox_store](cnetboot::framework::outbox::outbox_event ev)
+        {
+            return outbox_store->append(std::move(ev));
+        },
+    });
+
+    const auto tx_co = cnetmod::sync_wait(tx_engine->create_subscription_checkout(
+        acme, "pro_cny", "poll_mock", "idem-tx-1", ""));
+    expect.check(tx_co.has_value(), "transactional checkout succeeds");
+
+    const billing::payment_fact tx_fact{
+        .rail_name = "poll_mock",
+        .provider_event_id = "tx_evt_1",
+        .kind = billing::payment_fact_kind::payment_succeeded,
+        .invoice_id = tx_co->invoice.invoice_id,
+        .amount = {.minor = 9900, .currency = "CNY"},
+    };
+    const auto failed_settle = cnetmod::sync_wait(tx_engine->ingest_fact(tx_fact));
+    expect.check(!failed_settle && failed_settle.error() == error_code::upstream_unavailable &&
+            tx_backend.rollbacks == 1 &&
+            tx_engine->find_invoice(acme, tx_co->invoice.invoice_id)->status == billing::invoice_status::open,
+        "failed DB write rolls back unit_of_work and leaves in-memory invoice open");
+
+    fail_journal = false;
+    const auto retried_settle = cnetmod::sync_wait(tx_engine->ingest_fact(tx_fact));
+    const auto outbox_pending = cnetmod::sync_wait(
+        outbox_store->count_by_status(cnetboot::framework::outbox::outbox_status::pending));
+    expect.check(retried_settle.has_value() && retried_settle->applied &&
+            tx_engine->find_invoice(acme, tx_co->invoice.invoice_id)->status == billing::invoice_status::paid &&
+            outbox_pending.has_value() && *outbox_pending == 1,
+        "retry after rollback commits cleanly and writes billing.invoice.paid to outbox");
+
+    // 8. Cold-start hydration + cross-instance DB deduplication + pull reconciliation.
+    auto restarted_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &events);
+    restarted_engine->register_plan(billing::plan_definition{
+        .plan_id = "pro_cny",
+        .name = "Pro Monthly (CNY)",
+        .interval_days = 30,
+        .price = {.minor = 9900, .currency = "CNY"},
+        .capsule_template = {.plan = "pro_cny", .allow_fast_mode = true, .max_concurrent_streams = 4},
+    });
+    restarted_engine->set_persistence_sink({
+        .record_payment_fact = [&](const billing::payment_fact& f) -> cnetmod::task<std::expected<bool, std::string>>
+        {
+            co_return db_facts.emplace(f.rail_name, f.provider_event_id).second;
+        },
+    });
+    billing::billing_snapshot cold_snap;
+    cold_snap.invoices.push_back(billing::invoice_record{
+        .invoice_id = "inv-hydrated-1",
+        .tenant_id = "acme",
+        .subscription_id = "sub-hydrated-1",
+        .plan_id = "pro_cny",
+        .status = billing::invoice_status::open,
+        .amount = {.minor = 9900, .currency = "CNY"},
+        .rail_name = "poll_mock",
+        .idempotency_key = "idem-hydrated-1",
+    });
+    cold_snap.subscriptions.push_back(billing::subscription_record{
+        .subscription_id = "sub-hydrated-1",
+        .tenant_id = "acme",
+        .plan_id = "pro_cny",
+        .status = billing::subscription_status::trialing,
+        .rail_name = "poll_mock",
+    });
+    restarted_engine->hydrate(cold_snap);
+
+    const auto cross_dup = cnetmod::sync_wait(restarted_engine->ingest_fact(tx_fact));
+    expect.check(cross_dup.has_value() && cross_dup->deduplicated && !cross_dup->applied,
+        "restarted instance deduplicates replayed webhook via durable DB fact table");
+
+    poll_rail->next_poll = billing::payment_fact{
+        .rail_name = "poll_mock",
+        .provider_event_id = "poll_hydrated_evt_1",
+        .kind = billing::payment_fact_kind::payment_succeeded,
+        .invoice_id = "inv-hydrated-1",
+        .amount = {.minor = 9900, .currency = "CNY"},
+    };
+    expect.check(cnetmod::sync_wait(restarted_engine->reconcile_open_invoices()) == 1 &&
+            restarted_engine->find_invoice(acme, "inv-hydrated-1")->status == billing::invoice_status::paid,
+        "hydrated engine reconciles pre-restart open invoice automatically");
 }
 
 } // namespace

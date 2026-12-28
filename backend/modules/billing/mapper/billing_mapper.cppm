@@ -1,5 +1,6 @@
 /**
- * @brief ORM-backed persistence mapper for V009 billing entities.
+ * @brief ORM-backed persistence mapper for V009 billing entities with startup
+ *        hydration and durable payment-fact deduplication.
  */
 export module cnetboot.billing.mapper;
 
@@ -8,6 +9,7 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
+import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 
 export namespace cnetboot::billing {
@@ -19,7 +21,8 @@ public:
         cnetmod::application::managed_repository<billing_invoice_record> invoices,
         cnetmod::application::managed_repository<billing_subscription_record> subscriptions,
         cnetmod::application::managed_repository<billing_refund_record> refunds,
-        cnetmod::application::managed_repository<billing_journal_record> journals) noexcept;
+        cnetmod::application::managed_repository<billing_journal_record> journals,
+        cnetmod::application::managed_repository<billing_payment_fact_record> payment_facts) noexcept;
 
     [[nodiscard]] auto save_invoice(const invoice_record& inv)
         -> cnetmod::task<std::expected<void, std::string>>;
@@ -33,11 +36,21 @@ public:
     [[nodiscard]] auto append_journal(const journal_entry& entry)
         -> cnetmod::task<std::expected<void, std::string>>;
 
+    /// Durable deduplication insert into billing_payment_fact_dedup.
+    /// Returns true if newly recorded, false if already processed.
+    [[nodiscard]] auto record_payment_fact(const payment_fact& fact)
+        -> cnetmod::task<std::expected<bool, std::string>>;
+
+    /// Load durable billing state from MySQL for restart hydration.
+    [[nodiscard]] auto load_snapshot()
+        -> cnetmod::task<std::expected<billing_snapshot, std::string>>;
+
 private:
     cnetmod::application::managed_repository<billing_invoice_record> invoices_;
     cnetmod::application::managed_repository<billing_subscription_record> subscriptions_;
     cnetmod::application::managed_repository<billing_refund_record> refunds_;
     cnetmod::application::managed_repository<billing_journal_record> journals_;
+    cnetmod::application::managed_repository<billing_payment_fact_record> payment_facts_;
 };
 
 /// Backward-compatible alias during repository -> mapper migration.

@@ -147,3 +147,12 @@ cnetboot_module(security
         cnetboot::framework_core
         cnetboot::framework_infra
         cnetboot::framework_web)
+
+# Cohesive umbrella target for downstream apps consuming only the technical kernel.
+add_library(cnetboot_kernel INTERFACE)
+add_library(cnetboot::kernel ALIAS cnetboot_kernel)
+target_link_libraries(cnetboot_kernel INTERFACE
+    cnetboot::framework_core
+    cnetboot::framework_infra
+    cnetboot::framework_web
+    cnetboot::security)

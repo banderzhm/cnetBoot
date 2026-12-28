@@ -88,6 +88,9 @@ auto chat_module::register_components(
 
 auto chat_module::compose(application::composition_context &context)
     -> std::expected<void, std::string> {
+  const auto registry = context.components.shared<cnetmod::orm::mapper_registry>(business_statements);
+  if (auto valid = chat::validate_chat_mapper_registry(*registry); !valid)
+    return std::unexpected{valid.error()};
   chat::declare_chat_routes(
       context.routes,
       chat_service_resolver_fn{
