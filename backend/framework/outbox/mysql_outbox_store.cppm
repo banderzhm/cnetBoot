@@ -6,6 +6,7 @@ export module cnetboot.framework.outbox.mysql;
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
+import cnetmod.protocol.mysql;
 import cnetboot.framework.outbox;
 
 export namespace cnetboot::framework::outbox {
@@ -14,6 +15,12 @@ class mysql_outbox_store final : public outbox_store
 {
 public:
     explicit mysql_outbox_store(cnetmod::application::mysql_service& mysql) noexcept;
+
+    /// Append an outbox event on a caller-owned MySQL connection (e.g. inside an active
+    /// unit_of_work transaction). Single source of truth for sys_outbox_event SQL.
+    [[nodiscard]] static auto append_on(
+        cnetmod::mysql::client& conn, const outbox_event& event)
+        -> cnetmod::task<std::expected<std::int64_t, std::string>>;
 
     [[nodiscard]] auto append(outbox_event event)
         -> cnetmod::task<std::expected<std::int64_t, std::string>> override;

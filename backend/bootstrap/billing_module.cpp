@@ -77,6 +77,7 @@ auto billing_module::register_components(app::registration_context& context)
     app::add_repository<billing_mod::billing_subscription_record>(di, primary_source());
     app::add_repository<billing_mod::billing_refund_record>(di, primary_source());
     app::add_repository<billing_mod::billing_journal_record>(di, primary_source());
+    app::add_repository<billing_mod::billing_payment_fact_record>(di, primary_source());
 
     di.singleton<billing_mod::billing_mapper>([](app::component_resolver& r) {
         return std::make_shared<billing_mod::billing_mapper>(
@@ -193,6 +194,15 @@ auto billing_module::register_components(app::registration_context& context)
                         return outbox_store->append(std::move(ev));
                     }}
                 : nullptr,
+            .load_invoice = [mapper](std::string_view invoice_id) {
+                return mapper->find_invoice(invoice_id);
+            },
+            .load_subscription = [mapper](std::string_view subscription_id) {
+                return mapper->find_subscription(subscription_id);
+            },
+            .load_refund = [mapper](std::string_view refund_id) {
+                return mapper->find_refund(refund_id);
+            },
         });
         return engine;
     });

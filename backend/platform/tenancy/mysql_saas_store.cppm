@@ -4,6 +4,7 @@ export module cnetboot.framework.saas.mysql_store;
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
+import cnetmod.protocol.mysql;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.records;
@@ -17,6 +18,12 @@ public:
     mysql_tenant_capsule_sync(
         cnetmod::application::managed_repository<tenant_capsule_record> capsules,
         tenant_capsule_store& store) noexcept;
+
+    /// Upsert a tenant capsule on a caller-owned MySQL connection (e.g. inside an active
+    /// unit_of_work transaction). Single source of truth for saas_tenant_capsule SQL.
+    [[nodiscard]] static auto save_on(
+        cnetmod::mysql::client& conn, const tenant_capsule& capsule)
+        -> cnetmod::task<std::expected<void, std::string>>;
 
     [[nodiscard]] auto sync_once()
         -> cnetmod::task<std::expected<std::size_t, std::string>>;

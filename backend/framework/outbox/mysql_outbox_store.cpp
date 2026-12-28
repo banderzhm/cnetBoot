@@ -43,14 +43,11 @@ mysql_outbox_store::mysql_outbox_store(
 {
 }
 
-auto mysql_outbox_store::append(outbox_event event)
+auto mysql_outbox_store::append_on(
+    cnetmod::mysql::client& conn, const outbox_event& event)
     -> cnetmod::task<std::expected<std::int64_t, std::string>>
 {
-    auto conn = co_await mysql_->acquire();
-    if (!conn)
-        co_return std::unexpected{conn.error().message()};
-
-    const auto res = co_await (*conn)->execute(cnetmod::mysql::with_params(
+    const auto res = co_await conn.execute(cnetmod::mysql::with_params(
         "INSERT INTO sys_outbox_event "
         "(tenant_id, aggregate_type, aggregate_id, event_type, payload_json, "
         "status, retry_count, max_retries, next_attempt_at, last_error) "
@@ -65,6 +62,16 @@ auto mysql_outbox_store::append(outbox_event event)
     if (!res.ok())
         co_return std::unexpected{res.error_msg};
     co_return static_cast<std::int64_t>(res.last_insert_id);
+}
+
+auto mysql_outbox_store::append(outbox_event event)
+    -> cnetmod::task<std::expected<std::int64_t, std::string>>
+{
+    auto conn = co_await mysql_->acquire();
+    if (!conn)
+        co_return std::unexpected{conn.error().message()};
+
+    co_return co_await append_on(conn->get(), event);
 }
 
 auto mysql_outbox_store::fetch_due(std::int64_t now_ms, std::size_t limit)

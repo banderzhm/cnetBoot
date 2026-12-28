@@ -103,6 +103,23 @@ target_link_libraries(cnetboot_framework_overhead_bench_test PRIVATE
 add_test(NAME cnetboot_framework_overhead_bench
     COMMAND cnetboot_framework_overhead_bench_test)
 
+cnetboot_application(cnetboot_downstream_billing_app_test
+    SOURCES downstream_billing_app.cpp
+    MODULES billing)
+add_test(NAME cnetboot_downstream_billing_app
+    COMMAND cnetboot_downstream_billing_app_test)
+
+add_executable(cnetboot_billing_mysql_tx_test billing_mysql_tx.cpp)
+target_link_libraries(cnetboot_billing_mysql_tx_test PRIVATE
+    cnetmod::runtime cnetmod::application cnetmod::mysql cnetmod::orm
+    cnetboot::framework_core cnetboot::framework_infra
+    cnetboot::platform cnetboot::billing)
+add_test(NAME cnetboot_billing_mysql_tx
+    COMMAND cnetboot_billing_mysql_tx_test "${CMAKE_SOURCE_DIR}/migrations")
+set_tests_properties(cnetboot_billing_mysql_tx PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 30)
+
 set_tests_properties(cnetboot_framework_error_contract PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 add_test(NAME cnetboot_framework_layering_boundaries

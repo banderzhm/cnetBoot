@@ -204,6 +204,86 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
     };
 }
 
+auto billing_engine::ensure_loaded(std::string_view invoice_id, std::string_view refund_id)
+    -> cnetmod::task<std::expected<void, error_code>>
+{
+    bool need_invoice = false;
+    bool need_refund = false;
+    std::string sub_id;
+
+    {
+        std::shared_lock lock{mutex_};
+        if (!invoice_id.empty())
+        {
+            if (const auto it = invoices_.find(invoice_id); it == invoices_.end())
+                need_invoice = true;
+            else
+                sub_id = it->second.subscription_id;
+        }
+        if (!refund_id.empty() && !refunds_.contains(refund_id))
+            need_refund = true;
+    }
+
+    if (need_invoice && sink_.load_invoice)
+    {
+        const auto loaded = co_await sink_.load_invoice(invoice_id);
+        if (!loaded)
+            co_return std::unexpected{error_code::upstream_unavailable};
+        if (loaded->has_value())
+        {
+            const auto& inv = **loaded;
+            sub_id = inv.subscription_id;
+            std::unique_lock lock{mutex_};
+            if (!invoices_.contains(inv.invoice_id))
+            {
+                if (!inv.idempotency_key.empty())
+                    invoice_idem_.emplace(std::pair{inv.tenant_id, inv.idempotency_key}, inv.invoice_id);
+                invoices_.emplace(inv.invoice_id, inv);
+            }
+        }
+    }
+
+    if (!sub_id.empty() && sink_.load_subscription)
+    {
+        bool need_sub = false;
+        {
+            std::shared_lock lock{mutex_};
+            need_sub = !subscriptions_.contains(sub_id);
+        }
+        if (need_sub)
+        {
+            const auto loaded = co_await sink_.load_subscription(sub_id);
+            if (!loaded)
+                co_return std::unexpected{error_code::upstream_unavailable};
+            if (loaded->has_value())
+            {
+                std::unique_lock lock{mutex_};
+                subscriptions_.try_emplace((*loaded)->subscription_id, **loaded);
+            }
+        }
+    }
+
+    if (need_refund && sink_.load_refund)
+    {
+        const auto loaded = co_await sink_.load_refund(refund_id);
+        if (!loaded)
+            co_return std::unexpected{error_code::upstream_unavailable};
+        if (loaded->has_value())
+        {
+            const auto& ref = **loaded;
+            std::unique_lock lock{mutex_};
+            if (!refunds_.contains(ref.refund_id))
+            {
+                if (!ref.idempotency_key.empty())
+                    refund_idem_.emplace(std::pair{ref.tenant_id, ref.idempotency_key}, ref.refund_id);
+                refunds_.emplace(ref.refund_id, ref);
+            }
+        }
+    }
+
+    co_return {};
+}
+
 auto billing_engine::request_refund(const saas::tenant_scope& scope,
     std::string_view invoice_id, std::int64_t amount_minor, std::string reason,
     clawback_policy clawback, std::string idempotency_key)
@@ -211,6 +291,9 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
 {
     if (amount_minor <= 0 || idempotency_key.empty())
         co_return std::unexpected{error_code::request_invalid_argument};
+
+    if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
+        co_return std::unexpected{loaded.error()};
 
     refund_record refund;
     invoice_record updated_invoice;
@@ -340,6 +423,11 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
 
     const auto dedup_key = std::pair{fact.rail_name, fact.provider_event_id};
     planned_transition plan;
+
+    // Cache-aside DB hydration before Phase 1 so bounded startup snapshots never
+    // lose historical paid invoices or subscriptions on refund/dispute webhooks.
+    if (const auto loaded = co_await ensure_loaded(fact.invoice_id, fact.refund_id); !loaded)
+        co_return std::unexpected{loaded.error()};
 
     // Phase 1: Pure validation & candidate computation under shared lock (zero in-memory mutation).
     {

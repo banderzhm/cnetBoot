@@ -88,6 +88,19 @@ void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules)
         next->insert_or_assign(entry->tenant_id, std::move(entry));
     }
     std::lock_guard lock{write_mutex_};
+    // Monotonic version guard: never let a stale batch sync snapshot overwrite a
+    // newer single-tenant capsule that was committed via put() while sync was in flight.
+    if (snapshot_)
+    {
+        for (const auto& [tid, current] : *snapshot_)
+        {
+            if (const auto it = next->find(tid);
+                it != next->end() && current->version > it->second->version)
+            {
+                it->second = current;
+            }
+        }
+    }
     snapshot_ = std::move(next);
     version_.fetch_add(1, std::memory_order_release);
 }

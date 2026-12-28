@@ -6,6 +6,7 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.orm;
+import cnetmod.protocol.mysql;
 import cnetboot.framework.db.transient_retry;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
@@ -92,6 +93,47 @@ auto mysql_tenant_capsule_sync::sync_once()
             store_->replace_all(std::move(batch));
             co_return rows.data.size();
         });
+}
+
+auto mysql_tenant_capsule_sync::save_on(
+    cnetmod::mysql::client& conn, const tenant_capsule& cap)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    using pv = cnetmod::mysql::param_value;
+    const auto now = now_ms();
+    const auto allowed_models_json = write_string_array(cap.allowed_models);
+    const auto features_json = write_string_set(cap.features);
+    const auto res = co_await conn.execute(cnetmod::mysql::with_params(
+        "INSERT INTO saas_tenant_capsule "
+        "(tenant_id, plan, version, allowed_models_json, allow_thinking, allow_fast_mode, "
+        "max_thinking_budget, max_concurrent_streams, gas_exempt, byok_provider, "
+        "features_json, status, created_at, updated_at) "
+        "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, 'active', {}, {}) "
+        "ON DUPLICATE KEY UPDATE "
+        "plan=VALUES(plan), version=VALUES(version), "
+        "allowed_models_json=VALUES(allowed_models_json), "
+        "allow_thinking=VALUES(allow_thinking), allow_fast_mode=VALUES(allow_fast_mode), "
+        "max_thinking_budget=VALUES(max_thinking_budget), "
+        "max_concurrent_streams=VALUES(max_concurrent_streams), "
+        "gas_exempt=VALUES(gas_exempt), byok_provider=VALUES(byok_provider), "
+        "features_json=VALUES(features_json), status='active', "
+        "updated_at=VALUES(updated_at)",
+        {pv::from_string(cap.tenant_id),
+         pv::from_string(cap.plan),
+         pv::from_int(static_cast<std::int64_t>(cap.version)),
+         pv::from_string(allowed_models_json),
+         pv::from_int(cap.allow_thinking ? 1 : 0),
+         pv::from_int(cap.allow_fast_mode ? 1 : 0),
+         pv::from_int(cap.max_thinking_budget),
+         pv::from_int(static_cast<std::int64_t>(cap.max_concurrent_streams)),
+         pv::from_int(cap.gas_exempt ? 1 : 0),
+         pv::from_string(cap.byok_provider),
+         pv::from_string(features_json),
+         pv::from_int(now),
+         pv::from_int(now)}));
+    if (!res.ok())
+        co_return std::unexpected{res.error_msg};
+    co_return {};
 }
 
 auto mysql_tenant_capsule_sync::save(const tenant_capsule& cap)

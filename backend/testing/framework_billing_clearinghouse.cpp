@@ -468,6 +468,64 @@ void check_all_three_rails_and_settlement(checklist& expect)
     expect.check(cnetmod::sync_wait(restarted_engine->reconcile_open_invoices()) == 1 &&
             restarted_engine->find_invoice(acme, "inv-hydrated-1")->status == billing::invoice_status::paid,
         "hydrated engine reconciles pre-restart open invoice automatically");
+
+    // 9. Cache-aside DB fallback: after cold restart, a historical paid invoice not present
+    //    in the bounded startup snapshot can still be refunded seamlessly.
+    auto cache_aside_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &spine);
+    billing::invoice_record historical_paid{
+        .invoice_id = "inv-hist-paid-1",
+        .tenant_id = "acme",
+        .subscription_id = "sub-hist-1",
+        .plan_id = "pro_cny",
+        .status = billing::invoice_status::paid,
+        .amount = {.minor = 9900, .currency = "CNY"},
+        .captured_minor = 9900,
+        .rail_name = "poll_mock",
+        .external_payment_id = "ext-hist-1",
+        .idempotency_key = "idem-hist-1",
+    };
+    billing::subscription_record historical_sub{
+        .subscription_id = "sub-hist-1",
+        .tenant_id = "acme",
+        .plan_id = "pro_cny",
+        .status = billing::subscription_status::active,
+        .rail_name = "poll_mock",
+    };
+    int db_invoice_loads = 0;
+    int db_sub_loads = 0;
+    cache_aside_engine->set_persistence_sink({
+        .save_invoice = [](const billing::invoice_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .save_subscription = [](const billing::subscription_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .save_refund = [](const billing::refund_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .append_journal = [](const billing::journal_entry&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .save_capsule = [](const saas::tenant_capsule&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
+        .load_invoice = [&](std::string_view id)
+            -> cnetmod::task<std::expected<std::optional<billing::invoice_record>, std::string>>
+        {
+            ++db_invoice_loads;
+            if (id == historical_paid.invoice_id)
+                co_return std::optional{historical_paid};
+            co_return std::optional<billing::invoice_record>{std::nullopt};
+        },
+        .load_subscription = [&](std::string_view id)
+            -> cnetmod::task<std::expected<std::optional<billing::subscription_record>, std::string>>
+        {
+            ++db_sub_loads;
+            if (id == historical_sub.subscription_id)
+                co_return std::optional{historical_sub};
+            co_return std::optional<billing::subscription_record>{std::nullopt};
+        },
+    });
+    // Confirm the paid invoice is NOT in memory before request_refund.
+    expect.check(!cache_aside_engine->find_invoice(acme, "inv-hist-paid-1").has_value(),
+        "historical paid invoice is absent from bounded in-memory snapshot after restart");
+    const auto hist_ref = cnetmod::sync_wait(cache_aside_engine->request_refund(
+        acme, "inv-hist-paid-1", 9900, "post-restart refund",
+        billing::clawback_policy::immediate_downgrade, "idem-hist-ref-1"));
+    expect.check(hist_ref.has_value() && hist_ref->status == billing::refund_status::succeeded &&
+            db_invoice_loads == 1 && db_sub_loads == 1 &&
+            cache_aside_engine->find_invoice(acme, "inv-hist-paid-1")->status == billing::invoice_status::refunded,
+        "cache-aside DB fallback loads historical paid invoice & subscription and settles refund cleanly");
 }
 
 } // namespace

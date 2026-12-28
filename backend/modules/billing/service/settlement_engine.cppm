@@ -218,6 +218,15 @@ struct settlement_persistence_sink
     /// Durable transactional outbox append executed in the same transaction boundary.
     std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
         cnetboot::framework::outbox::outbox_event)> append_outbox;
+
+    /// Cache-aside DB fallback loaders used when bounded startup hydration does not
+    /// contain a historical invoice (e.g. paid invoice refunded after restart).
+    std::function<cnetmod::task<std::expected<std::optional<invoice_record>, std::string>>(
+        std::string_view)> load_invoice;
+    std::function<cnetmod::task<std::expected<std::optional<subscription_record>, std::string>>(
+        std::string_view)> load_subscription;
+    std::function<cnetmod::task<std::expected<std::optional<refund_record>, std::string>>(
+        std::string_view)> load_refund;
 };
 
 
@@ -271,6 +280,10 @@ public:
     [[nodiscard]] auto ledger() const noexcept -> const billing_ledger& { return ledger_; }
 
 private:
+    /// Cache-aside hydration: loads missing invoice / subscription / refund from DB on cache miss.
+    [[nodiscard]] auto ensure_loaded(std::string_view invoice_id, std::string_view refund_id)
+        -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
+
     payment_rail_registry* rails_;
     cnetboot::framework::saas::tenant_capsule_store* capsules_{nullptr};
     gas_credit_fn gas_creditor_;

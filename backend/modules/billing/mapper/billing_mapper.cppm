@@ -54,6 +54,16 @@ public:
     [[nodiscard]] auto load_snapshot()
         -> cnetmod::task<std::expected<billing_snapshot, std::string>>;
 
+    /// Cache-aside point lookups for historical records outside the bounded startup snapshot.
+    [[nodiscard]] auto find_invoice(std::string_view invoice_id)
+        -> cnetmod::task<std::expected<std::optional<invoice_record>, std::string>>;
+
+    [[nodiscard]] auto find_subscription(std::string_view subscription_id)
+        -> cnetmod::task<std::expected<std::optional<subscription_record>, std::string>>;
+
+    [[nodiscard]] auto find_refund(std::string_view refund_id)
+        -> cnetmod::task<std::expected<std::optional<refund_record>, std::string>>;
+
 private:
     cnetmod::application::managed_repository<billing_invoice_record> invoices_;
     cnetmod::application::managed_repository<billing_subscription_record> subscriptions_;
