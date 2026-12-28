@@ -180,11 +180,33 @@ struct billing_snapshot
 };
 
 /**
+ * @brief Atomic settlement write bundle committed inside a single database
+ *        transaction (payment fact dedup + invoice/subscription/refund/journal
+ *        + tenant capsule + transactional outbox).
+ */
+struct settlement_commit_bundle
+{
+    payment_fact fact;
+    bool applied{false};
+    std::optional<invoice_record> invoice;
+    std::optional<subscription_record> subscription;
+    std::optional<refund_record> refund;
+    std::optional<journal_entry> journal;
+    std::optional<cnetboot::framework::saas::tenant_capsule> capsule;
+    std::optional<cnetboot::framework::outbox::outbox_event> outbox;
+};
+
+/**
  * @brief Async persistence sink executed inside a unit-of-work transaction boundary
  *        before in-memory caches are updated.
  */
 struct settlement_persistence_sink
 {
+    /// Optional single-connection atomic DB transaction commit (preferred in production).
+    /// Returns true if newly committed, false if already deduplicated in DB.
+    std::function<cnetmod::task<std::expected<bool, std::string>>(
+        const settlement_commit_bundle&)> commit_atomic;
+
     std::function<cnetmod::task<std::expected<void, std::string>>(const invoice_record&)> save_invoice;
     std::function<cnetmod::task<std::expected<void, std::string>>(const subscription_record&)> save_subscription;
     std::function<cnetmod::task<std::expected<void, std::string>>(const refund_record&)> save_refund;

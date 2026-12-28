@@ -69,6 +69,8 @@ auto mysql_tenant_capsule_sync::sync_once()
             if (!rows.ok())
                 co_return std::unexpected{rows.error_msg};
 
+            std::vector<tenant_capsule> batch;
+            batch.reserve(rows.data.size());
             for (const auto& row : rows.data)
             {
                 tenant_capsule cap{
@@ -85,8 +87,9 @@ auto mysql_tenant_capsule_sync::sync_once()
                 };
                 for (auto& feat : parse_string_array(row.features_json))
                     cap.features.insert(std::move(feat));
-                store_->put(std::move(cap));
+                batch.push_back(std::move(cap));
             }
+            store_->replace_all(std::move(batch));
             co_return rows.data.size();
         });
 }

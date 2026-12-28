@@ -1,5 +1,5 @@
 
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.chat;
 
 import std;
 import cnetmod.application;

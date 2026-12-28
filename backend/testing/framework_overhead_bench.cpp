@@ -99,6 +99,28 @@ auto main() -> int
         return 1;
     }
 
+    // Verify O(N) batch snapshot publication for 3,000 tenants (eliminates O(N^2) COW copy).
+    std::vector<saas::tenant_capsule> bulk_3k;
+    bulk_3k.reserve(3000);
+    for (int i = 0; i < 3000; ++i)
+    {
+        bulk_3k.push_back(saas::tenant_capsule{
+            .tenant_id = std::format("bulk-tenant-{}", i),
+            .plan = "pro",
+            .max_concurrent_streams = 8,
+        });
+    }
+    const auto r0 = std::chrono::steady_clock::now();
+    store.replace_all(std::move(bulk_3k));
+    const auto r1 = std::chrono::steady_clock::now();
+    const double replace_3k_ms =
+        static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(r1 - r0).count()) / 1000.0;
+    if (store.find("bulk-tenant-2999") == nullptr || store.find("tenant-1") != nullptr)
+    {
+        logger::error{"FAILED: replace_all did not atomically swap active tenant snapshot"};
+        return 1;
+    }
+
     // 3. Verify & benchmark fast streaming SSE delta encoder.
     const auto escaped = web::sse_delta_payload("hello \"world\"\nline\\2\t!");
     if (escaped != R"({"text":"hello \"world\"\nline\\2\t!"})")
@@ -122,8 +144,11 @@ auto main() -> int
     const double sse_mops = (static_cast<double>(sse_iters) * 1e3) / static_cast<double>(std::max<std::int64_t>(1, sse_ns));
 
     std::println(
-        "[cnetboot-bench] tenant_capsule_store (4T COW): {:.1f} ns/op ({:.2f} M ops/s, sink={})",
+        "[cnetboot-bench] tenant_capsule_store (4T COW read): {:.1f} ns/op ({:.2f} M ops/s, sink={})",
         tenant_ns_per_op, tenant_mops, sink.load());
+    std::println(
+        "[cnetboot-bench] tenant_capsule_store::replace_all (3,000 tenants): {:.3f} ms",
+        replace_3k_ms);
     std::println(
         "[cnetboot-bench] sse_delta_payload (fast JSON): {:.1f} ns/op ({:.2f} M chunks/s, bytes={})",
         sse_ns_per_op, sse_mops, total_bytes);

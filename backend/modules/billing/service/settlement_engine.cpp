@@ -351,62 +351,62 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
             fact.kind == payment_fact_kind::subscription_renewed)
         {
             const auto inv_it = invoices_.find(fact.invoice_id);
-            if (inv_it == invoices_.end() || inv_it->second.status != invoice_status::open)
-                co_return settlement_outcome{.deduplicated = false, .applied = false};
-
-            auto next_inv = inv_it->second;
-            const auto captured = fact.amount.minor > 0 ? fact.amount.minor : next_inv.amount.minor;
-            next_inv.captured_minor = captured;
-            next_inv.status = invoice_status::paid;
-            if (!fact.external_payment_id.empty())
-                next_inv.external_payment_id = fact.external_payment_id;
-
-            const auto now = fact.occurred_at_ms > 0 ? fact.occurred_at_ms : now_ms();
-            plan.journal = journal_entry{
-                .journal_id = std::format("jrn-{}-{}", next_inv.tenant_id, fact.provider_event_id),
-                .tenant_id = next_inv.tenant_id,
-                .debit_account = std::format("gateway:{}:clearing", fact.rail_name),
-                .credit_account = "revenue:subscription",
-                .amount = {.minor = captured, .currency = next_inv.amount.currency},
-                .reference = next_inv.invoice_id,
-                .created_at_ms = now,
-            };
-            plan.invoice = next_inv;
-
-            const auto sub_it = subscriptions_.find(next_inv.subscription_id);
-            const auto plan_it = plans_.find(next_inv.plan_id);
-            if (sub_it != subscriptions_.end() && plan_it != plans_.end())
+            if (inv_it != invoices_.end() && inv_it->second.status == invoice_status::open)
             {
-                auto next_sub = sub_it->second;
-                const auto period_ms =
-                    static_cast<std::int64_t>(plan_it->second.interval_days) * 86'400'000LL;
-                next_sub.status = subscription_status::active;
-                next_sub.current_period_start_ms = now;
-                next_sub.current_period_end_ms = now + period_ms;
-                plan.subscription = next_sub;
+                auto next_inv = inv_it->second;
+                const auto captured = fact.amount.minor > 0 ? fact.amount.minor : next_inv.amount.minor;
+                next_inv.captured_minor = captured;
+                next_inv.status = invoice_status::paid;
+                if (!fact.external_payment_id.empty())
+                    next_inv.external_payment_id = fact.external_payment_id;
 
-                if (capsules_ != nullptr)
+                const auto now = fact.occurred_at_ms > 0 ? fact.occurred_at_ms : now_ms();
+                plan.journal = journal_entry{
+                    .journal_id = std::format("jrn-{}-{}", next_inv.tenant_id, fact.provider_event_id),
+                    .tenant_id = next_inv.tenant_id,
+                    .debit_account = std::format("gateway:{}:clearing", fact.rail_name),
+                    .credit_account = "revenue:subscription",
+                    .amount = {.minor = captured, .currency = next_inv.amount.currency},
+                    .reference = next_inv.invoice_id,
+                    .created_at_ms = now,
+                };
+                plan.invoice = next_inv;
+
+                const auto sub_it = subscriptions_.find(next_inv.subscription_id);
+                const auto plan_it = plans_.find(next_inv.plan_id);
+                if (sub_it != subscriptions_.end() && plan_it != plans_.end())
                 {
-                    auto upgraded = plan_it->second.capsule_template;
-                    upgraded.tenant_id = next_inv.tenant_id;
-                    upgraded.plan = plan_it->second.plan_id;
-                    if (const auto prev = capsules_->find(next_inv.tenant_id))
-                        upgraded.version = prev->version + 1;
-                    plan.capsule = std::move(upgraded);
-                }
-                if (plan_it->second.included_gas > 0)
-                    plan.gas_credit = plan_it->second.included_gas;
-            }
+                    auto next_sub = sub_it->second;
+                    const auto period_ms =
+                        static_cast<std::int64_t>(plan_it->second.interval_days) * 86'400'000LL;
+                    next_sub.status = subscription_status::active;
+                    next_sub.current_period_start_ms = now;
+                    next_sub.current_period_end_ms = now + period_ms;
+                    plan.subscription = next_sub;
 
-            plan.tenant_id = next_inv.tenant_id;
-            plan.event = saas::tenant_event{
-                .event_type = "billing.invoice.paid",
-                .aggregate_type = "invoice",
-                .aggregate_id = next_inv.invoice_id,
-                .payload_json = std::format(R"({{"invoiceId":"{}","amountMinor":{},"rail":"{}"}})",
-                    next_inv.invoice_id, captured, fact.rail_name),
-            };
-            plan.applied = true;
+                    if (capsules_ != nullptr)
+                    {
+                        auto upgraded = plan_it->second.capsule_template;
+                        upgraded.tenant_id = next_inv.tenant_id;
+                        upgraded.plan = plan_it->second.plan_id;
+                        if (const auto prev = capsules_->find(next_inv.tenant_id))
+                            upgraded.version = prev->version + 1;
+                        plan.capsule = std::move(upgraded);
+                    }
+                    if (plan_it->second.included_gas > 0)
+                        plan.gas_credit = plan_it->second.included_gas;
+                }
+
+                plan.tenant_id = next_inv.tenant_id;
+                plan.event = saas::tenant_event{
+                    .event_type = "billing.invoice.paid",
+                    .aggregate_type = "invoice",
+                    .aggregate_id = next_inv.invoice_id,
+                    .payload_json = std::format(R"({{"invoiceId":"{}","amountMinor":{},"rail":"{}"}})",
+                        next_inv.invoice_id, captured, fact.rail_name),
+                };
+                plan.applied = true;
+            }
         }
         else if (fact.kind == payment_fact_kind::refund_succeeded)
         {
@@ -527,6 +527,36 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
     bool db_deduplicated = false;
     auto run_durable_writes = [&]() -> cnetmod::task<std::expected<void, std::string>>
     {
+        if (sink_.commit_atomic)
+        {
+            settlement_commit_bundle bundle{
+                .fact = fact,
+                .applied = plan.applied,
+                .invoice = plan.invoice,
+                .subscription = plan.subscription,
+                .refund = plan.refund,
+                .journal = plan.journal,
+                .capsule = plan.capsule,
+            };
+            if (plan.event)
+            {
+                bundle.outbox = outbox::outbox_event{
+                    .tenant_id = plan.tenant_id.empty() ? std::string{"default"} : plan.tenant_id,
+                    .aggregate_type = plan.event->aggregate_type,
+                    .aggregate_id = plan.event->aggregate_id,
+                    .event_type = plan.event->event_type,
+                    .payload_json = plan.event->payload_json,
+                    .next_attempt_at_ms = now_ms(),
+                };
+            }
+            const auto atomic_res = co_await sink_.commit_atomic(bundle);
+            if (!atomic_res)
+                co_return std::unexpected{atomic_res.error()};
+            if (!*atomic_res)
+                db_deduplicated = true;
+            co_return {};
+        }
+
         if (sink_.record_payment_fact)
         {
             const auto recorded = co_await sink_.record_payment_fact(fact);

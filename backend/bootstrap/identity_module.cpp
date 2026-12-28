@@ -1,5 +1,5 @@
 
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.identity;
 
 import std;
 import cnetmod.application;

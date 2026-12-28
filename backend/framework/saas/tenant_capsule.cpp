@@ -75,6 +75,23 @@ void tenant_capsule_store::put(tenant_capsule capsule)
     version_.fetch_add(1, std::memory_order_release);
 }
 
+void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules)
+{
+    // Build the full immutable snapshot map outside write_mutex_ in O(N log N)
+    // instead of O(N^2) per-item COW copies.
+    auto next = std::make_shared<snapshot_map>();
+    for (auto& capsule : capsules)
+    {
+        if (capsule.tenant_id.empty())
+            continue;
+        auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
+        next->insert_or_assign(entry->tenant_id, std::move(entry));
+    }
+    std::lock_guard lock{write_mutex_};
+    snapshot_ = std::move(next);
+    version_.fetch_add(1, std::memory_order_release);
+}
+
 void tenant_capsule_store::invalidate(std::string_view tenant_id)
 {
     std::lock_guard lock{write_mutex_};

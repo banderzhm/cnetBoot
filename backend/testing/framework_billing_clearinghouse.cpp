@@ -359,7 +359,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
 
     fake_tx_backend tx_backend;
     auto outbox_store = std::make_shared<cnetboot::framework::outbox::in_memory_outbox_store>();
-    auto tx_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &events);
+    auto tx_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &spine);
     tx_engine->register_plan(billing::plan_definition{
         .plan_id = "pro_cny",
         .name = "Pro Monthly (CNY)",
@@ -420,7 +420,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         "retry after rollback commits cleanly and writes billing.invoice.paid to outbox");
 
     // 8. Cold-start hydration + cross-instance DB deduplication + pull reconciliation.
-    auto restarted_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &events);
+    auto restarted_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &spine);
     restarted_engine->register_plan(billing::plan_definition{
         .plan_id = "pro_cny",
         .name = "Pro Monthly (CNY)",

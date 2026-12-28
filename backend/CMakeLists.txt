@@ -56,13 +56,66 @@ target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetmod::orm
     cnetboot::kernel)
 
+add_library(cnetboot_tenant_bootstrap STATIC bootstrap/tenant_module.cpp)
+add_library(cnetboot::tenant_bootstrap ALIAS cnetboot_tenant_bootstrap)
+target_sources(cnetboot_tenant_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/tenant_bootstrap.cppm)
+target_link_libraries(cnetboot_tenant_bootstrap PUBLIC
+    cnetboot::kernel_bootstrap
+    cnetboot::tenant
+    cnetboot::tenant_web)
+
+add_library(cnetboot_billing_bootstrap STATIC bootstrap/billing_module.cpp)
+add_library(cnetboot::billing_bootstrap ALIAS cnetboot_billing_bootstrap)
+target_sources(cnetboot_billing_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/billing_bootstrap.cppm)
+target_link_libraries(cnetboot_billing_bootstrap PUBLIC
+    cnetboot::kernel_bootstrap
+    cnetboot::tenant_bootstrap
+    cnetboot::billing
+    cnetboot::billing_web)
+
+add_library(cnetboot_identity_bootstrap STATIC bootstrap/identity_module.cpp)
+add_library(cnetboot::identity_bootstrap ALIAS cnetboot_identity_bootstrap)
+target_sources(cnetboot_identity_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/identity_bootstrap.cppm)
+target_link_libraries(cnetboot_identity_bootstrap PUBLIC
+    cnetboot::kernel_bootstrap
+    cnetboot::system
+    cnetboot::system_web)
+
+add_library(cnetboot_ai_bootstrap STATIC bootstrap/ai_module.cpp)
+add_library(cnetboot::ai_bootstrap ALIAS cnetboot_ai_bootstrap)
+target_sources(cnetboot_ai_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/ai_bootstrap.cppm)
+target_link_libraries(cnetboot_ai_bootstrap PUBLIC
+    cnetboot::kernel_bootstrap
+    cnetmod::openai
+    cnetboot::ai
+    cnetboot::ai_web)
+
+add_library(cnetboot_chat_bootstrap STATIC bootstrap/chat_module.cpp)
+add_library(cnetboot::chat_bootstrap ALIAS cnetboot_chat_bootstrap)
+target_sources(cnetboot_chat_bootstrap PUBLIC
+    FILE_SET CXX_MODULES
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
+    FILES bootstrap/chat_bootstrap.cppm)
+target_link_libraries(cnetboot_chat_bootstrap PUBLIC
+    cnetboot::kernel_bootstrap
+    cnetboot::ai_bootstrap
+    cnetboot::chat
+    cnetboot::chat_web)
+
 add_library(cnetboot_bootstrap STATIC
-    bootstrap/application.cpp
-    bootstrap/tenant_module.cpp
-    bootstrap/billing_module.cpp
-    bootstrap/identity_module.cpp
-    bootstrap/ai_module.cpp
-    bootstrap/chat_module.cpp)
+    bootstrap/application.cpp)
 add_library(cnetboot::bootstrap ALIAS cnetboot_bootstrap)
 target_sources(cnetboot_bootstrap PUBLIC
     FILE_SET CXX_MODULES
@@ -70,17 +123,11 @@ target_sources(cnetboot_bootstrap PUBLIC
     FILES bootstrap/modules.cppm bootstrap/application.cppm)
 target_link_libraries(cnetboot_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
-    cnetmod::openai
-    cnetboot::system
-    cnetboot::system_web
-    cnetboot::ai
-    cnetboot::ai_web
-    cnetboot::chat
-    cnetboot::chat_web
-    cnetboot::billing
-    cnetboot::billing_web
-    cnetboot::tenant
-    cnetboot::tenant_web)
+    cnetboot::tenant_bootstrap
+    cnetboot::billing_bootstrap
+    cnetboot::identity_bootstrap
+    cnetboot::ai_bootstrap
+    cnetboot::chat_bootstrap)
 
 target_compile_definitions(cnetboot_bootstrap PRIVATE
     CNETBOOT_VERSION_STR="${PROJECT_VERSION}"

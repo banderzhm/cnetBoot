@@ -59,6 +59,9 @@ public:
     tenant_capsule_store();
 
     void put(tenant_capsule capsule);
+    /// O(N) batch snapshot publication: builds the full immutable map outside the
+    /// write lock and publishes it atomically with a single version increment.
+    void replace_all(std::vector<tenant_capsule> capsules);
     void invalidate(std::string_view tenant_id);
 
     [[nodiscard]] auto find(std::string_view tenant_id) const

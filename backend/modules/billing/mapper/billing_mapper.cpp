@@ -4,7 +4,10 @@ import std;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.orm;
+import cnetmod.protocol.mysql;
 import cnetboot.framework.time;
+import cnetboot.framework.transaction.mysql;
+import cnetboot.framework.transaction.unit_of_work;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
 import cnetboot.billing.service.payment_rail;
@@ -198,12 +201,211 @@ auto billing_mapper::record_payment_fact(const payment_fact& fact)
     co_return true;
 }
 
+auto billing_mapper::commit_settlement_tx(
+    cnetmod::application::mysql_service& mysql,
+    const settlement_commit_bundle& bundle)
+    -> cnetmod::task<std::expected<bool, std::string>>
+{
+    namespace tx = cnetboot::framework::transaction;
+    using pv = cnetmod::mysql::param_value;
+
+    tx::mysql_transaction_backend backend{mysql};
+    tx::unit_of_work uow{backend};
+
+    co_return co_await uow.execute<bool>(
+        [&](tx::transaction_scope&) -> cnetmod::task<std::expected<bool, std::string>>
+        {
+            auto* conn = backend.connection();
+            if (conn == nullptr)
+                co_return std::unexpected{std::string{"missing active mysql transaction connection"}};
+
+            const auto now = now_ms();
+
+            // 1. Atomic cross-instance payment-fact deduplication via primary key.
+            const auto dedup_res = co_await conn->execute(cnetmod::mysql::with_params(
+                "INSERT IGNORE INTO billing_payment_fact_dedup "
+                "(rail_name, provider_event_id, fact_kind, invoice_id, processed_at_ms) "
+                "VALUES ({}, {}, {}, {}, {})",
+                {pv::from_string(bundle.fact.rail_name),
+                 pv::from_string(bundle.fact.provider_event_id),
+                 pv::from_string(std::string{fact_kind_name(bundle.fact.kind)}),
+                 pv::from_string(bundle.fact.invoice_id),
+                 pv::from_int(bundle.fact.occurred_at_ms > 0 ? bundle.fact.occurred_at_ms : now)}));
+            if (!dedup_res.ok())
+                co_return std::unexpected{dedup_res.error_msg};
+            if (dedup_res.affected_rows == 0)
+                co_return false;
+
+            if (!bundle.applied)
+                co_return true;
+
+            // 2. Invoice upsert inside the same transaction.
+            if (bundle.invoice)
+            {
+                const auto& inv = *bundle.invoice;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_invoice "
+                    "(invoice_id, tenant_id, subscription_id, plan_id, status, amount_minor, "
+                    "captured_minor, refunded_minor, pending_refund_minor, currency, rail_name, "
+                    "external_payment_id, idempotency_key, created_at_ms, paid_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}) "
+                    "ON DUPLICATE KEY UPDATE status=VALUES(status), captured_minor=VALUES(captured_minor), "
+                    "refunded_minor=VALUES(refunded_minor), pending_refund_minor=VALUES(pending_refund_minor), "
+                    "external_payment_id=VALUES(external_payment_id), paid_at_ms=VALUES(paid_at_ms)",
+                    {pv::from_string(inv.invoice_id),
+                     pv::from_string(inv.tenant_id),
+                     pv::from_string(inv.subscription_id),
+                     pv::from_string(inv.plan_id),
+                     pv::from_string(std::string{to_string(inv.status)}),
+                     pv::from_int(inv.amount.minor),
+                     pv::from_int(inv.captured_minor),
+                     pv::from_int(inv.refunded_minor),
+                     pv::from_int(inv.pending_refund_minor),
+                     pv::from_string(inv.amount.currency),
+                     pv::from_string(inv.rail_name),
+                     pv::from_string(inv.external_payment_id),
+                     pv::from_string(inv.idempotency_key),
+                     pv::from_int(now),
+                     pv::from_int(inv.status == invoice_status::paid ? now : 0)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            // 3. Subscription upsert inside the same transaction.
+            if (bundle.subscription)
+            {
+                const auto& sub = *bundle.subscription;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_subscription "
+                    "(subscription_id, tenant_id, plan_id, status, rail_name, "
+                    "current_period_start_ms, current_period_end_ms, cancel_at_period_end, updated_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}) "
+                    "ON DUPLICATE KEY UPDATE plan_id=VALUES(plan_id), status=VALUES(status), "
+                    "current_period_start_ms=VALUES(current_period_start_ms), "
+                    "current_period_end_ms=VALUES(current_period_end_ms), "
+                    "cancel_at_period_end=VALUES(cancel_at_period_end), updated_at_ms=VALUES(updated_at_ms)",
+                    {pv::from_string(sub.subscription_id),
+                     pv::from_string(sub.tenant_id),
+                     pv::from_string(sub.plan_id),
+                     pv::from_string(std::string{to_string(sub.status)}),
+                     pv::from_string(sub.rail_name),
+                     pv::from_int(sub.current_period_start_ms),
+                     pv::from_int(sub.current_period_end_ms),
+                     pv::from_int(sub.cancel_at_period_end ? 1 : 0),
+                     pv::from_int(now)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            // 4. Refund upsert inside the same transaction.
+            if (bundle.refund)
+            {
+                const auto& ref = *bundle.refund;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_refund "
+                    "(refund_id, invoice_id, tenant_id, status, amount_minor, currency, rail_name, "
+                    "external_refund_id, reason, idempotency_key, created_at_ms, settled_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}) "
+                    "ON DUPLICATE KEY UPDATE status=VALUES(status), "
+                    "external_refund_id=VALUES(external_refund_id), settled_at_ms=VALUES(settled_at_ms)",
+                    {pv::from_string(ref.refund_id),
+                     pv::from_string(ref.invoice_id),
+                     pv::from_string(ref.tenant_id),
+                     pv::from_string(std::string{to_string(ref.status)}),
+                     pv::from_int(ref.amount.minor),
+                     pv::from_string(ref.amount.currency),
+                     pv::from_string(ref.rail_name),
+                     pv::from_string(ref.external_refund_id),
+                     pv::from_string(ref.reason),
+                     pv::from_string(ref.idempotency_key),
+                     pv::from_int(now),
+                     pv::from_int(ref.status == refund_status::succeeded ? now : 0)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            // 5. Double-entry ledger journal append inside the same transaction.
+            if (bundle.journal)
+            {
+                const auto& j = *bundle.journal;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_ledger_journal "
+                    "(journal_id, tenant_id, debit_account, credit_account, amount_minor, "
+                    "currency, reference, created_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {})",
+                    {pv::from_string(j.journal_id),
+                     pv::from_string(j.tenant_id),
+                     pv::from_string(j.debit_account),
+                     pv::from_string(j.credit_account),
+                     pv::from_int(j.amount.minor),
+                     pv::from_string(j.amount.currency),
+                     pv::from_string(j.reference),
+                     pv::from_int(j.created_at_ms)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            // 6. Tenant capsule entitlement update inside the same transaction.
+            if (bundle.capsule)
+            {
+                const auto& cap = *bundle.capsule;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO saas_tenant_capsule "
+                    "(tenant_id, plan, status, version, allow_thinking, allow_fast_mode, "
+                    "max_concurrent_streams, gas_exempt, updated_at_ms) "
+                    "VALUES ({}, {}, 'active', {}, {}, {}, {}, {}, {}) "
+                    "ON DUPLICATE KEY UPDATE plan=VALUES(plan), version=VALUES(version), "
+                    "allow_thinking=VALUES(allow_thinking), allow_fast_mode=VALUES(allow_fast_mode), "
+                    "max_concurrent_streams=VALUES(max_concurrent_streams), "
+                    "gas_exempt=VALUES(gas_exempt), updated_at_ms=VALUES(updated_at_ms)",
+                    {pv::from_string(cap.tenant_id),
+                     pv::from_string(cap.plan),
+                     pv::from_int(static_cast<std::int64_t>(cap.version)),
+                     pv::from_int(cap.allow_thinking ? 1 : 0),
+                     pv::from_int(cap.allow_fast_mode ? 1 : 0),
+                     pv::from_int(static_cast<std::int64_t>(cap.max_concurrent_streams)),
+                     pv::from_int(cap.gas_exempt ? 1 : 0),
+                     pv::from_int(now)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            // 7. Transactional outbox event append inside the same transaction.
+            if (bundle.outbox)
+            {
+                const auto& ev = *bundle.outbox;
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO outbox_event "
+                    "(tenant_id, aggregate_type, aggregate_id, event_type, payload_json, "
+                    "status, retry_count, max_retries, next_attempt_at_ms, last_error) "
+                    "VALUES ({}, {}, {}, {}, {}, 'pending', 0, {}, {}, '')",
+                    {pv::from_string(ev.tenant_id),
+                     pv::from_string(ev.aggregate_type),
+                     pv::from_string(ev.aggregate_id),
+                     pv::from_string(ev.event_type),
+                     pv::from_string(ev.payload_json),
+                     pv::from_int(ev.max_retries),
+                     pv::from_int(ev.next_attempt_at_ms > 0 ? ev.next_attempt_at_ms : now)}));
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+
+            co_return true;
+        });
+}
+
 auto billing_mapper::load_snapshot()
     -> cnetmod::task<std::expected<billing_snapshot, std::string>>
 {
     billing_snapshot snap;
 
-    const auto invs = co_await invoices_.list();
+    // Bounded active working set: only open / partially_refunded invoices.
+    cnetmod::orm::query_wrapper<billing_invoice_record> inv_q;
+    inv_q.in(&billing_invoice_record::status,
+             std::vector<std::string>{"open", "partially_refunded"})
+        .order_by_desc(&billing_invoice_record::created_at_ms)
+        .limit(10000);
+    const auto invs = co_await invoices_.list(inv_q);
     if (!invs.ok())
         co_return std::unexpected{invs.error_msg};
     snap.invoices.reserve(invs.data.size());
@@ -225,7 +427,13 @@ auto billing_mapper::load_snapshot()
         });
     }
 
-    const auto subs = co_await subscriptions_.list();
+    // Bounded active subscriptions only.
+    cnetmod::orm::query_wrapper<billing_subscription_record> sub_q;
+    sub_q.in(&billing_subscription_record::status,
+             std::vector<std::string>{"trialing", "active", "past_due"})
+        .order_by_desc(&billing_subscription_record::updated_at_ms)
+        .limit(10000);
+    const auto subs = co_await subscriptions_.list(sub_q);
     if (!subs.ok())
         co_return std::unexpected{subs.error_msg};
     snap.subscriptions.reserve(subs.data.size());
@@ -243,7 +451,12 @@ auto billing_mapper::load_snapshot()
         });
     }
 
-    const auto refs = co_await refunds_.list();
+    // Bounded pending refunds only.
+    cnetmod::orm::query_wrapper<billing_refund_record> ref_q;
+    ref_q.eq(&billing_refund_record::status, std::string{"pending"})
+        .order_by_desc(&billing_refund_record::created_at_ms)
+        .limit(10000);
+    const auto refs = co_await refunds_.list(ref_q);
     if (!refs.ok())
         co_return std::unexpected{refs.error_msg};
     snap.refunds.reserve(refs.data.size());
@@ -263,7 +476,10 @@ auto billing_mapper::load_snapshot()
         });
     }
 
-    const auto facts = co_await payment_facts_.list();
+    // Bounded recent hot L1 dedup cache (DB primary key remains authoritative for all history).
+    cnetmod::orm::query_wrapper<billing_payment_fact_record> fact_q;
+    fact_q.order_by_desc(&billing_payment_fact_record::processed_at_ms).limit(2048);
+    const auto facts = co_await payment_facts_.list(fact_q);
     if (!facts.ok())
         co_return std::unexpected{facts.error_msg};
     snap.processed_facts.reserve(facts.data.size());

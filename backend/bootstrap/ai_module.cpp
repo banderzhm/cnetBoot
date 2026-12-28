@@ -1,4 +1,4 @@
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.ai;
 
 import std;
 import cnetmod.application;

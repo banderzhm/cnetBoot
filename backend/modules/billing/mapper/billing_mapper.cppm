@@ -41,7 +41,16 @@ public:
     [[nodiscard]] auto record_payment_fact(const payment_fact& fact)
         -> cnetmod::task<std::expected<bool, std::string>>;
 
-    /// Load durable billing state from MySQL for restart hydration.
+    /// Single-connection atomic MySQL transaction committing payment fact dedup,
+    /// invoice, subscription, refund, ledger journal, tenant capsule, and outbox
+    /// together via unit_of_work + mysql_transaction_backend.
+    /// Returns true if newly committed, false if already deduplicated in DB.
+    [[nodiscard]] auto commit_settlement_tx(
+        cnetmod::application::mysql_service& mysql,
+        const settlement_commit_bundle& bundle)
+        -> cnetmod::task<std::expected<bool, std::string>>;
+
+    /// Load bounded active billing working set from MySQL for cold-start hydration.
     [[nodiscard]] auto load_snapshot()
         -> cnetmod::task<std::expected<billing_snapshot, std::string>>;
 

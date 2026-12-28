@@ -1,4 +1,4 @@
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.tenant;
 
 import std;
 import cnetmod.application;

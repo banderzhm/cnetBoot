@@ -152,9 +152,11 @@ cnetboot_module(billing
         billing/service/settlement_engine.cppm
     CNETMOD
         cnetmod::application
+        cnetmod::mysql
         cnetmod::orm
     DEPENDS
         cnetboot::framework_core
+        cnetboot::framework_infra
         cnetboot::framework_web)
 
 cnetboot_module(billing_web

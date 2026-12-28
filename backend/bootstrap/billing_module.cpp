@@ -1,4 +1,4 @@
-module cnetboot.bootstrap.modules;
+module cnetboot.bootstrap.billing;
 
 import std;
 import cnetmod.application;
@@ -155,6 +155,7 @@ auto billing_module::register_components(app::registration_context& context)
         auto mapper = r.shared<billing_mod::billing_mapper>();
         auto capsule_sync = r.shared<saas::mysql_tenant_capsule_sync>();
         auto outbox_store = r.shared<cnetboot::framework::outbox::outbox_store>();
+        auto mysql = r.shared<app::mysql_service>(primary_data_source);
         auto& rails = r.get<billing_mod::payment_rail_registry>();
         auto& capsules = r.get<saas::tenant_capsule_store>();
         auto& events = r.get<saas::event_spine>();
@@ -164,6 +165,9 @@ auto billing_module::register_components(app::registration_context& context)
         register_default_plans(*engine);
 
         engine->set_persistence_sink({
+            .commit_atomic = [mapper, mysql](const billing_mod::settlement_commit_bundle& bundle) {
+                return mapper->commit_settlement_tx(*mysql, bundle);
+            },
             .save_invoice = [mapper](const billing_mod::invoice_record& inv) {
                 return mapper->save_invoice(inv);
             },

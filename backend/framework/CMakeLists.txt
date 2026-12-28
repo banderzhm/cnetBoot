@@ -56,6 +56,7 @@ cnetboot_module(framework_infra
         saas/redis_gas_bank.cpp
         saas/mysql_saas_store.cpp
         storage/s3_object_storage.cpp
+        transaction/mysql_transaction_backend.cpp
     MODULES
         audit/audit_log.cppm
         audit/audit_record.cppm
@@ -74,6 +75,7 @@ cnetboot_module(framework_infra
         saas/hierarchy_orm_bridge.cppm
         saas/sql_debug.cppm
         storage/s3_object_storage.cppm
+        transaction/mysql_transaction_backend.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis
     DEPENDS cnetboot::framework_core)
 
