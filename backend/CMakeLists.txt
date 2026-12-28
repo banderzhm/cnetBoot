@@ -38,6 +38,7 @@ if(TARGET cnetmod::mqtt)
 endif()
 
 add_subdirectory(framework)
+add_subdirectory(platform)
 add_subdirectory(modules)
 
 add_library(cnetboot_kernel_bootstrap STATIC
@@ -54,7 +55,8 @@ target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetmod::mysql
     cnetmod::redis
     cnetmod::orm
-    cnetboot::kernel)
+    cnetboot::kernel
+    cnetboot::platform)
 
 add_library(cnetboot_tenant_bootstrap STATIC bootstrap/tenant_module.cpp)
 add_library(cnetboot::tenant_bootstrap ALIAS cnetboot_tenant_bootstrap)

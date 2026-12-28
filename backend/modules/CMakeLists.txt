@@ -84,7 +84,8 @@ cnetboot_module(ai
         cnetmod::openai
     DEPENDS
         cnetboot::framework_core
-        cnetboot::framework_infra)
+        cnetboot::framework_infra
+        cnetboot::platform)
 
 cnetboot_module(ai_web
     SOURCES
@@ -157,7 +158,8 @@ cnetboot_module(billing
     DEPENDS
         cnetboot::framework_core
         cnetboot::framework_infra
-        cnetboot::framework_web)
+        cnetboot::framework_web
+        cnetboot::platform)
 
 cnetboot_module(billing_web
     SOURCES
@@ -189,7 +191,8 @@ cnetboot_module(tenant
     DEPENDS
         cnetboot::security
         cnetboot::framework_core
-        cnetboot::framework_web)
+        cnetboot::framework_web
+        cnetboot::platform)
 
 cnetboot_module(tenant_web
     SOURCES

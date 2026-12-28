@@ -10,13 +10,7 @@ cnetboot_module(framework_core
         outbox/outbox.cpp
         feature_flags/feature_flags.cpp
         saas/tenant_capsule.cpp
-        saas/gas_meter.cpp
-        saas/access_scope.cpp
         saas/hierarchy_scope.cpp
-        saas/tenant_lifecycle.cpp
-        saas/event_spine.cpp
-        saas/async_job.cpp
-        saas/realtime_hub.cpp
         storage/object_storage.cpp
     MODULES
         db/transient_retry.cppm
@@ -30,14 +24,7 @@ cnetboot_module(framework_core
         outbox/outbox.cppm
         feature_flags/feature_flags.cppm
         saas/tenant_capsule.cppm
-        saas/gas_meter.cppm
-        saas/graceful_drain.cppm
-        saas/access_scope.cppm
         saas/hierarchy_scope.cppm
-        saas/tenant_lifecycle.cppm
-        saas/event_spine.cppm
-        saas/async_job.cppm
-        saas/realtime_hub.cppm
         storage/path_guard.cppm
         storage/object_storage.cppm
         cache/tiered_cache.cppm)
@@ -53,8 +40,6 @@ cnetboot_module(framework_infra
         mq/message_queue.cpp
         outbox/mysql_outbox_store.cpp
         scheduler/job_scheduler.cpp
-        saas/redis_gas_bank.cpp
-        saas/mysql_saas_store.cpp
         storage/s3_object_storage.cpp
         transaction/mysql_transaction_backend.cpp
     MODULES
@@ -69,11 +54,6 @@ cnetboot_module(framework_infra
         mq/message_queue.cppm
         outbox/mysql_outbox_store.cppm
         scheduler/job_scheduler.cppm
-        saas/redis_gas_bank.cppm
-        saas/saas_records.cppm
-        saas/mysql_saas_store.cppm
-        saas/hierarchy_orm_bridge.cppm
-        saas/sql_debug.cppm
         storage/s3_object_storage.cppm
         transaction/mysql_transaction_backend.cppm
     CNETMOD cnetmod::application cnetmod::mysql cnetmod::orm cnetmod::redis

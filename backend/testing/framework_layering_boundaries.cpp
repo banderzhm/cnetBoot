@@ -220,7 +220,30 @@ auto main() -> int
         return {};
     };
 
-    for (const auto& scan_dir : {root / "framework", root / "modules", root / "bootstrap"})
+    // Collect all modules owned by backend/platform so we can enforce that
+    // the technical kernel (backend/framework) never imports platform modules.
+    std::set<std::string> platform_owned_modules;
+    if (std::filesystem::exists(root / "platform"))
+    {
+        for (const auto& entry : std::filesystem::recursive_directory_iterator{root / "platform"})
+        {
+            if (!entry.is_regular_file() || entry.path().extension() != ".cppm")
+                continue;
+            std::ifstream in{entry.path()};
+            std::string line;
+            while (std::getline(in, line))
+            {
+                std::smatch m;
+                if (std::regex_search(line, m, module_decl_re))
+                {
+                    platform_owned_modules.insert(m[1].str());
+                    break;
+                }
+            }
+        }
+    }
+
+    for (const auto& scan_dir : {root / "framework", root / "platform", root / "modules", root / "bootstrap"})
     {
         if (!std::filesystem::exists(scan_dir))
             continue;
@@ -247,6 +270,7 @@ auto main() -> int
             }
 
             const auto src_ctx = extract_bounded_context(current_module);
+            const bool is_in_kernel_dir = rel.starts_with("backend/framework/");
             const bool is_framework = current_module.starts_with("cnetboot.framework.") ||
                 current_module.starts_with("cnetboot.security.");
             const bool is_domain = !src_ctx.empty() && current_module.contains(".domain.");
@@ -256,6 +280,12 @@ auto main() -> int
             for (const auto& imp : imports)
             {
                 const auto dst_ctx = extract_bounded_context(imp);
+                if (is_in_kernel_dir)
+                {
+                    expect.require(!platform_owned_modules.contains(imp),
+                        std::format("technical kernel '{}' must not import SaaS platform module '{}' ({})",
+                            current_module, imp, rel));
+                }
                 if (is_framework)
                 {
                     expect.require(dst_ctx.empty(),
