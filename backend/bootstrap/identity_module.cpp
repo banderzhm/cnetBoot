@@ -257,11 +257,22 @@ auto identity_module::compose(application::composition_context& context)
                              .get<application::options_monitor<identity_options>>(
                                  identity_section)
                              .current();
-    const auto edge = components
-                          .get<application::options_monitor<
-                              cnetboot::framework::web::edge_options>>(
-                              cnetboot::framework::web::edge_section_name)
-                          .current();
+    std::shared_ptr<const cnetboot::framework::web::edge_options> edge;
+    try
+    {
+        edge = components
+                   .get<application::options_monitor<
+                       cnetboot::framework::web::edge_options>>(
+                       cnetboot::framework::web::edge_section_name)
+                   .current();
+    }
+    catch (...)
+    {
+        edge = std::make_shared<const cnetboot::framework::web::edge_options>(
+            cnetboot::framework::web::edge_options{
+                .trusted_proxies = {"127.0.0.1"},
+            });
+    }
     auto users = components.shared<application::managed_repository<system::sys_user>>();
     auto authorization = components.shared<system::authorization_service>();
     auto sessions = components.shared<security::jwt_session_store>();
