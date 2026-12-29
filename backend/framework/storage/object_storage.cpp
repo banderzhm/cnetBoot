@@ -387,13 +387,15 @@ auto local_object_storage::complete_multipart(
     if (!dir)
         co_return std::unexpected{dir.error()};
 
-    std::ifstream meta{*dir / "meta.txt", std::ios::binary};
-    if (!meta)
-        co_return std::unexpected{error_code::request_not_found};
     std::string key;
     std::string content_type;
-    std::getline(meta, key);
-    std::getline(meta, content_type);
+    {
+        std::ifstream meta{*dir / "meta.txt", std::ios::binary};
+        if (!meta)
+            co_return std::unexpected{error_code::request_not_found};
+        std::getline(meta, key);
+        std::getline(meta, content_type);
+    }
     if (key.empty())
         co_return std::unexpected{error_code::system_internal_error};
     if (content_type.empty())
@@ -489,7 +491,7 @@ auto local_object_storage::purge_expired_multiparts(std::chrono::seconds max_age
         co_return std::size_t{0};
 
     const auto now = std::filesystem::file_time_type::clock::now();
-    std::size_t purged = 0;
+    std::vector<std::filesystem::path> expired_dirs;
 
     for (const auto& tenant_entry : std::filesystem::directory_iterator(root_dir_, ec))
     {
@@ -518,13 +520,17 @@ auto local_object_storage::purge_expired_multiparts(std::chrono::seconds max_age
 
             const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - mtime);
             if (max_age <= std::chrono::seconds{0} || age >= max_age)
-            {
-                std::error_code rm_ec;
-                std::filesystem::remove_all(upload_entry.path(), rm_ec);
-                if (!rm_ec)
-                    ++purged;
-            }
+                expired_dirs.push_back(upload_entry.path());
         }
+    }
+
+    std::size_t purged = 0;
+    for (const auto& expired : expired_dirs)
+    {
+        std::error_code rm_ec;
+        std::filesystem::remove_all(expired, rm_ec);
+        if (!rm_ec)
+            ++purged;
     }
     co_return purged;
 }
