@@ -517,7 +517,7 @@ auto local_object_storage::purge_expired_multiparts(std::chrono::seconds max_age
                 continue;
 
             const auto age = std::chrono::duration_cast<std::chrono::seconds>(now - mtime);
-            if (age >= max_age)
+            if (max_age <= std::chrono::seconds{0} || age >= max_age)
             {
                 std::error_code rm_ec;
                 std::filesystem::remove_all(upload_entry.path(), rm_ec);

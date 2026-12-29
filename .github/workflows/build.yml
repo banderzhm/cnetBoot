@@ -165,7 +165,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/health/ready
           echo
           kill -TERM "$server_pid"
-          wait "$server_pid"
+          wait "$server_pid" || [[ $? -eq 143 ]]
 
   linux-asan-ubsan:
     runs-on: ubuntu-24.04
