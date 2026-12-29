@@ -17,6 +17,9 @@ struct identity_options
 {
     cnetboot::system::login_protection_options login;
     std::int64_t principal_cache_seconds{30};
+    std::string ip_geolocation_endpoint;
+    std::string default_registration_role{"consumer"};
+    std::string guest_email_domain{"@guest.local"};
 };
 
 class identity_module final : public cnetboot_module
@@ -36,4 +39,7 @@ public:
 
 CNETMOD_JSON(cnetboot::bootstrap::identity_options,
     CNETMOD_JSON_FIELD(login),
-    CNETMOD_JSON_FIELD(principal_cache_seconds))
+    CNETMOD_JSON_FIELD(principal_cache_seconds),
+    CNETMOD_JSON_FIELD(ip_geolocation_endpoint),
+    CNETMOD_JSON_FIELD(default_registration_role),
+    CNETMOD_JSON_FIELD(guest_email_domain))

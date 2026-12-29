@@ -7,6 +7,57 @@ import cnetboot.framework.pagination;
 
 namespace cnetboot::framework::web::query {
 
+auto parameters::parse(std::string_view raw) -> std::expected<parameters, binding_error>
+{
+    parameters result;
+    while (!raw.empty())
+    {
+        const auto separator = raw.find('&');
+        const auto part = raw.substr(0, separator);
+        if (!part.empty())
+        {
+            const auto equal = part.find('=');
+            auto key = cnetmod::http::url_decode(part.substr(0, equal));
+            auto text = equal == std::string_view::npos
+                ? std::string{}
+                : cnetmod::http::url_decode(part.substr(equal + 1));
+            if (key.empty())
+                return std::unexpected{binding_error{binding_error_kind::invalid, {}}};
+            if (!result.values_.emplace(key, std::move(text)).second)
+                return std::unexpected{binding_error{binding_error_kind::duplicate, std::move(key)}};
+        }
+        if (separator == std::string_view::npos)
+            break;
+        raw.remove_prefix(separator + 1);
+    }
+    return result;
+}
+
+auto parameters::get(std::string_view key) const -> std::optional<std::string_view>
+{
+    const auto found = values_.find(std::string{key});
+    if (found == values_.end())
+        return std::nullopt;
+    return found->second;
+}
+
+auto parameters::check_keys(std::span<const std::string_view> allowed) const
+    -> std::expected<void, binding_error>
+{
+    for (const auto& [key, val] : values_)
+    {
+        (void)val;
+        if (std::ranges::find(allowed, key) == allowed.end())
+            return std::unexpected{binding_error{binding_error_kind::unknown, key}};
+    }
+    return {};
+}
+
+auto decimal(std::string_view query, std::string_view key) -> std::optional<double>
+{
+    const auto text = value(query, key);
+    return text ? detail::scalar<double>(*text) : std::nullopt;
+}
 
 auto value(std::string_view query, std::string_view key) -> std::optional<std::string>
 {

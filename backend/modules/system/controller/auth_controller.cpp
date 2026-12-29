@@ -6,6 +6,7 @@ module cnetboot.system.controller.auth_controller;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
 import cnetboot.framework.security.current_user;
@@ -34,7 +35,39 @@ constexpr std::size_t max_login_body{4096};
         co_return std::unexpected{error_code::upstream_unavailable};
 
     auto result = co_await dependencies.service->login(
-        credentials, web::client_ip(request, *dependencies.edge));
+        credentials, web::client_ip(request, *dependencies.edge),
+        std::string{request.get_header("User-Agent")});
+    if (!result)
+        co_return std::unexpected{result.error()};
+    co_return std::move(*result);
+}
+
+[[nodiscard]] auto handle_register(cnetmod::http::request_context& request,
+    const email_registration_request& credentials, const auth_route_dependencies& dependencies)
+    -> cnetmod::task<web::typed_api_result<email_registration_response>>
+{
+    if (request.body().size() > max_login_body)
+        co_return std::unexpected{error_code::request_invalid_argument};
+    if (!dependencies.service)
+        co_return std::unexpected{error_code::upstream_unavailable};
+    auto result = co_await dependencies.service->register_email(credentials);
+    if (!result)
+        co_return std::unexpected{result.error()};
+    co_return std::move(*result);
+}
+
+[[nodiscard]] auto handle_claim_guest(cnetmod::http::request_context& request,
+    const email_registration_request& credentials, const auth_route_dependencies& dependencies)
+    -> cnetmod::task<web::typed_api_result<email_registration_response>>
+{
+    if (request.body().size() > max_login_body)
+        co_return std::unexpected{error_code::request_invalid_argument};
+    if (!dependencies.service)
+        co_return std::unexpected{error_code::upstream_unavailable};
+    const auto* user = request.scope().find<cnetboot::security::current_user>();
+    if (!user)
+        co_return std::unexpected{error_code::auth_token_missing};
+    auto result = co_await dependencies.service->claim_guest(user->id, credentials);
     if (!result)
         co_return std::unexpected{result.error()};
     co_return std::move(*result);
@@ -46,6 +79,22 @@ constexpr std::size_t max_login_body{4096};
 {
     if (!dependencies.service)
         co_return std::unexpected{error_code::upstream_unavailable};
+    if (!request.body().empty())
+    {
+        if (auto body = cnetmod::json::parse<refresh_request>(request.body());
+            body && !body->refresh_token.empty())
+        {
+            const auto ip = dependencies.edge
+                ? web::client_ip(request, *dependencies.edge)
+                : std::string{};
+            auto result = co_await dependencies.service->refresh_with_token(
+                std::move(body->refresh_token), ip,
+                std::string{request.get_header("User-Agent")});
+            if (!result)
+                co_return std::unexpected{result.error()};
+            co_return std::move(*result);
+        }
+    }
     const auto* user = request.scope().find<cnetboot::security::current_user>();
     const auto* session = request.scope().find<cnetboot::security::jwt_session_id>();
     if (!user || !session)
@@ -83,6 +132,17 @@ void declare_auth_handlers(cnetmod::http::router& routes,
     auto deps = std::make_shared<auth_route_dependencies>(std::move(dependencies));
     web::api_router api{routes, deps->openapi};
 
+    api.post_json<email_registration_request>(
+        {.path = "/api/auth/register",
+         .summary = "Register a new account by email and password",
+         .operation_id = "authRegister",
+         .tag = "auth",
+         .is_anonymous = true,
+         .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login)},
+        [deps](cnetmod::http::request_context& req, const email_registration_request& body) {
+            return handle_register(req, body, *deps);
+        });
+
     api.post_json<login_request>(
         {.path = "/api/auth/login",
          .summary = "Authenticate user and issue JWT token pair",
@@ -95,11 +155,22 @@ void declare_auth_handlers(cnetmod::http::router& routes,
             return handle_login(req, body, *deps);
         });
 
+    api.post_json<email_registration_request>(
+        {.path = "/api/auth/claim-guest",
+         .summary = "Bind an email and password to an authenticated guest account",
+         .operation_id = "authClaimGuest",
+         .tag = "auth"},
+        [deps](cnetmod::http::request_context& req, const email_registration_request& body) {
+            return handle_claim_guest(req, body, *deps);
+        });
+
     api.post_json(
         {.path = "/api/auth/refresh",
          .summary = "Refresh active JWT session",
          .operation_id = "authRefresh",
-         .tag = "auth"},
+         .tag = "auth",
+         .is_anonymous = true,
+         .metadata = web::optional_identity()},
         [deps](cnetmod::http::request_context& req) { return handle_refresh(req, *deps); });
 
     api.post_json(

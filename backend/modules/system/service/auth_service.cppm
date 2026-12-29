@@ -8,8 +8,15 @@ import cnetboot.framework.security.jwt_security;
 import cnetboot.system.domain.sys_user;
 import cnetboot.system.dto.auth;
 import cnetboot.system.service.login_guard;
+import cnetboot.system.service.login_history_service;
 
 export namespace cnetboot::system {
+
+struct auth_service_options
+{
+    std::string default_registration_role{"consumer"};
+    std::string guest_email_domain{"@guest.local"};
+};
 
 /** Authentication use cases; controllers only adapt HTTP to this service. */
 class auth_service
@@ -19,13 +26,27 @@ public:
         std::shared_ptr<cnetmod::application::managed_repository<sys_user>> users,
         std::shared_ptr<cnetboot::security::jwt_session_store> sessions,
         std::shared_ptr<login_guard> guard,
-        std::string decoy_password_hash) noexcept;
+        std::string decoy_password_hash,
+        std::shared_ptr<login_history_service> login_history = {},
+        auth_service_options options = {}) noexcept;
 
-    [[nodiscard]] auto login(login_request credentials, std::string client)
+    [[nodiscard]] auto login(login_request credentials, std::string client,
+        std::string user_agent = {})
         -> cnetmod::task<std::expected<token_response,
+            cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto register_email(email_registration_request credentials)
+        -> cnetmod::task<std::expected<email_registration_response,
+            cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto claim_guest(std::int64_t user_id,
+        email_registration_request credentials)
+        -> cnetmod::task<std::expected<email_registration_response,
             cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto refresh(std::int64_t user_id, std::string username,
         std::int64_t department_id, std::string session_id)
+        -> cnetmod::task<std::expected<token_response,
+            cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto refresh_with_token(std::string refresh_token,
+        std::string client = {}, std::string user_agent = {})
         -> cnetmod::task<std::expected<token_response,
             cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto logout(std::string session_id)
@@ -43,6 +64,8 @@ private:
     std::shared_ptr<cnetboot::security::jwt_session_store> sessions_;
     std::shared_ptr<login_guard> guard_;
     std::string decoy_password_hash_;
+    std::shared_ptr<login_history_service> login_history_;
+    auth_service_options options_;
 };
 
 } // namespace cnetboot::system

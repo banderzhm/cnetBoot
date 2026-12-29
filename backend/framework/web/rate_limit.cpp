@@ -184,4 +184,59 @@ auto distributed_rate_limit_middleware(
     };
 }
 
+auto with_named_rate_limit(cnetmod::http::endpoint_metadata metadata,
+    std::string policy) -> cnetmod::http::endpoint_metadata
+{
+    metadata.add(named_rate_limited{.policy = std::move(policy)});
+    return metadata;
+}
+
+auto validate_rate_limit_rule(const rate_limit_rule& rule, std::string_view name)
+    -> std::expected<void, std::string>
+{
+    return validate_rule(rule, name);
+}
+
+auto named_rate_limit_middleware(
+    std::vector<std::string> trusted_proxies,
+    std::unordered_map<std::string, rate_limit_rule> rules,
+    std::function<void(cnetmod::http::request_context&)> on_limited)
+    -> cnetmod::http::middleware_fn
+{
+    auto limiters = std::make_shared<std::unordered_map<std::string, cnetmod::http::middleware_fn>>();
+    limiters->reserve(rules.size());
+    for (const auto& [name, rule] : rules)
+    {
+        auto handler = on_limited
+            ? [cb = on_limited](cnetmod::http::request_context& req, std::chrono::seconds) { cb(req); }
+            : std::function<void(cnetmod::http::request_context&, std::chrono::seconds)>{
+                  [](cnetmod::http::request_context& req, std::chrono::seconds)
+                  {
+                      respond_error(req,
+                          cnetboot::framework::error::error_code::request_rate_limited);
+                  }};
+        limiters->emplace(name, cnetmod::rate_limiter({
+            .rate = rule.rate_per_second,
+            .burst = rule.burst,
+            .trusted_proxies = trusted_proxies,
+            .on_limited = std::move(handler),
+        }));
+    }
+    return [limiters = std::move(limiters)](
+               cnetmod::http::request_context& request,
+               cnetmod::http::next_fn next) -> cnetmod::task<void>
+    {
+        const auto* endpoint = request.endpoint();
+        const auto* declared = endpoint == nullptr
+            ? nullptr
+            : endpoint->metadata.find<named_rate_limited>();
+        if (declared == nullptr)
+            return next();
+        const auto it = limiters->find(declared->policy);
+        if (it == limiters->end())
+            return next();
+        return it->second(request, std::move(next));
+    };
+}
+
 } // namespace cnetboot::framework::web

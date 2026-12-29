@@ -89,6 +89,27 @@ inline constexpr std::string_view edge_section_name{"edge"};
     std::shared_ptr<distributed_rate_limit_store> store)
     -> cnetmod::http::middleware_fn;
 
+/**
+ * @brief Open-ended named rate-limit metadata for downstream applications that
+ *        declare domain-specific policies beyond built-in login/ai buckets.
+ */
+struct named_rate_limited
+{
+    std::string policy;
+};
+
+[[nodiscard]] auto with_named_rate_limit(cnetmod::http::endpoint_metadata metadata,
+    std::string policy) -> cnetmod::http::endpoint_metadata;
+
+[[nodiscard]] auto validate_rate_limit_rule(const rate_limit_rule& rule,
+    std::string_view name) -> std::expected<void, std::string>;
+
+[[nodiscard]] auto named_rate_limit_middleware(
+    std::vector<std::string> trusted_proxies,
+    std::unordered_map<std::string, rate_limit_rule> rules,
+    std::function<void(cnetmod::http::request_context&)> on_limited = {})
+    -> cnetmod::http::middleware_fn;
+
 } // namespace cnetboot::framework::web
 
 CNETMOD_JSON(cnetboot::framework::web::rate_limit_rule,

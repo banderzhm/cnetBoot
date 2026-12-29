@@ -78,4 +78,35 @@ public:
     }
 };
 
+/**
+ * @brief Runs a kernel-only cnetBoot host assembled from compile-time static modules.
+ *
+ * Consumers linking only cnetboot::kernel_bootstrap can launch a full production
+ * application without pulling in any built-in SaaS business modules.
+ */
+template <typename... Modules>
+[[nodiscard]] auto run_static_application(
+    std::string configuration_file,
+    std::string_view app_name = "cnetboot") -> int
+{
+    auto builder = cnetmod::application::application_builder{std::string{app_name}}
+                       .configuration_file(std::move(configuration_file))
+                       .enable_auto_configuration();
+    static_module_catalog<Modules...>::register_into(builder);
+    auto app = builder.build();
+    if (!app)
+    {
+        std::println(std::cerr, "{}: failed to build application: {}",
+            app_name, app.error().describe());
+        return 1;
+    }
+    if (const auto started = app->run(); !started)
+    {
+        std::println(std::cerr, "{}: host exited with error: {}",
+            app_name, started.error().message());
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace cnetboot::bootstrap

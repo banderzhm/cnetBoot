@@ -9,6 +9,7 @@ import cnetmod.protocol.http;
 import cnetmod.protocol.redis;
 import cnetmod.security.jwt;
 import cnetmod.security.password;
+import cnetboot.framework.audit.record;
 import cnetboot.framework.error;
 import cnetboot.framework.security.authorization;
 import cnetboot.framework.security.current_user;
@@ -17,18 +18,25 @@ import cnetboot.framework.web.rate_limit;
 import cnetboot.framework.web.openapi;
 import cnetboot.system.controller.auth_controller;
 import cnetboot.system.controller.authorization_controller;
+import cnetboot.system.controller.role_controller;
+import cnetboot.system.controller.system_inspection_controller;
 import cnetboot.system.controller.user_controller;
 import cnetboot.system.domain.sys_dept;
+import cnetboot.system.domain.sys_login_history;
 import cnetboot.system.domain.sys_menu;
 import cnetboot.system.domain.sys_role;
 import cnetboot.system.domain.sys_role_dept;
 import cnetboot.system.domain.sys_user;
+import cnetboot.system.domain.sys_user_role;
 import cnetboot.system.mapper.menu;
 import cnetboot.system.mapper.registry;
 import cnetboot.system.mapper.role;
 import cnetboot.system.service.authorization_service;
 import cnetboot.system.service.auth_service;
 import cnetboot.system.service.login_guard;
+import cnetboot.system.service.login_history_service;
+import cnetboot.system.service.role_service;
+import cnetboot.system.service.system_inspection_service;
 import cnetboot.system.service.user_service;
 
 namespace cnetboot::bootstrap {
@@ -95,7 +103,11 @@ namespace {
                 .permissions = std::move(principal->authorization.permissions),
             };
             for (const auto& role : principal->authorization.roles)
+            {
                 current.roles.push_back(role.key);
+                if (role.key == "admin")
+                    current.entitlement_exempt = true;
+            }
             co_return security::authenticated_context{
                 .user = std::move(current),
                 .data_permission = std::move(principal->data_permission),
@@ -170,6 +182,8 @@ auto identity_module::register_components(application::registration_context& con
     application::add_repository<system::sys_role_dept>(context.components,
         primary_source());
     application::add_repository<system::sys_dept>(context.components, primary_source());
+    application::add_repository<system::sys_user_role>(context.components, primary_source());
+    application::add_repository<system::sys_login_history>(context.components, primary_source());
 
     context.components.singleton<system::role_mapper>(
         [](application::component_resolver& resolver)
@@ -251,20 +265,29 @@ auto identity_module::compose(application::composition_context& context)
     auto users = components.shared<application::managed_repository<system::sys_user>>();
     auto authorization = components.shared<system::authorization_service>();
     auto sessions = components.shared<security::jwt_session_store>();
+    auto login_history = std::make_shared<system::login_history_service>(
+        context.runtime,
+        components.shared<application::managed_repository<system::sys_login_history>>(),
+        options->ip_geolocation_endpoint);
 
     context.middleware.push_back(security::jwt_security(security::jwt_security_options{
         .settings = &context.configuration.security.jwt,
         .executor = &context.runtime.executor(),
         .sessions = sessions,
         .load_principal = principal_loader_fn{users, authorization},
+        .trusted_proxies = edge->trusted_proxies,
         .principal_cache_ttl = std::chrono::seconds{options->principal_cache_seconds},
     }));
     context.middleware.push_back(security::authorization_middleware());
 
     auto openapi = components.shared<cnetboot::framework::web::openapi_builder>();
-    auto authentication = std::make_shared<system::auth_service>(context.runtime,
-        users, sessions, components.shared<system::login_guard>(),
-        components.get<decoy_password>().encoded);
+    auto authentication = std::make_shared<system::auth_service>(
+        context.runtime, users, sessions, components.shared<system::login_guard>(),
+        components.get<decoy_password>().encoded, login_history,
+        system::auth_service_options{
+            .default_registration_role = options->default_registration_role,
+            .guest_email_domain = options->guest_email_domain,
+        });
     system::declare_auth_routes(context.routes, system::auth_route_dependencies{
         .service = std::move(authentication),
         .edge = edge,
@@ -275,6 +298,47 @@ auto identity_module::compose(application::composition_context& context)
             components.get<application::repository_factory<system::sys_user>>(),
             components.shared<system::user_service_factory>()},
         openapi);
+    auto& roles_factory = components.get<application::repository_factory<system::sys_role>>();
+    auto& user_roles_factory = components.get<application::repository_factory<system::sys_user_role>>();
+    auto& role_depts_factory = components.get<application::repository_factory<system::sys_role_dept>>();
+    system::declare_role_routes(context.routes,
+        [&roles_factory, &user_roles_factory, &role_depts_factory](
+            const cnetmod::http::request_context&)
+            -> std::expected<std::shared_ptr<system::role_service>, error_code>
+        {
+            auto r = roles_factory.make_repository();
+            auto ur = user_roles_factory.make_repository();
+            auto rd = role_depts_factory.make_repository();
+            if (!r || !ur || !rd)
+                return std::unexpected{error_code::upstream_unavailable};
+            return std::make_shared<system::role_service>(
+                std::move(*r), std::move(*ur), std::move(*rd));
+        });
+    auto& menus_factory = components.get<application::repository_factory<system::sys_menu>>();
+    auto& audit_factory =
+        components.get<application::repository_factory<cnetboot::framework::audit_log_record>>();
+    system::declare_system_inspection_routes(
+        context.routes,
+        [&menus_factory, &audit_factory](const cnetmod::http::request_context&)
+            -> std::expected<std::shared_ptr<system::system_inspection_service>, error_code>
+        {
+            auto m = menus_factory.make_repository();
+            auto a = audit_factory.make_repository();
+            if (!m || !a)
+                return std::unexpected{error_code::upstream_unavailable};
+            return std::make_shared<system::system_inspection_service>(
+                std::move(*m), std::move(*a));
+        },
+        sessions, login_history,
+        {{"application.name", context.configuration.name},
+         {"http.port", std::to_string(context.configuration.http.port)},
+         {"management.port", std::to_string(context.configuration.management.port)},
+         {"security.jwt.expires_in_seconds",
+             std::to_string(context.configuration.security.jwt.expires_in_seconds)},
+         {"security.jwt.session_idle_seconds",
+             std::to_string(context.configuration.security.jwt.session_idle_seconds)},
+         {"identity.principal_cache_seconds",
+             std::to_string(options->principal_cache_seconds)}});
     system::declare_authorization_routes(context.routes, std::move(authorization), openapi);
     return {};
 }

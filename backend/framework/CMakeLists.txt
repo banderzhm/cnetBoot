@@ -37,6 +37,7 @@ cnetboot_module(framework_infra
         config/llm_settings.cpp
         concurrency/distributed_lock.cpp
         feature_flags/mysql_feature_flag_loader.cpp
+        integration/ip_geolocation.cpp
         migration/mysql_migration_executor.cpp
         mq/message_queue.cpp
         outbox/mysql_outbox_store.cpp
@@ -52,6 +53,7 @@ cnetboot_module(framework_infra
         concurrency/distributed_lock.cppm
         db/sql_debug.cppm
         feature_flags/mysql_feature_flag_loader.cppm
+        integration/ip_geolocation.cppm
         migration/mysql_migration_executor.cppm
         mq/message_queue.cppm
         outbox/mysql_outbox_store.cppm

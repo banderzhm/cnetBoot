@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS sys_user (
     password_hash VARCHAR(255) NOT NULL,
     nick_name VARCHAR(64) NOT NULL,
     email VARCHAR(128) NOT NULL DEFAULT '',
+    email_verified TINYINT NOT NULL DEFAULT 0,
     status TINYINT NOT NULL DEFAULT 0,
     deleted TINYINT NOT NULL DEFAULT 0,
     version BIGINT NOT NULL DEFAULT 0,

@@ -34,6 +34,7 @@ struct audit_actor
     std::string request_id;  ///< X-Request-Id
     std::string method;      ///< HTTP method
     std::string path;        ///< request path
+    bool entitlement_exempt{};
 };
 
 /**

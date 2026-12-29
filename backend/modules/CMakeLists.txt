@@ -14,6 +14,8 @@ cnetboot_module(system
         system/service/role_service.cpp
         system/service/department_service.cpp
         system/service/login_guard.cpp
+        system/service/login_history_service.cpp
+        system/service/system_inspection_service.cpp
         system/service/auth_service.cpp
     MODULES
         system/domain/sys_user.cppm
@@ -23,10 +25,12 @@ cnetboot_module(system
         system/domain/sys_role_menu.cppm
         system/domain/sys_dept.cppm
         system/domain/sys_role_dept.cppm
+        system/domain/sys_login_history.cppm
         system/domain/user_record.cppm
         system/dto/auth_dto.cppm
         system/dto/user_dto.cppm
         system/dto/authorization_dto.cppm
+        system/dto/inspection_dto.cppm
         system/service/user_service.cppm
         system/service/authorization_service.cppm
         system/mapper/system_mapper_registry.cppm
@@ -37,6 +41,8 @@ cnetboot_module(system
         system/service/department_service.cppm
         system/service/service_failure.cppm
         system/service/login_guard.cppm
+        system/service/login_history_service.cppm
+        system/service/system_inspection_service.cppm
         system/service/auth_service.cppm
     CNETMOD
         cnetmod::application
@@ -44,6 +50,7 @@ cnetboot_module(system
         cnetmod::orm
     DEPENDS
         cnetboot::framework_core
+        cnetboot::framework_infra
         cnetboot::framework_web
         cnetboot::security)
 
@@ -51,16 +58,21 @@ cnetboot_module(system_web
     SOURCES
         system/controller/auth_controller.cpp
         system/controller/user_controller.cpp
+        system/controller/role_controller.cpp
+        system/controller/system_inspection_controller.cpp
         system/controller/authorization_controller.cpp
     MODULES
         system/controller/auth_controller.cppm
         system/controller/user_controller.cppm
+        system/controller/role_controller.cppm
+        system/controller/system_inspection_controller.cppm
         system/controller/authorization_controller.cppm
     CNETMOD cnetmod::http
     DEPENDS
         cnetboot::security
         cnetboot::system
         cnetboot::framework_core
+        cnetboot::framework_infra
         cnetboot::framework_web)
 
 cnetboot_module(ai
