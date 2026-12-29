@@ -26,6 +26,8 @@ function(cnetboot_application target_name)
     if(NOT _mods)
         add_executable(${target_name} ${ARG_SOURCES})
         target_link_libraries(${target_name} PRIVATE
+            cnetmod::runtime
+            cnetmod::http
             cnetboot::http_kernel
             ${ARG_EXTRA_LIBS})
         return()
@@ -39,7 +41,7 @@ function(cnetboot_application target_name)
         list(APPEND _mods tenant)
     endif()
 
-    set(_link_libs cnetboot::kernel_bootstrap)
+    set(_link_libs cnetmod::runtime cnetmod::http cnetboot::kernel_bootstrap)
     foreach(_m IN LISTS _mods)
         if(_m STREQUAL "system" OR _m STREQUAL "identity")
             list(APPEND _link_libs cnetboot::identity_bootstrap)
