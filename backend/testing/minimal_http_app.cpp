@@ -13,14 +13,18 @@ import cnetboot.framework.web.api_router;
  * `cnetboot::http_kernel` (ZERO MySQL, ZERO Redis, ZERO ORM, ZERO MQ,
  * ZERO Platform, ZERO business modules).
  */
+namespace {
+
+struct greeting_response
+{
+    std::string message;
+    std::string plan;
+};
+
+} // namespace
+
 auto main() -> int
 {
-    struct greeting_response
-    {
-        std::string message;
-        std::string plan;
-    };
-
     cnetboot::bootstrap::http_kernel_app app{{
         .title = "Minimal HTTP Service",
         .version = "1.0.0",

@@ -34,6 +34,13 @@ static_assert(boot::all_module_dependencies_satisfied_v<dummy_base_module, dummy
 static_assert(!boot::all_module_dependencies_satisfied_v<dummy_feature_module>,
     "missing compile-time dependency must be rejected");
 
+struct ping_dto
+{
+    std::string id;
+    std::string plan;
+    bool ok{true};
+};
+
 } // namespace
 
 auto main() -> int
@@ -157,13 +164,6 @@ auto main() -> int
     const double sse_mops = (static_cast<double>(sse_iters) * 1e3) / static_cast<double>(std::max<std::int64_t>(1, sse_ns));
 
     // 4. Same-process HTTP dispatch benchmark: raw cnetmod::http::router vs cnetBoot api_router + DTO + tenant lookup.
-    struct ping_dto
-    {
-        std::string id;
-        std::string plan;
-        bool ok{true};
-    };
-
     cnetmod::http::router raw_router;
     raw_router.get("/ping/:id",
         [](cnetmod::http::request_context& ctx) -> cnetmod::task<void>

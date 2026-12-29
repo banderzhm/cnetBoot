@@ -120,7 +120,6 @@ jobs:
         env:
           CNETBOOT_BUILD_TESTING: ON
           CNETBOOT_JOBS: 4
-          CNETBOOT_CXX_LAUNCHER: sccache
         run: ./script/wsl_clang_build.sh
 
       - name: Run tests (with live MySQL 8.4 + Redis 7)
@@ -246,7 +245,6 @@ jobs:
           CNETBOOT_SANITIZERS: address,undefined
           CNETBOOT_BUILD_TESTING: ON
           CNETBOOT_JOBS: 4
-          CNETBOOT_CXX_LAUNCHER: sccache
         run: ./script/wsl_clang_build.sh
 
       - name: Run tests under ASan + UBSan

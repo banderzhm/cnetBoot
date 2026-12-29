@@ -63,7 +63,9 @@ target_sources(cnetboot_kernel_bootstrap PUBLIC
     FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm)
 target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetboot::http_kernel
+    cnetmod::runtime
     cnetmod::application
+    cnetmod::http
     cnetmod::mysql
     cnetmod::redis
     cnetmod::orm
@@ -79,6 +81,10 @@ target_sources(cnetboot_tenant_bootstrap PUBLIC
     FILES bootstrap/tenant_bootstrap.cppm)
 target_link_libraries(cnetboot_tenant_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
+    cnetmod::redis
     cnetboot::platform
     cnetboot::tenant
     cnetboot::tenant_web)
@@ -92,6 +98,10 @@ target_sources(cnetboot_billing_bootstrap PUBLIC
 target_link_libraries(cnetboot_billing_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
     cnetboot::tenant_bootstrap
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
+    cnetmod::mysql
     cnetboot::billing
     cnetboot::billing_web)
 
@@ -103,6 +113,10 @@ target_sources(cnetboot_identity_bootstrap PUBLIC
     FILES bootstrap/identity_bootstrap.cppm)
 target_link_libraries(cnetboot_identity_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
+    cnetmod::redis
     cnetboot::system
     cnetboot::system_web)
 
@@ -114,6 +128,9 @@ target_sources(cnetboot_ai_bootstrap PUBLIC
     FILES bootstrap/ai_bootstrap.cppm)
 target_link_libraries(cnetboot_ai_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
     cnetmod::openai
     cnetboot::ai
     cnetboot::ai_web)
@@ -127,6 +144,9 @@ target_sources(cnetboot_chat_bootstrap PUBLIC
 target_link_libraries(cnetboot_chat_bootstrap PUBLIC
     cnetboot::kernel_bootstrap
     cnetboot::ai_bootstrap
+    cnetmod::runtime
+    cnetmod::application
+    cnetmod::http
     cnetboot::chat
     cnetboot::chat_web)
 

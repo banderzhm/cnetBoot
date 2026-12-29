@@ -26,10 +26,16 @@ using error_code = cnetboot::framework::error::error_code;
 
 constexpr int k_skipped = 77;
 
-auto env_or(const char* name, std::string fallback) -> std::string
+auto env_or(const char* primary, const char* secondary, std::string fallback) -> std::string
 {
-    const char* v = std::getenv(name);
-    return (v != nullptr && *v != '\0') ? std::string{v} : std::move(fallback);
+    if (const char* v = std::getenv(primary); v != nullptr && *v != '\0')
+        return std::string{v};
+    if (secondary != nullptr)
+    {
+        if (const char* v = std::getenv(secondary); v != nullptr && *v != '\0')
+            return std::string{v};
+    }
+    return fallback;
 }
 
 class assertions
@@ -150,11 +156,12 @@ auto count_rows(cnetmod::mysql::client& conn, std::string_view sql)
 
 auto main(int argc, char** argv) -> int
 {
-    const auto host = env_or("CNETBOOT_MYSQL_HOST", "127.0.0.1");
-    const auto port = static_cast<std::uint16_t>(std::stoi(env_or("CNETBOOT_MYSQL_PORT", "3306")));
-    const auto user = env_or("CNETBOOT_MYSQL_USER", "root");
-    const auto pass = env_or("CNETBOOT_MYSQL_PASSWORD", "cnetboot");
-    const auto db = env_or("CNETBOOT_MYSQL_DB", "cnetboot_test");
+    const auto host = env_or("CNETBOOT_MYSQL_HOST", "CNETBOOT_TEST_MYSQL_HOST", "127.0.0.1");
+    const auto port = static_cast<std::uint16_t>(
+        std::stoi(env_or("CNETBOOT_MYSQL_PORT", "CNETBOOT_TEST_MYSQL_PORT", "3306")));
+    const auto user = env_or("CNETBOOT_MYSQL_USER", "CNETBOOT_TEST_MYSQL_USER", "root");
+    const auto pass = env_or("CNETBOOT_MYSQL_PASSWORD", "CNETBOOT_TEST_MYSQL_PASSWORD", "cnetboot");
+    const auto db = env_or("CNETBOOT_MYSQL_DB", "CNETBOOT_TEST_MYSQL_DB", "cnetboot_test");
     const std::filesystem::path migrations_dir =
         argc > 1 ? std::filesystem::path{argv[1]} : std::filesystem::path{"migrations"};
 
