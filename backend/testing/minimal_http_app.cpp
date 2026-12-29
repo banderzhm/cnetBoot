@@ -13,7 +13,7 @@ import cnetboot.framework.web.api_router;
  * `cnetboot::http_kernel` (ZERO MySQL, ZERO Redis, ZERO ORM, ZERO MQ,
  * ZERO Platform, ZERO business modules).
  */
-namespace {
+namespace cnetboot_minimal_http_test {
 
 struct greeting_response
 {
@@ -21,10 +21,11 @@ struct greeting_response
     std::string plan;
 };
 
-} // namespace
+} // namespace cnetboot_minimal_http_test
 
 auto main() -> int
 {
+    using cnetboot_minimal_http_test::greeting_response;
     cnetboot::bootstrap::http_kernel_app app{{
         .title = "Minimal HTTP Service",
         .version = "1.0.0",

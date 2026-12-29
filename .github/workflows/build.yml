@@ -75,7 +75,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y wget ninja-build liburing-dev mold
           llvm_installer="$RUNNER_TEMP/llvm.sh"
-          wget -q https://apt.llvm.org/llvm.sh -O "$llvm_installer"
+          wget -q --tries=5 --waitretry=3 https://apt.llvm.org/llvm.sh -O "$llvm_installer"
           chmod +x "$llvm_installer"
           sudo "$llvm_installer" 23
           sudo apt-get install -y clang-tools-23 lld-23 libc++-23-dev libc++abi-23-dev
@@ -197,7 +197,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y wget ninja-build liburing-dev mold
           llvm_installer="$RUNNER_TEMP/llvm.sh"
-          wget -q https://apt.llvm.org/llvm.sh -O "$llvm_installer"
+          wget -q --tries=5 --waitretry=3 https://apt.llvm.org/llvm.sh -O "$llvm_installer"
           chmod +x "$llvm_installer"
           sudo "$llvm_installer" 23
           sudo apt-get install -y clang-tools-23 lld-23 libc++-23-dev libc++abi-23-dev

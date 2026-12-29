@@ -158,6 +158,8 @@ target_sources(cnetboot_bootstrap PUBLIC
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
     FILES bootstrap/modules.cppm bootstrap/application.cppm)
 target_link_libraries(cnetboot_bootstrap PUBLIC
+    cnetmod::runtime
+    cnetmod::application
     cnetboot::kernel_bootstrap
     cnetboot::tenant_bootstrap
     cnetboot::billing_bootstrap
@@ -179,7 +181,9 @@ option(CNETBOOT_BUILD_SERVER
 
 if(CNETBOOT_BUILD_SERVER)
     add_executable(cnetboot_server bootstrap/main.cpp)
-    target_link_libraries(cnetboot_server PRIVATE cnetboot::bootstrap)
+    target_link_libraries(cnetboot_server PRIVATE
+        cnetmod::runtime
+        cnetboot::bootstrap)
 
     if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
         if(APPLE)

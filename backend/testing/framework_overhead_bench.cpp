@@ -34,6 +34,10 @@ static_assert(boot::all_module_dependencies_satisfied_v<dummy_base_module, dummy
 static_assert(!boot::all_module_dependencies_satisfied_v<dummy_feature_module>,
     "missing compile-time dependency must be rejected");
 
+} // namespace
+
+namespace cnetboot_overhead_bench_test {
+
 struct ping_dto
 {
     std::string id;
@@ -41,7 +45,7 @@ struct ping_dto
     bool ok{true};
 };
 
-} // namespace
+} // namespace cnetboot_overhead_bench_test
 
 auto main() -> int
 {
@@ -184,9 +188,9 @@ auto main() -> int
             .is_anonymous = true,
         },
         [](const saas::tenant_scope& scope, const cnetmod::http::request_context& ctx)
-            -> cnetmod::task<web::typed_api_result<ping_dto>>
+            -> cnetmod::task<web::typed_api_result<cnetboot_overhead_bench_test::ping_dto>>
         {
-            co_return ping_dto{
+            co_return cnetboot_overhead_bench_test::ping_dto{
                 .id = std::string{ctx.param("id")},
                 .plan = scope.capsule().plan,
                 .ok = true,
