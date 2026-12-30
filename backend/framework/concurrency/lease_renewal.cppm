@@ -9,7 +9,7 @@ export namespace cnetboot::framework::concurrency {
 
 // Join the renewal worker before releasing the lease or destroying captures.
 template<class Work, class Renew>
-auto with_renewal(std::chrono::milliseconds ttl, Work work, Renew renew, bool& lost)
+auto with_renewal(std::chrono::milliseconds ttl, Work work, Renew renew, bool& lost, std::stop_source* cancel_work = nullptr)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     auto* io = cnetmod::io_context::current();
@@ -34,6 +34,7 @@ auto with_renewal(std::chrono::milliseconds ttl, Work work, Renew renew, bool& l
             }
         }
         catch (...) { lost = true; }
+        if (lost && cancel_work) cancel_work->request_stop();
         co_return 0;
     };
     (void)co_await cnetmod::when_all(worker(), heartbeat());

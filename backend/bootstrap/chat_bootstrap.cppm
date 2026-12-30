@@ -12,6 +12,7 @@ export namespace cnetboot::bootstrap {
 class chat_module final : public cnetboot_module
 {
 public:
+    static constexpr bool needs_business_platform = true;
     using dependencies = type_list<ai_module>;
 
     [[nodiscard]] auto name() const -> std::string_view override;

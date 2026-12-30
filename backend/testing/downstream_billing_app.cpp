@@ -13,13 +13,27 @@ import cnetboot.framework.saas.tenant_capsule;
  * dependency resolution, selective per-module bootstrap linking, and runtime
  * catalog instantiation all work end-to-end.
  */
+namespace boot = cnetboot::bootstrap;
+struct left_node;
+struct right_node { using dependencies = boot::requires_modules<left_node>; };
+struct left_node { using dependencies = boot::requires_modules<right_node>; };
+struct wrong_list { using dependencies = std::tuple<left_node>; };
+struct root_user { using dependencies = boot::requires_modules<boot::platform_module>; };
+static_assert(boot::all_module_dependencies_satisfied_v<root_user>);
+static_assert(!boot::module_dependency_declaration_valid<wrong_list>());
+static_assert(boot::has_duplicate_types_v<root_user, root_user>);
+static_assert(!boot::detail::compute_topological_order(boot::type_list<left_node, right_node>{}).acyclic);
+
 auto main() -> int
 {
     using catalog = cnetboot::bootstrap::static_module_catalog<
-        cnetboot::bootstrap::platform_module,
+        cnetboot::bootstrap::billing_module,
         cnetboot::bootstrap::tenant_module,
-        cnetboot::bootstrap::billing_module>;
+        cnetboot::bootstrap::platform_module>;
 
+    auto implicit = boot::static_module_catalog<boot::billing_module, boot::tenant_module>::build();
+    auto* root = dynamic_cast<boot::platform_module*>(implicit.front().get());
+    if (!root || root->kernel_only()) return 1;
     auto modules = catalog::build();
     if (modules.size() != 3U)
     {

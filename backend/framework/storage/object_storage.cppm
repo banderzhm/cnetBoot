@@ -37,6 +37,7 @@ class object_storage
 {
 public:
     virtual ~object_storage() = default;
+    [[nodiscard]] virtual auto durable() const noexcept -> bool { return false; }
 
     [[nodiscard]] virtual auto put(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view key, std::span<const std::byte> data,
@@ -97,7 +98,8 @@ public:
 class local_object_storage final : public object_storage
 {
 public:
-    explicit local_object_storage(std::filesystem::path root_dir);
+    explicit local_object_storage(std::filesystem::path root_dir, bool persistent = false);
+    [[nodiscard]] auto durable() const noexcept -> bool override { return persistent_; }
 
     [[nodiscard]] auto put(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view key, std::span<const std::byte> data,
@@ -167,6 +169,7 @@ private:
         -> std::expected<std::filesystem::path, cnetboot::framework::error::error_code>;
 
     std::filesystem::path root_dir_;
+    bool persistent_{};
 };
 
 } // namespace cnetboot::framework::storage

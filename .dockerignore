@@ -5,6 +5,7 @@
 backend/build*
 !script/
 !script/wsl_clang*.sh
+!script/new_module.py
 !3rdparty/
 !3rdparty/cnetmod/
 !3rdparty/cnetmod/**

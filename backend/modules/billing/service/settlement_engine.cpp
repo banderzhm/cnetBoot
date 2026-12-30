@@ -1075,7 +1075,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
     co_return settlement_outcome{.deduplicated = false, .applied = plan.applied};
 }
 
-auto billing_engine::reconcile_open_invoices() -> cnetmod::task<std::size_t>
+auto billing_engine::reconcile_open_invoices(std::stop_token stop) -> cnetmod::task<std::size_t>
 {
     std::vector<invoice_record> open_list;
     {
@@ -1088,12 +1088,14 @@ auto billing_engine::reconcile_open_invoices() -> cnetmod::task<std::size_t>
     std::size_t reconciled = 0;
     for (const auto& inv : open_list)
     {
+        if (stop.stop_requested()) break;
         const auto rail = rails_->find(inv.rail_name);
         if (!rail)
             continue;
         const auto polled = co_await rail->query_status(inv.invoice_id, inv.external_payment_id);
         if (!polled || !polled->has_value())
             continue;
+        if (stop.stop_requested()) break;
         const auto settled = co_await ingest_fact(**polled);
         if (settled && settled->applied)
             ++reconciled;

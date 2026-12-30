@@ -57,7 +57,6 @@ target_link_libraries(cnetboot_http_kernel PUBLIC
 add_library(cnetboot_kernel_bootstrap STATIC
     bootstrap/platform_module.cpp)
 add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
-include(cmake/ValidateModels.cmake)
 target_sources(cnetboot_kernel_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -156,6 +155,7 @@ set_property(CACHE CNETBOOT_SERVER_PROFILE PROPERTY STRINGS full saas kernel)
 if(NOT CNETBOOT_SERVER_PROFILE MATCHES "^(full|saas|kernel)$")
     message(FATAL_ERROR "CNETBOOT_SERVER_PROFILE must be full, saas or kernel")
 endif()
+include(cmake/ValidateModels.cmake)
 add_library(cnetboot_bootstrap STATIC
     bootstrap/application.cpp)
 add_library(cnetboot::bootstrap ALIAS cnetboot_bootstrap)
@@ -219,26 +219,20 @@ if(CNETBOOT_BUILD_SERVER)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/application.yaml)
-    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/config/application.yaml" server_config)
-    set(_deploy_modules system tenant billing ai chat)
-    if(NOT CNETBOOT_SERVER_PROFILE STREQUAL "full")
-        set(omitted_sections chat llm)
-        set(_deploy_modules system tenant billing)
-        if(CNETBOOT_SERVER_PROFILE STREQUAL "kernel")
-            list(APPEND omitted_sections edge identity storage oidc billing tenant)
-            set(_deploy_modules kernel)
-        endif()
-        # Keep the single source YAML and omit top-level blocks owned by excluded modules.
-        foreach(section IN LISTS omitted_sections)
-            string(REGEX REPLACE "\n${section}:[^\n]*\n([ \t#][^\n]*\n|\n)*" "\n" server_config "${server_config}")
-        endforeach()
-    endif()
-    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/application.yaml" CONTENT "${server_config}" @ONLY)
-    cnetboot_deploy_module_resources("${CMAKE_CURRENT_BINARY_DIR}"
-        SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}"
-        MODULES ${_deploy_modules})
+    cnetboot_configure_profile("${CMAKE_CURRENT_BINARY_DIR}" "${CNETBOOT_SERVER_PROFILE}")
 endif()
+
+# External modules live outside the built-in business catalog. Each extension
+# owns its executable, generated profile, contracts and resources.
+set(CNETBOOT_EXTENSIONS "" CACHE STRING "Semicolon-separated external CMake project directories")
+foreach(extension IN LISTS CNETBOOT_EXTENSIONS)
+    get_filename_component(extension_root "${extension}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    get_filename_component(extension_name "${extension_root}" NAME)
+    if(NOT EXISTS "${extension_root}/CMakeLists.txt" OR NOT extension_name MATCHES "^[A-Za-z0-9_-]+$")
+        message(FATAL_ERROR "Invalid cnetBoot extension directory: ${extension}")
+    endif()
+    add_subdirectory("${extension_root}" "${CMAKE_CURRENT_BINARY_DIR}/extensions/${extension_name}")
+endforeach()
 
 option(CNETBOOT_RUN_ARCHITECTURE_GATE
     "Run architecture layering gate automatically on default ALL builds"

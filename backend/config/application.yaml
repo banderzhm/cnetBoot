@@ -142,6 +142,7 @@ identity:
 storage:
   backend: local
   local_root: data/storage
+  persistent_volume: false
   s3_endpoint: ${CNETBOOT_S3_ENDPOINT:-}
   s3_region: us-east-1
   s3_bucket: ${CNETBOOT_S3_BUCKET:-}

@@ -242,7 +242,7 @@ auto tenant_module::register_components(app::registration_context& context)
             }
             logger::info{"cnetboot: object storage backend=local root={}",
                          storage->local_root};
-            return std::make_shared<st::local_object_storage>(storage->local_root);
+            return std::make_shared<st::local_object_storage>(storage->local_root, storage->persistent_volume);
         });
 
     return {};
@@ -267,11 +267,12 @@ auto tenant_module::compose(app::composition_context& context)
     (void)di.shared<saas::mysql_gas_ledger_writer>();
     (void)di.shared<saas::redis_gas_bank>();
 
+    auto storage = di.shared<cnetboot::framework::storage::object_storage>();
     if (auto wiring = di.shared<durable_wiring_state>())
     {
         wiring->durable_saas_store.store(true, std::memory_order_release);
         wiring->durable_gas_bank.store(true, std::memory_order_release);
-        wiring->durable_object_storage.store(true, std::memory_order_release);
+        wiring->durable_object_storage.store(storage && storage->durable(), std::memory_order_release);
     }
 
     auto openapi = di.shared<web::openapi_builder>();
@@ -283,7 +284,6 @@ auto tenant_module::compose(app::composition_context& context)
     auto tenant_mapper = di.shared<tenant_mod::tenant_mapper>();
     auto vault = di.shared<cnetboot::security::secret_vault>();
     auto lifecycle = di.shared<saas::tenant_lifecycle_coordinator>();
-    auto storage = di.shared<cnetboot::framework::storage::object_storage>();
     auto http = di.shared<web::outbound_http_client>();
 
     capsules_ = capsules;
@@ -475,7 +475,7 @@ void tenant_module::declare_offline_contract(const offline_contract_context& con
             tenant_mod::webhook_transport{}),
         .lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>(),
         .storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(
-            std::filesystem::temp_directory_path() / "cnetboot-offline-storage"),
+            std::filesystem::path{"cnetboot-offline-storage"}),
         .workspaces = context.workspaces,
         .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = context.openapi,

@@ -184,6 +184,8 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
     if (!input.durable_gas_bank)
         missing_durable.push_back("redis_gas_bank");
 
+    if (!input.durable_object_storage)
+        missing_durable.push_back("persistent_object_storage");
     const bool durable_ok = missing_durable.empty();
     std::string missing_list;
     for (std::size_t i = 0; i < missing_durable.size(); ++i)
@@ -196,11 +198,11 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
         .passed = durable_ok,
         .fatal = is_prod,
         .detail = durable_ok
-            ? "all core SaaS/billing/gas stores wired to MySQL/Redis"
-            : std::format("in-memory fallback active for: {}", missing_list),
+            ? "durable database, gas and object storage configured"
+            : std::format("persistence not confirmed for: {}", missing_list),
         .remediation = durable_ok
             ? ""
-            : "Wire durable adapters via tenant_module & billing_module or switch to dev_memory for local testing.",
+            : "Configure MySQL, Redis and S3 or an explicitly persistent local volume.",
     });
 
     return report;

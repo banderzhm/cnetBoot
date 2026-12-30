@@ -111,6 +111,8 @@ public:
           api_version_{std::move(api_version)}
     {}
 
+    [[nodiscard]] auto kernel_only() const noexcept -> bool { return kernel_only_; }
+
     void set_api_info(std::string title, std::string version)
     {
         api_title_ = std::move(title);
@@ -134,7 +136,6 @@ private:
     std::shared_ptr<cnetboot::framework::migration::schema_migrator> migrator_;
     std::shared_ptr<startup_migration_state> migration_state_;
     std::shared_ptr<durable_wiring_state> wiring_state_;
-    std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
     std::shared_ptr<cnetboot::framework::feature_flags::mysql_feature_flag_loader> flag_loader_;
     std::shared_ptr<cnetboot::framework::mq::message_queue> mq_;
     cnetboot::framework::config::mq_options mq_options_;
@@ -150,12 +151,32 @@ private:
 // Capture the complete application middleware chain, including extensions.
 struct stream_registry final : cnetmod::application::application_module
 {
+    using verifier = std::function<std::expected<void, std::string>(
+        const cnetmod::http::router&, const cnetboot::framework::web::openapi_builder&)>;
+    verifier verify;
     auto name() const -> std::string_view override { return "rpc_stream_registry"; }
     auto compose(cnetmod::application::composition_context& ctx) -> std::expected<void, std::string> override
     {
+        scheduler_ = ctx.components.shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
+        if (verify)
+        {
+            auto check = std::exchange(verify, {});
+            const auto spec = ctx.components.shared<cnetboot::framework::web::openapi_builder>();
+            if (!spec) return std::unexpected{"OpenAPI builder unavailable"};
+            if (auto verified = check(ctx.routes, *spec); !verified) return verified;
+        }
         cnetboot::framework::web::wire::finalize_streams(ctx.routes, ctx.middleware);
         return {};
     }
+    auto on_started(cnetmod::application::application_runtime& runtime)
+        -> cnetmod::task<std::expected<void, std::error_code>> override;
+    auto on_stopping(cnetmod::application::application_runtime&) -> cnetmod::task<void> override
+    {
+        if (scheduler_) scheduler_->stop();
+        co_return;
+    }
+private:
+    std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
 };
 
 // Keep component construction inside the native resolver, so cycles and

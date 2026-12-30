@@ -149,7 +149,7 @@ public:
 
     void register_handler(std::string event_type, outbox_handler_fn handler);
 
-    [[nodiscard]] auto poll_once(std::int64_t now_ms)
+    [[nodiscard]] auto poll_once(std::int64_t now_ms, std::stop_token stop = {})
         -> cnetmod::task<std::expected<outbox_relay_report, std::string>>;
 
 private:

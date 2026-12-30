@@ -8,7 +8,7 @@ trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/root/app/data/storage" "$stage/root/app/crash" "$stage/root/lib" "$stage/root/bin"
 cp -R "$build"/{application.yaml,migrations,cnetboot_server} "$stage/root/app/"
 mkdir "$stage/root/app/mapper"
-cp "$build"/mapper/*.xml "$stage/root/app/mapper/"
+find "$build/mapper" -maxdepth 1 -type f -name "*.xml" -exec cp {} "$stage/root/app/mapper/" \;
 cp -L "$(command -v curl)" "$stage/root/bin/curl"
 for executable in "$stage/root/app/cnetboot_server" "$stage/root/bin/curl"; do
     ldd "$executable" > "$stage/deps"

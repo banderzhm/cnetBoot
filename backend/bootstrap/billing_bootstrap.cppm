@@ -16,6 +16,7 @@ export namespace cnetboot::bootstrap {
 class billing_module final : public cnetboot_module
 {
 public:
+    static constexpr bool needs_business_platform = true;
     using dependencies = type_list<tenant_module>;
 
     [[nodiscard]] auto name() const -> std::string_view override;

@@ -279,7 +279,7 @@ auto platform_module::compose(app::composition_context& context)
     migrator_ = di.shared<migration::schema_migrator>();
     migration_state_ = di.shared<startup_migration_state>();
     wiring_state_ = di.shared<durable_wiring_state>();
-    scheduler_ = di.shared<scheduler::distributed_job_scheduler>();
+    auto scheduler_ = di.shared<scheduler::distributed_job_scheduler>();
     flag_loader_ = di.shared<flags::mysql_feature_flag_loader>();
     mq_ = di.shared<fw::mq::message_queue>();
     mq_options_ = *di.get<app::options_monitor<fw::config::mq_options>>(
@@ -291,16 +291,16 @@ auto platform_module::compose(app::composition_context& context)
                 .name = "outbox-relay",
                 .interval = std::chrono::milliseconds{2000},
                 .lock_ttl = std::chrono::milliseconds{15000},
-                .handler = [relay = outbox_relay]() -> cnetmod::task<std::expected<void, std::string>>
+                .run_immediately = true,
+                .guarded_handler = [relay = outbox_relay](scheduler::job_context job) -> cnetmod::task<std::expected<void, std::string>>
                 {
                     const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::system_clock::now().time_since_epoch()).count();
-                    const auto rep = co_await relay->poll_once(now_ms);
+                    const auto rep = co_await relay->poll_once(now_ms, job.cancellation);
                     if (!rep)
                         co_return std::unexpected{rep.error()};
                     co_return {};
                 },
-                .run_immediately = true,
             });
             !reg)
         {
@@ -413,9 +413,11 @@ auto platform_module::compose(app::composition_context& context)
                     body += std::format("cnetboot_job_runs_total{{name=\"{}\"}} {}\n"
                         "cnetboot_job_failures_total{{name=\"{}\"}} {}\n"
                         "cnetboot_job_lock_skips_total{{name=\"{}\"}} {}\n"
+                        "cnetboot_job_lease_losses_total{{name=\"{}\"}} {}\n"
+                        "cnetboot_job_stalled{{name=\"{}\"}} {}\n"
                         "cnetboot_job_last_duration_ms{{name=\"{}\"}} {}\n",
                         job.name, job.runs, job.name, job.failures, job.name, job.skipped_locked,
-                        job.name, job.last_duration_ms);
+                        job.name, job.lease_losses, job.name, int(job.stalled), job.name, job.last_duration_ms);
             if (queue)
             {
                 auto report = co_await queue->backlog(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -702,7 +704,14 @@ auto platform_module::on_started(app::application_runtime& runtime)
         }
     }
 
-    // 5. Start unified distributed periodic job scheduler for ALL registered jobs
+    co_return std::expected<void, std::error_code>{};
+}
+
+// Start periodic work only after all business modules have hydrated their state.
+auto stream_registry::on_started(app::application_runtime& runtime)
+    -> cnetmod::task<std::expected<void, std::error_code>>
+{
+    // Start unified distributed periodic job scheduler for ALL registered jobs
     // (outbox-relay, billing-maintenance, multipart-gc, and any third-party jobs).
     if (scheduler_)
     {
@@ -716,7 +725,7 @@ auto platform_module::on_started(app::application_runtime& runtime)
             [&exec](std::chrono::milliseconds delay, cnetmod::cancel_token& token)
                 -> cnetmod::task<bool>
             {
-                co_return co_await exec.sleep(delay, token);
+                co_return (co_await exec.sleep(delay, token)).has_value();
             });
         if (!started)
         {

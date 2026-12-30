@@ -24,6 +24,11 @@ with tempfile.TemporaryDirectory() as temp:
     run("doctor", "--config", str(config), "--json", success=False)
     template = Path(sys.argv[2]).read_text(encoding="utf8").replace(
         '- "*"', '- "https://example.org"')
+    if "persistent_volume: false" in template:
+        config.write_text(template, encoding="utf8")
+        assert "unconfirmed" in run("doctor", "--config", str(config), "--profile",
+                                    "prod_durable", "--json", success=False)
+        template = template.replace("persistent_volume: false", "persistent_volume: true")
     for service in ("", "mysql", "redis"):
         yaml = template
         if service:

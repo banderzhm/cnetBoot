@@ -78,6 +78,21 @@ groups:
         annotations:
           summary: "cnetBoot BillingUnresolved threshold exceeded"
 
+      - alert: CnetBootJobStalled
+        expr: cnetboot_job_stalled == 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled job {{ $labels.name }} has stopped making progress"
+
+      - alert: CnetBootJobLeaseLost
+        expr: increase(cnetboot_job_lease_losses_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled job {{ $labels.name }} lost its lease"
+
       - alert: CnetBootJobFailures
         expr: increase(cnetboot_job_failures_total[5m]) > 0
         for: 30s

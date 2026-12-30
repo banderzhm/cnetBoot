@@ -170,7 +170,7 @@ void outbox_relay::register_handler(std::string event_type, outbox_handler_fn ha
     handlers_[std::move(event_type)] = std::move(handler);
 }
 
-auto outbox_relay::poll_once(std::int64_t now_ms)
+auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
     -> cnetmod::task<std::expected<outbox_relay_report, std::string>>
 {
     if (!store_)
@@ -189,10 +189,12 @@ auto outbox_relay::poll_once(std::int64_t now_ms)
     };
     for (auto& ev : *fetched)
     {
+        if (stop.stop_requested()) co_return std::unexpected{"relay cancelled"};
         const auto now = clock_ms();
         auto acquired = co_await store_->claim(ev, now, now + options_.lease_ttl.count());
         if (!acquired) co_return std::unexpected{acquired.error()};
         if (!*acquired) continue;
+        if (stop.stop_requested()) co_return std::unexpected{"relay cancelled"};
         ++ev.lease_version;
         ev.status = outbox_status::processing;
         ev.next_attempt_at_ms = now + options_.lease_ttl.count();

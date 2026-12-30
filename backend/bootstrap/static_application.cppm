@@ -9,9 +9,65 @@ export module cnetboot.bootstrap.static_application;
 
 import std;
 import cnetmod.application;
+import cnetboot.framework.web.api_router;
+import cnetboot.framework.web.openapi;
 import cnetboot.bootstrap.kernel;
 
 export namespace cnetboot::bootstrap {
+
+// One binding declaration for both live DI services and offline DTO metadata.
+template<class Service>
+class service_routes
+{
+    cnetboot::framework::web::api_router api_;
+    std::shared_ptr<Service> service_;
+public:
+    service_routes(cnetboot::framework::web::api_router api, std::shared_ptr<Service> service)
+        : api_{std::move(api)}, service_{std::move(service)} {}
+
+    template<class Result, class Argument>
+    void post(cnetboot::framework::web::api_route_spec spec, Result (Service::*method)(Argument))
+    {
+        using Request = std::remove_cvref_t<Argument>;
+        if (!method) throw std::invalid_argument("Missing service method");
+        api_.template post_json<Request>(std::move(spec),
+            [service = service_, method](const Request& request) -> Result {
+                if (!service) throw std::logic_error("Cannot invoke an offline service");
+                return std::invoke(method, *service, request);
+            });
+    }
+};
+
+template<class Derived, class Service, class... Dependencies>
+class service_module : public cnetboot_module
+{
+public:
+    auto name() const -> std::string_view override { return Derived::module_name; }
+
+    auto register_components(cnetmod::application::registration_context& ctx)
+        -> std::expected<void, std::string> override
+    {
+        default_service<Service, Dependencies...>(ctx.components);
+        return {};
+    }
+
+    auto compose(cnetmod::application::composition_context& ctx)
+        -> std::expected<void, std::string> override
+    {
+        auto instance = ctx.components.shared<Service>();
+        if (!instance) return std::unexpected{std::format("Missing service in {}", name())};
+        service_routes<Service> routes{{ctx.routes,
+            ctx.components.shared<cnetboot::framework::web::openapi_builder>()}, std::move(instance)};
+        Derived::bind(routes);
+        return {};
+    }
+
+    void declare_offline_contract(const offline_contract_context& ctx) const override
+    {
+        service_routes<Service> routes{{ctx.routes, ctx.openapi}, {}};
+        Derived::bind(routes);
+    }
+};
 
 template <typename... Ts>
 struct type_list {};
@@ -152,7 +208,8 @@ consteval auto compute_topological_order(type_list<EffectiveModules...>) noexcep
             (([&]
             {
                 using ModJ = std::tuple_element_t<Js, std::tuple<EffectiveModules...>>;
-                if constexpr (module_depends_on<ModI, ModJ>())
+                if constexpr (module_depends_on<ModI, ModJ>() ||
+                    (std::same_as<ModJ, platform_module> && !std::same_as<ModI, platform_module>))
                 {
                     dep[I][Js] = true;
                     ++in_degree[I];
@@ -197,6 +254,13 @@ consteval auto compute_topological_order(type_list<EffectiveModules...>) noexcep
     return result;
 }
 
+template<class T>
+consteval auto needs_business_platform() -> bool
+{
+    if constexpr (requires { T::needs_business_platform; }) return T::needs_business_platform;
+    return false;
+}
+
 template <typename Target, bool AutoInjectedPlatform>
 auto make_module_instance() -> std::shared_ptr<cnetboot_module>
 {
@@ -213,7 +277,6 @@ auto build_ordered_catalog(
     std::index_sequence<OrderIdx...>) -> std::vector<std::shared_ptr<cnetboot_module>>
 {
     constexpr std::size_t N = sizeof...(EffectiveModules);
-    using Tuple = std::tuple<EffectiveModules...>;
     using FactoryFn = std::shared_ptr<cnetboot_module>(*)();
     constexpr std::array<FactoryFn, N> factories = {
         &make_module_instance<EffectiveModules, AutoInjectedPlatform>...
@@ -241,7 +304,8 @@ template <typename... Modules>
 class static_module_catalog
 {
     using effective_list = effective_module_list_t<Modules...>;
-    static constexpr bool auto_injected_platform = !contains_type_v<platform_module, Modules...>;
+    static constexpr bool auto_injected_platform = !contains_type_v<platform_module, Modules...> &&
+        !(detail::needs_business_platform<Modules>() || ...);
     static constexpr auto topo_result = detail::compute_topological_order(effective_list{});
 
     static_assert((std::derived_from<Modules, cnetboot_module> && ...),

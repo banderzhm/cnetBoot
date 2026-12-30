@@ -21,6 +21,7 @@ struct storage_options
 {
     std::string backend{"local"}; ///< "local" or "s3"
     std::string local_root{"data/storage"};
+    bool persistent_volume{false};
     std::string s3_endpoint;
     std::string s3_region{"us-east-1"};
     std::string s3_bucket;
@@ -218,6 +219,7 @@ struct mq_options
 CNETMOD_JSON(cnetboot::framework::config::storage_options,
     CNETMOD_JSON_FIELD(backend),
     CNETMOD_JSON_FIELD(local_root),
+    CNETMOD_JSON_FIELD(persistent_volume),
     CNETMOD_JSON_FIELD(s3_endpoint),
     CNETMOD_JSON_FIELD(s3_region),
     CNETMOD_JSON_FIELD(s3_bucket),

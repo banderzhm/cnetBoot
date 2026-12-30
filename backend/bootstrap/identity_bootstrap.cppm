@@ -25,6 +25,7 @@ struct identity_options
 class identity_module final : public cnetboot_module
 {
 public:
+    static constexpr bool needs_business_platform = true;
     [[nodiscard]] auto name() const -> std::string_view override;
     void configure_options(cnetmod::application::options_registry& options) override;
     [[nodiscard]] auto register_components(

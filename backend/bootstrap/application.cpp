@@ -6,6 +6,7 @@ import cnetmod.core.log;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.bootstrap.modules;
+import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.tenant_capsule;
@@ -93,11 +94,25 @@ struct offline_contract_bundle
     {
         for (auto& mod : options.extra_modules())
         {
-            if (mod)
-                catalog.push_back(std::move(mod));
+            catalog.push_back(std::move(mod));
         }
     }
     return catalog;
+}
+
+[[nodiscard]] auto validate_catalog(const std::vector<std::shared_ptr<cnetboot_module>>& catalog)
+    -> bool
+{
+    std::set<std::string> names{"rpc_stream_registry"};
+    for (const auto& mod : catalog)
+    {
+        if (!mod || mod->name().empty() || !names.emplace(mod->name()).second)
+        {
+            std::println(std::cerr, "Null, unnamed or duplicate module: {}", mod ? mod->name() : "<null>");
+            return false;
+        }
+    }
+    return true;
 }
 
 [[nodiscard]] auto build_offline_contract_bundle(
@@ -173,11 +188,27 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
     auto builder = app::application_builder{options.app_name}
                        .configuration_file(configuration_file)
                        .enable_auto_configuration();
-    register_modules(builder, build_full_catalog(options), false);
+    auto catalog = build_full_catalog(options);
+    if (!validate_catalog(catalog)) return 1;
+    register_modules(builder, catalog, false);
     if (options.register_native_modules)
         options.register_native_modules(builder);
 
-    builder.add_module(std::make_shared<stream_registry>());
+    auto finalizer = std::make_shared<stream_registry>();
+    finalizer->verify = [catalog = std::move(catalog), options](
+        const cnetmod::http::router& routes, const web::openapi_builder& live)
+        -> std::expected<void, std::string>
+    {
+        const auto offline = build_offline_contract_bundle(catalog, options);
+        if (web::wire::export_proto(routes) != web::wire::export_proto(offline.routes))
+            return std::unexpected{"Live RPC methods differ from the offline Protobuf contract"};
+        const auto expected = cnetmod::json::write_document(offline.openapi->build_document());
+        const auto actual = cnetmod::json::write_document(live.build_document());
+        if (!expected || !actual || *expected != *actual)
+            return std::unexpected{"Live OpenAPI schema differs from the offline contract"};
+        return {};
+    };
+    builder.add_module(std::move(finalizer));
     auto host = builder.build();
     if (!host)
     {
@@ -227,6 +258,7 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
 auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> int
 {
     const auto catalog = build_full_catalog(options);
+    if (!validate_catalog(catalog)) return 1;
 
     // 1. Load YAML via cnetmod's real configuration loader (with env expansion)
     //    and execute every module's strong-typed configure_options() validators.
@@ -236,6 +268,9 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
     std::string config_validation_error;
     bool mysql_enabled = false;
     bool redis_enabled = false;
+    bool storage_enabled = false;
+    const auto* root = dynamic_cast<platform_module*>(catalog.front().get());
+    const bool kernel = root && root->kernel_only();
 
     if (const auto* env_profile = std::getenv("CNETBOOT_PROFILE");
         env_profile != nullptr && *env_profile != '\0')
@@ -281,6 +316,12 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
             }
             else if (const auto platform = options.current<platform_options>("platform"))
             {
+                if (!kernel)
+                {
+                    using namespace cnetboot::framework::config;
+                    if (auto opts = options.current<storage_options>(storage_section_name))
+                        storage_enabled = opts->backend == "s3" || (opts->backend == "local" && opts->persistent_volume);
+                }
                 const auto* env = std::getenv("CNETBOOT_PROFILE");
                 if ((!env || !*env) &&
                     !platform->runtime_profile.empty())
@@ -309,21 +350,24 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
         .durable_saas_store = mysql_enabled,
         .durable_billing_store = mysql_enabled,
         .durable_gas_bank = redis_enabled,
-        .durable_object_storage = false,
+        .durable_object_storage = storage_enabled,
         .routes = &bundle.routes,
     });
 
+    if (kernel)
+        std::erase_if(report.items, [](const auto& item) { return item.name == "durable_persistence_contract"; });
     for (auto& check : report.items)
     {
         if (check.name != "durable_persistence_contract")
             continue;
         check.detail = std::format(
-            "Offline configuration only: primary MySQL {}, primary Redis {}. "
+            "Offline configuration only: primary MySQL {}, primary Redis {}, object storage {}. "
             "Runtime wiring, storage and connectivity not checked.",
             mysql_enabled ? "enabled" : "missing or disabled",
-            redis_enabled ? "enabled" : "missing or disabled");
+            redis_enabled ? "enabled" : "missing or disabled",
+            storage_enabled ? "persistent" : "unconfirmed");
         if (!check.passed)
-            check.remediation = "Enable primary MySQL and Redis, then verify /health/ready at runtime.";
+            check.remediation = "Configure MySQL, Redis and S3 or storage.persistent_volume, then verify /health/ready at runtime.";
     }
 
     if (!config_validation_error.empty())
@@ -369,8 +413,10 @@ auto run_export_artifacts(const cli_invocation& cli,
     }
 
     const auto catalog = build_full_catalog(options);
+    if (!validate_catalog(catalog)) return 1;
     const auto bundle = build_offline_contract_bundle(catalog, options);
-    const auto openapi_json = cnetmod::json::write_document(bundle.openapi->build_document()).value_or("{}");
+    const auto openapi_json = cnetmod::json::write_document(bundle.openapi->build_document());
+    if (!openapi_json) return 1;
     const auto ts_sdk = web::emit_typescript_sdk(*bundle.openapi);
     const auto catalog_perms = cnetboot::security::extract_permission_catalog(bundle.routes);
     const auto rbac_sql = cnetboot::security::render_permission_seed_sql(catalog_perms);
@@ -385,12 +431,14 @@ auto run_export_artifacts(const cli_invocation& cli,
             return false;
         }
         out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.close();
+        if (!out) return false;
         std::println("  exported {} ({} bytes)", target.string(), content.size());
         return static_cast<bool>(out);
     };
 
     std::println("cnetBoot offline contract export -> {}", out_dir.string());
-    if (!write_text("openapi.json", openapi_json) ||
+    if (!write_text("openapi.json", *openapi_json) ||
         !write_text("client.ts", ts_sdk) ||
         !write_text("rbac_seed.sql", rbac_sql) ||
         !write_text("cnetboot.proto", web::wire::export_proto(bundle.routes)))

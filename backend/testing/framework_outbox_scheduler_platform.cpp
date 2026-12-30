@@ -21,6 +21,22 @@ namespace ten = cnetboot::framework::tenant;
 namespace ff = cnetboot::framework::feature_flags;
 namespace health = cnetboot::framework::health;
 
+class faulty_locks final : public conc::lock_store
+{
+public:
+    bool unavailable{};
+    auto try_acquire(std::string_view, std::string_view, std::chrono::milliseconds)
+        -> cnetmod::task<std::expected<bool, std::string>> override
+    {
+        if (unavailable) co_return std::unexpected{"offline"};
+        co_return true;
+    }
+    auto extend(std::string_view, std::string_view, std::chrono::milliseconds)
+        -> cnetmod::task<std::expected<bool, std::string>> override { co_return false; }
+    auto release(std::string_view, std::string_view)
+        -> cnetmod::task<std::expected<bool, std::string>> override { co_return false; }
+};
+
 class mock_tx_backend final : public tx::transaction_backend
 {
 public:
@@ -203,6 +219,22 @@ auto main() -> int
             };
             auto [ran, skipped] = co_await cnetmod::when_all(owner(), contender());
             check(ran && skipped && invoked == 1, "renew job lock past original TTL");
+            auto faulty = std::make_shared<faulty_locks>();
+            sched::distributed_job_scheduler guarded{std::make_shared<conc::distributed_lock_manager>(faulty)};
+            bool wrote = false;
+            check(guarded.register_job({.name = "checkpoint", .lock_ttl = 90ms,
+                .guarded_handler = [&](sched::job_context job) -> cnetmod::task<std::expected<void, std::string>> {
+                    check(!job.owner.empty(), "lease identity supplied");
+                    co_await cnetmod::async_sleep(*loop, 160ms);
+                    if (!job.cancelled()) wrote = true;
+                    co_return {};
+                }}).has_value(), "register guarded handler");
+            const auto failed = co_await guarded.run_once("checkpoint");
+            check(failed && *failed == sched::job_run_outcome::failed && !wrote &&
+                guarded.stats().front().lease_losses == 1, "lost lease cancels before write");
+            faulty->unavailable = true;
+            const auto offline = co_await guarded.run_once("checkpoint");
+            check(!offline && guarded.stats().front().failures == 2, "acquisition errors counted");
             auto queue = std::make_shared<ob::in_memory_outbox_store>();
             ob::outbox_relay a{queue, {.lease_ttl = 240ms}}, b{queue};
             auto id = co_await queue->append({.event_type = "test"});
@@ -245,6 +277,7 @@ auto main() -> int
                 std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)> fn)
                 -> std::expected<void, std::error_code>
             {
+                check(!auto_sched->stats().empty(), "spawner may inspect scheduler");
                 tasks.push_back(std::move(fn));
                 return {};
             },
@@ -263,6 +296,27 @@ auto main() -> int
         (void)cnetmod::sync_wait(tasks.front()(tok));
         check(auto_runs == 2, "auto-scheduled job executed immediately and on interval tick");
         check(!auto_sched->has_stalled_jobs(), "active job is not reported as stalled");
+        auto_sched->stop();
+        check(!auto_sched->is_started() && !auto_sched->stats().front().scheduled, "stop releases host hooks");
+        auto partial = std::make_shared<sched::distributed_job_scheduler>(locks);
+        for (const auto name : {"first", "second"})
+            check(partial->register_job({.name = name,
+                .handler = [&]() -> cnetmod::task<std::expected<void, std::string>> {
+                    ++auto_runs;
+                    co_return {};
+                }, .run_immediately = true}).has_value(), "register before partial failure");
+        auto started_partial = partial->start_all(
+            [&](std::string, auto fn) -> std::expected<void, std::error_code> {
+                if (tasks.size() > 1) return std::unexpected{std::make_error_code(std::errc::io_error)};
+                tasks.push_back(std::move(fn));
+                return {};
+            }, [](std::chrono::milliseconds, cnetmod::cancel_token&) -> cnetmod::task<bool> {
+                co_return false;
+            });
+        check(!started_partial && !partial->is_started(), "failed spawn rolls back scheduler");
+        cnetmod::cancel_token other;
+        if (tasks.size() == 2) (void)cnetmod::sync_wait(tasks.back()(other));
+        check(auto_runs == 2, "abandoned generation cannot execute");
     }
 
     // 4. Tenant middleware + scoped cache key.

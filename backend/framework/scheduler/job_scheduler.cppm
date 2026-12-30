@@ -1,6 +1,6 @@
 /**
  * @brief Distributed periodic job scheduler guarded by distributed locks so
- *        multi-instance deployments never double-execute scheduled work.
+ *        guarded handlers can stop at checkpoints when ownership changes.
  */
 export module cnetboot.framework.scheduler.job_scheduler;
 
@@ -21,6 +21,13 @@ using job_spawn_fn = std::function<std::expected<void, std::error_code>(
     std::string,
     std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)>)>;
 
+struct job_context
+{
+    std::string_view owner;
+    std::stop_token cancellation;
+    [[nodiscard]] auto cancelled() const noexcept -> bool { return cancellation.stop_requested(); }
+};
+
 struct scheduled_job_definition
 {
     std::string name;
@@ -29,6 +36,8 @@ struct scheduled_job_definition
     job_handler_fn handler;
     /// If true, run once immediately on scheduler start before waiting the first interval.
     bool run_immediately{false};
+    bool local_only{false};
+    std::function<cnetmod::task<std::expected<void, std::string>>(job_context)> guarded_handler;
 };
 
 struct job_execution_stats
@@ -36,6 +45,7 @@ struct job_execution_stats
     std::string name;
     std::uint64_t runs{0};
     std::uint64_t failures{0};
+    std::uint64_t lease_losses{0};
     std::uint64_t skipped_locked{0};
     std::int64_t last_duration_ms{0};
     std::string last_error;
@@ -71,6 +81,8 @@ public:
     [[nodiscard]] auto start_all(job_spawn_fn spawner, job_sleep_fn sleeper)
         -> std::expected<std::size_t, std::error_code>;
 
+    // Invalidate this generation before host-owned workers are cancelled.
+    void stop() noexcept;
     [[nodiscard]] auto is_started() const noexcept -> bool;
 
     /// Returns true if any registered job is overdue (never executed or
@@ -81,6 +93,8 @@ public:
     [[nodiscard]] auto stats() const -> std::vector<job_execution_stats>;
 
 private:
+    [[nodiscard]] auto execute(std::string job_name, std::stop_token shutdown)
+        -> cnetmod::task<std::expected<job_run_outcome, std::string>>;
     struct job_entry
     {
         scheduled_job_definition def;
@@ -89,7 +103,7 @@ private:
         std::optional<std::chrono::steady_clock::time_point> last_attempt_at;
     };
 
-    [[nodiscard]] auto spawn_job_loop_locked(const std::shared_ptr<job_entry>& entry)
+    [[nodiscard]] auto spawn_job_loop(std::unique_lock<std::mutex>& guard, const std::shared_ptr<job_entry>& entry)
         -> std::expected<void, std::error_code>;
 
     [[nodiscard]] static auto is_entry_stalled(
@@ -100,6 +114,8 @@ private:
     std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::shared_ptr<job_entry>> jobs_;
+    std::shared_ptr<std::atomic<bool>> generation_;
+    bool starting_{false};
     bool started_{false};
     job_spawn_fn spawner_;
     job_sleep_fn sleeper_;

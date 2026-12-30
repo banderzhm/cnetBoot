@@ -288,7 +288,7 @@ public:
             cnetboot::framework::error::error_code>>;
 
     /// Active pull reconciler: queries open invoices on their rails and settles confirmed facts.
-    [[nodiscard]] auto reconcile_open_invoices() -> cnetmod::task<std::size_t>;
+    [[nodiscard]] auto reconcile_open_invoices(std::stop_token stop = {}) -> cnetmod::task<std::size_t>;
 
     [[nodiscard]] auto find_invoice(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view invoice_id) const

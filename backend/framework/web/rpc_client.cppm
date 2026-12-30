@@ -44,9 +44,9 @@ class client
         Operation run) -> cnetmod::task<std::expected<Result, grpc::status>>
     {
         attempt_token attempt{parent};
-        std::expected<Result, grpc::status> result;
+        std::optional<std::expected<Result, grpc::status>> result;
         auto operation = [&]() -> cnetmod::task<std::expected<int, std::error_code>> {
-            result = co_await run(attempt.child);
+            result.emplace(co_await run(attempt.child));
             co_return 0;
         };
         auto completed = co_await cnetmod::with_deadline(loop_, cnetmod::deadline::at(until),
@@ -55,9 +55,9 @@ class client
             co_return std::unexpected(grpc::make_status(
                 parent->reason() == cnetmod::cancellation_reason::deadline_exceeded
                     ? grpc::status_code::deadline_exceeded : grpc::status_code::cancelled, "Parent cancelled"));
-        if (!completed || std::chrono::steady_clock::now() >= until)
+        if (!completed || !result || std::chrono::steady_clock::now() >= until)
             co_return std::unexpected(grpc::make_status(grpc::status_code::deadline_exceeded, "RPC timeout"));
-        co_return std::move(result);
+        co_return std::move(*result);
     }
 
     struct host
@@ -234,11 +234,11 @@ public:
             call.timeout = std::chrono::ceil<std::chrono::milliseconds>(until - clock::now());
             ++target->active;
             using outcome = std::expected<grpc::unary_response, grpc::status>;
-            outcome result;
+            std::optional<outcome> response;
             try
             {
-                result = co_await bounded<grpc::unary_response>(until, opts.parent.cancellation,
-                    [&](cnetmod::cancel_token& child) { return connection->unary(call, child); });
+                response.emplace(co_await bounded<grpc::unary_response>(until, opts.parent.cancellation,
+                    [&](cnetmod::cancel_token& child) { return connection->unary(call, child); }));
             }
             catch (...)
             {
@@ -247,6 +247,7 @@ public:
                 throw;
             }
             --target->active;
+            auto& result = *response;
             if (result)
             {
                 target->breaker.record_success();

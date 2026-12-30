@@ -51,6 +51,7 @@ struct s3_storage_config
 class s3_object_storage final : public object_storage
 {
 public:
+    [[nodiscard]] auto durable() const noexcept -> bool override { return true; }
     s3_object_storage(s3_storage_config config, s3_http_transport transport);
 
     [[nodiscard]] auto put(const cnetboot::framework::saas::tenant_scope& scope,

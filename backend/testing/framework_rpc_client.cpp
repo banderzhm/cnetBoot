@@ -1,6 +1,7 @@
 import std;
 #ifdef TEST_RPC
 import cnetmod.io;
+import cnetmod.core.net_init;
 import cnetmod.coro;
 import cnetmod.protocol.grpc;
 import cnetboot.framework.web.rpc_client;
@@ -14,6 +15,7 @@ int main(int argc, char** argv)
     namespace rpc = cnetboot::framework::web::rpc;
     using response = cnetboot::ai::dto::llm_catalog_response;
     using enum cnetmod::grpc::status_code;
+    cnetmod::net_init network;
     auto io = cnetmod::make_io_context();
     rpc::client client{*io, "cnetboot.v1.AiService", {}};
     int rc = 1;
@@ -49,7 +51,12 @@ int main(int argc, char** argv)
                     else
                     {
                         auto result = co_await client.invoke<response>("ListLlmProviders", empty{}, opts);
-                        if (result || result.error().code != deadline_exceeded) co_return 9;
+                        if (result || result.error().code != deadline_exceeded)
+                        {
+                            std::println(std::cerr, "Unexpected unary result in mode {}: {}", mode,
+                                result ? "success" : result.error().message);
+                            co_return 9;
+                        }
                     }
                     auto elapsed = std::chrono::steady_clock::now() - start;
                     if (parent.is_cancelled() || elapsed < std::chrono::milliseconds(70) ||

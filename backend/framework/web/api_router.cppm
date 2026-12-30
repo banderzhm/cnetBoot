@@ -107,6 +107,31 @@ struct api_route_spec
 
 class api_router
 {
+    template<class RespT, class Reply>
+    static auto render_cached(std::string_view data, bool binary) -> std::optional<std::string>
+    {
+        if constexpr (std::is_void_v<RespT>) return binary ? std::string{} : std::string{R"({"success":true})"};
+        else if constexpr (std::same_as<RespT, cnetmod::json::document>)
+        {
+            if (binary) return wire::message<Reply>{}.serialize({std::string{data}});
+            auto obj = wire::message<Reply>{}.parse(data);
+            if (obj) return obj->json;
+        }
+        else if (binary)
+        {
+            auto obj = decode_request_body<RespT>(data);
+            if (!obj) return std::nullopt;
+            if constexpr (detail::is_vector_v<RespT>) return wire::message<Reply>{}.serialize({std::move(*obj)});
+            else return wire::message<Reply>{}.serialize(*obj);
+        }
+        else if (auto obj = wire::message<Reply>{}.parse(data))
+        {
+            if constexpr (detail::is_vector_v<RespT>) return encode_typed_json(obj->items).value();
+            else return encode_typed_json(*obj).value();
+        }
+        return std::nullopt;
+    }
+
 public:
     api_router(cnetmod::http::router& routes,
         std::shared_ptr<openapi_builder> openapi = {},
@@ -406,28 +431,7 @@ private:
                         return wire::message<BodyDto>{}.serialize(*dto);
                     }
                 };
-                binding.render = [](std::string_view data, bool binary) -> std::optional<std::string> {
-                    if constexpr (std::is_void_v<RespT>) return binary ? std::string{} : std::string{R"({"success":true})"};
-                    else if constexpr (std::same_as<RespT, cnetmod::json::document>)
-                    {
-                        if (binary) return wire::message<Reply>{}.serialize({std::string{data}});
-                        auto obj = wire::message<Reply>{}.parse(data);
-                        if (obj) return obj->json;
-                    }
-                    else if (binary)
-                    {
-                        auto obj = decode_request_body<RespT>(data);
-                        if (!obj) return std::nullopt;
-                        if constexpr (detail::is_vector_v<RespT>) return wire::message<Reply>{}.serialize({std::move(*obj)});
-                        else return wire::message<Reply>{}.serialize(*obj);
-                    }
-                    else if (auto obj = wire::message<Reply>{}.parse(data))
-                    {
-                        if constexpr (detail::is_vector_v<RespT>) return encode_typed_json(obj->items).value();
-                        else return encode_typed_json(*obj).value();
-                    }
-                    return std::nullopt;
-                };
+                binding.render = &render_cached<RespT, Reply>;
             }
             wire::record(*routes_, binding);
             meta.add(binding);

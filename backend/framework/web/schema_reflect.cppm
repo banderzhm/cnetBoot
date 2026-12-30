@@ -137,11 +137,13 @@ template <typename T>
         // Prefer the wire names used by the JSON reader and writer.
         if constexpr (requires { cnetmod::json::document_traits<Clean>::fields(); })
         {
-            std::apply([&](const auto&... fields)
+            const auto visit = [&](const auto& descriptor)
             {
-                (add_field.template operator()<decltype(std::declval<Clean>().*fields.member)>(
-                    fields.name), ...);
-            }, cnetmod::json::document_traits<Clean>::fields());
+                using Member = decltype(std::declval<Clean&>().*descriptor.member);
+                add_field.template operator()<Member>(descriptor.name);
+            };
+            std::apply([&](const auto&... fields) { (visit(fields), ...); },
+                cnetmod::json::document_traits<Clean>::fields());
         }
         else
         {

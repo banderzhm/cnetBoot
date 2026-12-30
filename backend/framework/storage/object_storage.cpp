@@ -127,8 +127,8 @@ auto object_storage::purge_expired_multiparts(std::chrono::seconds)
     co_return std::size_t{0};
 }
 
-local_object_storage::local_object_storage(std::filesystem::path root_dir)
-    : root_dir_{std::move(root_dir)}
+local_object_storage::local_object_storage(std::filesystem::path root_dir, bool persistent)
+    : root_dir_{std::move(root_dir)}, persistent_{persistent}
 {
 }
 

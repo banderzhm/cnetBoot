@@ -212,6 +212,14 @@ jobs:
             cmake -S backend -B backend/build-clang -DCNETBOOT_SERVER_PROFILE="$profile"
             cmake --build backend/build-clang --target cnetboot_server --parallel 4
             backend/build-clang/cnetboot_server export-artifacts --out "$RUNNER_TEMP/$profile"
+            test ! -e backend/build-clang/mapper/ChatMapper.xml
+            test ! -e backend/build-clang/migrations/V005__chat.sql
+            if [[ "$profile" == kernel ]]; then
+              test -z "$(find backend/build-clang/mapper -name '*.xml' -print -quit)"
+              test -z "$(find backend/build-clang/migrations -name '*.sql' -print -quit)"
+            else
+              test -f backend/build-clang/mapper/BillingMapper.xml
+            fi
           done
           cmake -S backend -B backend/build-clang -DCNETBOOT_SERVER_PROFILE=full
           cmake --build backend/build-clang --target cnetboot_server --parallel 4

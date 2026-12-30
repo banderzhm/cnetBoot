@@ -19,7 +19,7 @@ import cnetboot.tenant.dto;
 
 namespace wire = cnetboot::framework::web::wire;
 
-namespace {
+namespace wire_test {
 enum class stage { initial, active };
 struct extended
 {
@@ -58,10 +58,11 @@ auto roundtrip(T input = {}) -> T
     check(decoded && codec.serialize(*decoded) == bytes);
     return std::move(*decoded);
 }
-} // namespace
+} // namespace wire_test
 
 int main()
 {
+    using namespace wire_test;
     namespace web = cnetboot::framework::web;
     using namespace cnetboot::system;
     cnetmod::http::router routes;

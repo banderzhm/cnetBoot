@@ -1,6 +1,7 @@
 module cnetboot.framework.scheduler.job_scheduler;
 
 import std;
+import cnetmod.core.log;
 import cnetboot.framework.concurrency.lease_renewal;
 import cnetmod.coro.task;
 import cnetmod.coro.cancel;
@@ -20,12 +21,14 @@ auto distributed_job_scheduler::register_job(scheduled_job_definition job)
 {
     if (job.name.find_first_not_of(" \t\r\n") == std::string::npos)
         return std::unexpected{"job name must not be empty"};
-    if (!job.handler)
-        return std::unexpected{std::format("job '{}' must provide a handler", job.name)};
+    if (job.name.find_first_of("\\\"\r\n") != std::string::npos)
+        return std::unexpected{"invalid job metric label"};
+    if (bool(job.handler) == bool(job.guarded_handler))
+        return std::unexpected{std::format("job '{}' must provide exactly one handler", job.name)};
     if (job.interval.count() <= 0 || job.lock_ttl.count() <= 0)
         return std::unexpected{std::format("job '{}' interval and lock_ttl must be > 0", job.name)};
 
-    std::scoped_lock guard{mutex_};
+    std::unique_lock guard{mutex_};
     if (jobs_.contains(job.name))
         return std::unexpected{std::format("duplicate job name '{}'", job.name)};
 
@@ -38,7 +41,7 @@ auto distributed_job_scheduler::register_job(scheduled_job_definition job)
 
     if (started_)
     {
-        if (const auto spawned = spawn_job_loop_locked(entry); !spawned)
+        if (const auto spawned = spawn_job_loop(guard, entry); !spawned)
         {
             jobs_.erase(name);
             return std::unexpected{
@@ -48,8 +51,8 @@ auto distributed_job_scheduler::register_job(scheduled_job_definition job)
     return {};
 }
 
-auto distributed_job_scheduler::spawn_job_loop_locked(
-    const std::shared_ptr<job_entry>& entry) -> std::expected<void, std::error_code>
+auto distributed_job_scheduler::spawn_job_loop(
+    std::unique_lock<std::mutex>& guard, const std::shared_ptr<job_entry>& entry) -> std::expected<void, std::error_code>
 {
     if (entry->stats.scheduled)
         return {};
@@ -62,14 +65,16 @@ auto distributed_job_scheduler::spawn_job_loop_locked(
     const bool run_immediately = entry->def.run_immediately;
     auto sleeper = sleeper_;
 
-    auto res = spawner_(
-        std::format("cnetboot-job-{}", job_name),
+    const auto task_name = std::format("cnetboot-job-{}", job_name);
+    auto spawn = spawner_;
+    auto epoch = generation_;
+    auto loop =
         [weak_self = std::move(weak_self), job_name = std::move(job_name),
-         interval, run_immediately, sleeper = std::move(sleeper)]
+         interval, run_immediately, sleeper = std::move(sleeper), generation = generation_]
         (cnetmod::cancel_token& token) -> cnetmod::task<std::expected<void, std::error_code>>
         {
             bool first_tick = true;
-            while (!token.is_cancelled())
+            while (!token.is_cancelled() && generation->load())
             {
                 if (!first_tick || !run_immediately)
                 {
@@ -77,15 +82,26 @@ auto distributed_job_scheduler::spawn_job_loop_locked(
                         break;
                 }
                 first_tick = false;
-                if (token.is_cancelled())
+                if (token.is_cancelled() || !generation->load())
                     break;
                 auto self = weak_self.lock();
                 if (!self)
                     break;
-                (void)co_await self->run_once(job_name);
+                auto run = co_await self->execute(job_name, token.child_stop_token());
+                if (!run)
+                    logger::warn{"job {} failed: {}", job_name, run.error()};
+
             }
             co_return std::expected<void, std::error_code>{};
-        });
+        };
+    // A host can call stats() or dispatch a job synchronously from its callback.
+    guard.unlock();
+    std::expected<void, std::error_code> res;
+    try { res = spawn(task_name, std::move(loop)); }
+    catch (...) { res = std::unexpected{std::make_error_code(std::errc::io_error)}; }
+    guard.lock();
+    if (epoch != generation_ || !epoch->load())
+        return std::unexpected{std::make_error_code(std::errc::operation_canceled)};
     if (!res)
         return std::unexpected{res.error()};
     entry->stats.scheduled = true;
@@ -96,24 +112,50 @@ auto distributed_job_scheduler::spawn_job_loop_locked(
 auto distributed_job_scheduler::start_all(job_spawn_fn spawner, job_sleep_fn sleeper)
     -> std::expected<std::size_t, std::error_code>
 {
-    if (!spawner || !sleeper)
+    if (!spawner || !sleeper || weak_from_this().expired())
         return std::unexpected{std::make_error_code(std::errc::invalid_argument)};
 
-    std::scoped_lock guard{mutex_};
+    std::unique_lock guard{mutex_};
+    if (starting_) return std::unexpected{std::make_error_code(std::errc::operation_in_progress)};
+    if (started_) return 0U;
+    starting_ = true;
+    generation_ = std::make_shared<std::atomic<bool>>(true);
     spawner_ = std::move(spawner);
     sleeper_ = std::move(sleeper);
-    started_ = true;
-
     std::size_t started_count = 0;
-    for (auto& [_, entry] : jobs_)
+    for (;;)
     {
-        if (entry->stats.scheduled)
-            continue;
-        if (const auto spawned = spawn_job_loop_locked(entry); !spawned)
+        auto it = std::ranges::find_if(jobs_, [](const auto& item) { return !item.second->stats.scheduled; });
+        if (it == jobs_.end()) break;
+        auto entry = it->second;
+        if (const auto spawned = spawn_job_loop(guard, entry); !spawned)
+        {
+            generation_->store(false);
+            starting_ = false;
+            for (auto& pair : jobs_) pair.second->stats.scheduled = false;
+            spawner_ = {};
+            sleeper_ = {};
             return std::unexpected{spawned.error()};
+        }
         ++started_count;
     }
+    starting_ = false;
+    started_ = true;
     return started_count;
+}
+
+void distributed_job_scheduler::stop() noexcept
+{
+    std::scoped_lock guard{mutex_};
+    if (generation_) generation_->store(false);
+    started_ = false;
+    for (auto& pair : jobs_)
+    {
+        pair.second->stats.scheduled = false;
+        pair.second->last_attempt_at.reset();
+    }
+    spawner_ = {};
+    sleeper_ = {};
 }
 
 auto distributed_job_scheduler::is_started() const noexcept -> bool
@@ -155,6 +197,12 @@ auto distributed_job_scheduler::has_stalled_jobs() const -> bool
 auto distributed_job_scheduler::run_once(std::string_view job_name)
     -> cnetmod::task<std::expected<job_run_outcome, std::string>>
 {
+    return execute(std::string{job_name}, {});
+}
+
+auto distributed_job_scheduler::execute(std::string job_name, std::stop_token shutdown)
+    -> cnetmod::task<std::expected<job_run_outcome, std::string>>
+{
     std::shared_ptr<job_entry> entry;
     {
         std::scoped_lock guard{mutex_};
@@ -166,13 +214,23 @@ auto distributed_job_scheduler::run_once(std::string_view job_name)
 
     const auto attempt_time = std::chrono::steady_clock::now();
     std::optional<cnetboot::framework::concurrency::lock_lease> lease;
-    if (locks_)
+    std::stop_source stop;
+    std::stop_callback on_shutdown{shutdown, [&stop]() noexcept { stop.request_stop(); }};
+    auto lock_error = [&](std::string reason) -> std::expected<job_run_outcome, std::string> {
+        std::scoped_lock guard{mutex_};
+        entry->last_attempt_at = attempt_time;
+        ++entry->stats.failures;
+        entry->stats.last_error = reason;
+        return std::unexpected{std::move(reason)};
+    };
+    if (locks_ && !entry->def.local_only)
+    try
     {
         auto acquired = co_await locks_->try_lock(
             std::format("job:{}", entry->def.name),
             {.ttl = entry->def.lock_ttl, .max_attempts = 1});
         if (!acquired)
-            co_return std::unexpected{acquired.error()};
+            co_return lock_error(acquired.error());
         if (!acquired->has_value())
         {
             std::scoped_lock guard{mutex_};
@@ -183,22 +241,32 @@ auto distributed_job_scheduler::run_once(std::string_view job_name)
         lease = std::move(**acquired);
     }
 
+    catch (const std::exception& ex) { co_return lock_error(ex.what()); }
+    catch (...) { co_return lock_error("lock acquisition exception"); }
+
+    bool lost = false;
     const auto started = std::chrono::steady_clock::now();
+    auto work = [&]() -> cnetmod::task<std::expected<void, std::string>> {
+        if (stop.stop_requested()) co_return std::unexpected{"job cancelled"};
+        if (entry->def.guarded_handler)
+            co_return co_await entry->def.guarded_handler(job_context{
+                lease ? lease->token() : std::string_view{}, stop.get_token()});
+        co_return co_await entry->def.handler();
+    };
     std::expected<void, std::string> result;
     try
     {
         if (lease)
         {
-            bool lost = false;
             auto renew = [&]() -> cnetmod::task<bool> {
                 auto extended = co_await lease->extend(entry->def.lock_ttl);
                 co_return extended && *extended;
             };
             result = co_await concurrency::with_renewal(entry->def.lock_ttl,
-                entry->def.handler, renew, lost);
+                work, renew, lost, &stop);
             if (lost) result = std::unexpected{std::string{"job lease renewal failed"}};
         }
-        else result = co_await entry->def.handler();
+        else result = co_await work();
     }
     catch (const std::exception& ex)
     {
@@ -211,17 +279,23 @@ auto distributed_job_scheduler::run_once(std::string_view job_name)
 
     if (lease)
     {
-        auto released = co_await lease->release();
-        if ((!released || !*released) && result)
-            result = std::unexpected{std::string{"job lease lost before release"}};
+        try
+        {
+            auto released = co_await lease->release();
+            if (!released || !*released) lost = true;
+        }
+        catch (...) { lost = true; }
+        if (lost && result) result = std::unexpected{std::string{"job lease lost before release"}};
     }
 
     const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started).count();
 
+    if (!result) logger::warn{"job {} failed: {}", job_name, result.error()};
     std::scoped_lock guard{mutex_};
     entry->last_attempt_at = attempt_time;
     ++entry->stats.runs;
+    if (lost) ++entry->stats.lease_losses;
     entry->stats.last_duration_ms = elapsed_ms;
     if (result)
     {

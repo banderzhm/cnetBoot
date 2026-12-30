@@ -157,6 +157,17 @@ if(TARGET cnetboot_server)
             set_tests_properties(cnetboot_rpc_deadlines PROPERTIES TIMEOUT 12
                 ENVIRONMENT "NO_PROXY=localhost,127.0.0.1;no_proxy=localhost,127.0.0.1")
         endif()
+        set(generator "${CMAKE_CURRENT_SOURCE_DIR}/../../script/new_module.py")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${generator}" sample_extension
+            OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/sample_extension.cpp"
+            COMMAND_ERROR_IS_FATAL ANY)
+        add_executable(cnetboot_extension_test "${CMAKE_CURRENT_BINARY_DIR}/sample_extension.cpp")
+        target_link_libraries(cnetboot_extension_test PRIVATE cnetmod::runtime cnetboot::bootstrap)
+        cnetboot_configure_profile("${CMAKE_CURRENT_BINARY_DIR}/sample_extension" kernel)
+        add_test(NAME cnetboot_extension_contract
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/extension_contract.py"
+                $<TARGET_FILE:cnetboot_extension_test> "${CMAKE_CURRENT_BINARY_DIR}/sample_extension")
         add_test(NAME cnetboot_cli_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/cli_contract.py"
                 $<TARGET_FILE:cnetboot_server> "${CMAKE_CURRENT_SOURCE_DIR}/../config/application.yaml")
