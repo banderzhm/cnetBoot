@@ -16,60 +16,256 @@ export namespace cnetboot::bootstrap {
 template <typename... Ts>
 struct type_list {};
 
+/// Declarative alias for module dependency lists:
+///   using dependencies = cnetboot::bootstrap::requires_modules<tenant_module>;
+template <typename... Ts>
+using requires_modules = type_list<Ts...>;
+
+template <typename T>
+inline constexpr bool is_type_list_v = false;
+
+template <typename... Ts>
+inline constexpr bool is_type_list_v<type_list<Ts...>> = true;
+
 template <typename T, typename... Pack>
 inline constexpr bool contains_type_v = (std::is_same_v<T, Pack> || ...);
+
+template <typename... Ts>
+struct has_duplicate_types : std::false_type {};
+
+template <typename Head, typename... Tail>
+struct has_duplicate_types<Head, Tail...>
+    : std::bool_constant<contains_type_v<Head, Tail...> || has_duplicate_types<Tail...>::value> {};
+
+template <typename... Ts>
+inline constexpr bool has_duplicate_types_v = has_duplicate_types<Ts...>::value;
 
 template <typename T>
 concept has_module_dependencies = requires {
     typename T::dependencies;
 };
 
-template <typename DepList, typename... SelectedModules>
-struct dependencies_satisfied : std::true_type {};
-
-template <typename... Deps, typename... SelectedModules>
-struct dependencies_satisfied<type_list<Deps...>, SelectedModules...>
-    : std::bool_constant<(contains_type_v<Deps, SelectedModules...> && ...)> {};
-
-template <typename Module, typename... SelectedModules>
-consteval auto module_dependencies_ok() noexcept -> bool
+template <typename Module>
+consteval auto module_dependency_declaration_valid() noexcept -> bool
 {
     if constexpr (has_module_dependencies<Module>)
-        return dependencies_satisfied<typename Module::dependencies, SelectedModules...>::value;
+        return is_type_list_v<typename Module::dependencies>;
     else
         return true;
 }
 
+template <typename DepList, typename... EffectiveModules>
+struct dependencies_satisfied : std::false_type {};
+
+template <typename... Deps, typename... EffectiveModules>
+struct dependencies_satisfied<type_list<Deps...>, EffectiveModules...>
+    : std::bool_constant<(contains_type_v<Deps, EffectiveModules...> && ...)> {};
+
+template <typename Module, typename... EffectiveModules>
+consteval auto module_dependencies_ok() noexcept -> bool
+{
+    if constexpr (has_module_dependencies<Module>)
+    {
+        if constexpr (!is_type_list_v<typename Module::dependencies>)
+            return false;
+        else
+            return dependencies_satisfied<typename Module::dependencies, EffectiveModules...>::value;
+    }
+    else
+    {
+        return true;
+    }
+}
+
+template <typename... Modules>
+struct effective_module_list_builder
+{
+    using type = std::conditional_t<
+        contains_type_v<platform_module, Modules...>,
+        type_list<Modules...>,
+        type_list<platform_module, Modules...>>;
+};
+
+template <typename... Modules>
+using effective_module_list_t = typename effective_module_list_builder<Modules...>::type;
+
+template <typename List>
+struct list_dependencies_satisfied;
+
+template <typename... EffectiveModules>
+struct list_dependencies_satisfied<type_list<EffectiveModules...>>
+    : std::bool_constant<(module_dependencies_ok<EffectiveModules, EffectiveModules...>() && ...)> {};
+
 template <typename... Modules>
 inline constexpr bool all_module_dependencies_satisfied_v =
-    (module_dependencies_ok<Modules, Modules...>() && ...);
+    list_dependencies_satisfied<effective_module_list_t<Modules...>>::value;
+
+namespace detail {
+
+template <typename Module, typename Candidate>
+consteval auto module_depends_on() noexcept -> bool
+{
+    if constexpr (has_module_dependencies<Module>)
+    {
+        if constexpr (is_type_list_v<typename Module::dependencies>)
+        {
+            return []<typename... Deps>(type_list<Deps...>) consteval noexcept -> bool
+            {
+                return contains_type_v<Candidate, Deps...>;
+            }(typename Module::dependencies{});
+        }
+        else
+        {
+            return false;
+        }
+    }
+    else
+    {
+        return false;
+    }
+}
+
+template <std::size_t N>
+struct topo_sort_result
+{
+    bool acyclic = true;
+    std::array<std::size_t, N> order{};
+};
+
+template <typename... EffectiveModules>
+consteval auto compute_topological_order(type_list<EffectiveModules...>) noexcept
+    -> topo_sort_result<sizeof...(EffectiveModules)>
+{
+    constexpr std::size_t N = sizeof...(EffectiveModules);
+    topo_sort_result<N> result{};
+    if constexpr (N == 0)
+        return result;
+
+    // dep[i][j] == true means module i directly depends on module j.
+    std::array<std::array<bool, N>, N> dep{};
+    std::array<std::size_t, N> in_degree{};
+
+    const auto fill_row = [&]<std::size_t I, typename ModI>()
+    {
+        [&]<std::size_t... Js>(std::index_sequence<Js...>)
+        {
+            (([&]
+            {
+                using ModJ = std::tuple_element_t<Js, std::tuple<EffectiveModules...>>;
+                if constexpr (module_depends_on<ModI, ModJ>())
+                {
+                    dep[I][Js] = true;
+                    ++in_degree[I];
+                }
+            }()), ...);
+        }(std::make_index_sequence<N>{});
+    };
+
+    [&]<std::size_t... Is>(std::index_sequence<Is...>)
+    {
+        (fill_row.template operator()<Is, std::tuple_element_t<Is, std::tuple<EffectiveModules...>>>(), ...);
+    }(std::make_index_sequence<N>{});
+
+    // Kahn's algorithm: pick the earliest ready node in declaration order for
+    // deterministic, stable initialization ordering.
+    std::array<bool, N> emitted{};
+    std::size_t out_count = 0;
+    while (out_count < N)
+    {
+        std::size_t next = N;
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            if (!emitted[i] && in_degree[i] == 0)
+            {
+                next = i;
+                break;
+            }
+        }
+        if (next == N)
+        {
+            result.acyclic = false;
+            return result;
+        }
+        emitted[next] = true;
+        result.order[out_count++] = next;
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            if (!emitted[i] && dep[i][next])
+                --in_degree[i];
+        }
+    }
+    return result;
+}
+
+template <typename Target, bool AutoInjectedPlatform>
+auto make_module_instance() -> std::shared_ptr<cnetboot_module>
+{
+    if constexpr (std::is_same_v<Target, platform_module> && AutoInjectedPlatform)
+        return std::make_shared<platform_module>(true);
+    else
+        return std::make_shared<Target>();
+}
+
+template <bool AutoInjectedPlatform, typename... EffectiveModules, std::size_t... OrderIdx>
+auto build_ordered_catalog(
+    type_list<EffectiveModules...>,
+    const std::array<std::size_t, sizeof...(EffectiveModules)>& order,
+    std::index_sequence<OrderIdx...>) -> std::vector<std::shared_ptr<cnetboot_module>>
+{
+    constexpr std::size_t N = sizeof...(EffectiveModules);
+    using Tuple = std::tuple<EffectiveModules...>;
+    using FactoryFn = std::shared_ptr<cnetboot_module>(*)();
+    constexpr std::array<FactoryFn, N> factories = {
+        &make_module_instance<EffectiveModules, AutoInjectedPlatform>...
+    };
+    std::vector<std::shared_ptr<cnetboot_module>> catalog;
+    catalog.reserve(N);
+    (catalog.push_back(factories[order[OrderIdx]]()), ...);
+    return catalog;
+}
+
+} // namespace detail
 
 /**
- * @brief Declarative compile-time module catalog.
+ * @brief Declarative compile-time module catalog with full DAG validation.
  *
- * Example:
- *   auto catalog = cnetboot::bootstrap::static_module_catalog<
- *       platform_module, tenant_module, billing_module>::build();
+ * Enforces at compile time:
+ *   1. Every entry derives from cnetboot_module.
+ *   2. No duplicate module registrations.
+ *   3. Every `using dependencies = ...;` declaration is a `type_list<...>`.
+ *   4. All declared dependencies exist (including auto-injected platform_module).
+ *   5. No self-dependency or cyclic dependency graph.
+ *   6. Deterministic Kahn topological initialization order.
  */
 template <typename... Modules>
 class static_module_catalog
 {
+    using effective_list = effective_module_list_t<Modules...>;
+    static constexpr bool auto_injected_platform = !contains_type_v<platform_module, Modules...>;
+    static constexpr auto topo_result = detail::compute_topological_order(effective_list{});
+
     static_assert((std::derived_from<Modules, cnetboot_module> && ...),
         "Every type in static_module_catalog must derive from cnetboot_module");
+    static_assert(!has_duplicate_types_v<Modules...>,
+        "Duplicate module registration detected in static_module_catalog");
+    static_assert((module_dependency_declaration_valid<Modules>() && ...),
+        "Module `using dependencies = ...;` must be declared as type_list<...> / requires_modules<...>");
     static_assert(all_module_dependencies_satisfied_v<Modules...>,
         "Missing required module dependency declared via `using dependencies = type_list<...>;`");
+    static_assert(topo_result.acyclic,
+        "Cyclic module dependency detected in static_module_catalog");
 
 public:
     static constexpr std::size_t module_count = sizeof...(Modules);
+    static constexpr std::size_t effective_module_count = topo_result.order.size();
+    static constexpr auto topological_order = topo_result.order;
 
     [[nodiscard]] static auto build() -> std::vector<std::shared_ptr<cnetboot_module>>
     {
-        std::vector<std::shared_ptr<cnetboot_module>> catalog;
-        catalog.reserve(sizeof...(Modules) + (contains_type_v<platform_module, Modules...> ? 0 : 1));
-        if constexpr (!contains_type_v<platform_module, Modules...>)
-            catalog.push_back(std::make_shared<platform_module>(true));
-        (catalog.push_back(std::make_shared<Modules>()), ...);
-        return catalog;
+        return detail::build_ordered_catalog<auto_injected_platform>(
+            effective_list{},
+            topo_result.order,
+            std::make_index_sequence<effective_module_count>{});
     }
 
     static void register_into(cnetmod::application::application_builder& builder)

@@ -102,11 +102,11 @@ void platform_module::configure_options(app::options_registry& options)
     {
         options.section<web::edge_options>(std::string{web::edge_section_name})
             .validate(web::validate_edge_options);
+        options.section<tenant_ctx::tenant_options>("tenant")
+            .validate(tenant_ctx::validate_tenant_options);
     }
     options.section<migration::migration_options>("migration")
         .validate(migration::validate_migration_options);
-    options.section<tenant_ctx::tenant_options>("tenant")
-        .validate(tenant_ctx::validate_tenant_options);
     options.section<fw::config::mq_options>(std::string{fw::config::mq_section_name})
         .validate(fw::config::validate_mq_options);
 }
@@ -144,10 +144,11 @@ auto platform_module::register_components(app::registration_context& context)
     di.singleton<fw::saas::drain_tracker>([](app::component_resolver&) {
         return std::make_shared<fw::saas::drain_tracker>();
     });
-    di.singleton<web::openapi_builder>([](app::component_resolver&) {
-        return std::make_shared<web::openapi_builder>(
-            web::openapi_info{.title = "cnetBoot SaaS API", .version = "1.0.0"});
-    });
+    di.singleton<web::openapi_builder>(
+        [title = api_title_, version = api_version_](app::component_resolver&) {
+            return std::make_shared<web::openapi_builder>(
+                web::openapi_info{.title = title, .version = version});
+        });
     if (!kernel_only_)
     {
         di.singleton<cnetmod::orm::mapper_registry>(
@@ -255,11 +256,12 @@ auto platform_module::compose(app::composition_context& context)
     auto& di = context.components;
 
     std::shared_ptr<const web::edge_options> edge;
+    std::shared_ptr<const tenant_ctx::tenant_options> tenant;
     if (!kernel_only_)
     {
         edge = di.get<app::options_monitor<web::edge_options>>(web::edge_section_name).current();
+        tenant = di.get<app::options_monitor<tenant_ctx::tenant_options>>("tenant").current();
     }
-    const auto tenant = di.get<app::options_monitor<tenant_ctx::tenant_options>>("tenant").current();
     const auto platform = di.get<app::options_monitor<platform_options>>("platform").current();
 
     auto rl_store = di.shared<web::distributed_rate_limit_store>();
@@ -298,12 +300,47 @@ auto platform_module::compose(app::composition_context& context)
                         co_return std::unexpected{rep.error()};
                     co_return {};
                 },
+                .run_immediately = true,
             });
             !reg)
         {
             return std::unexpected{reg.error()};
         }
     }
+
+    readiness->add_check(
+        "scheduler", false,
+        [sched = scheduler_]() -> cnetmod::task<health::probe_check_result>
+        {
+            if (!sched || !sched->is_started())
+            {
+                co_return health::probe_check_result{
+                    .healthy = true,
+                    .detail = "scheduler idle",
+                };
+            }
+            if (!sched->has_stalled_jobs())
+            {
+                co_return health::probe_check_result{
+                    .healthy = true,
+                    .detail = "all scheduled jobs active",
+                };
+            }
+            std::string stalled_names;
+            for (const auto& st : sched->stats())
+            {
+                if (st.stalled)
+                {
+                    if (!stalled_names.empty())
+                        stalled_names += ", ";
+                    stalled_names += st.name;
+                }
+            }
+            co_return health::probe_check_result{
+                .healthy = false,
+                .detail = std::format("stalled job(s): {}", stalled_names),
+            };
+        });
 
     readiness->add_check(
         "mysql", true,
@@ -500,7 +537,7 @@ auto platform_module::compose(app::composition_context& context)
             }
             co_await next();
         });
-    if (!kernel_only_)
+    if (!kernel_only_ && tenant)
         context.middleware.push_back(tenant_ctx::tenant_middleware(*tenant));
     context.middleware.push_back(web::trace_debug_middleware(trace_debug_enabled));
     if (!kernel_only_ && edge)
@@ -639,7 +676,7 @@ auto platform_module::on_started(app::application_runtime& runtime)
 
         auto loader = flag_loader_;
         auto& exec = runtime.executor();
-        (void)runtime.spawn_managed(
+        const auto spawned = runtime.spawn_managed(
             "cnetboot-feature-flags-sync",
             [loader, &exec](cnetmod::cancel_token& token)
                 -> cnetmod::task<std::expected<void, std::error_code>>
@@ -657,29 +694,37 @@ auto platform_module::on_started(app::application_runtime& runtime)
                 }
                 co_return std::expected<void, std::error_code>{};
             });
+        if (!spawned)
+        {
+            logger::error{"cnetboot: failed to start feature-flags-sync task: {}",
+                spawned.error().message()};
+            co_return std::unexpected{spawned.error()};
+        }
     }
 
-    // 5. Distributed outbox relay worker
+    // 5. Start unified distributed periodic job scheduler for ALL registered jobs
+    // (outbox-relay, billing-maintenance, multipart-gc, and any third-party jobs).
     if (scheduler_)
     {
-        auto sched = scheduler_;
         auto& exec = runtime.executor();
-        const auto spawned = runtime.spawn_managed(
-            "cnetboot-outbox-relay",
-            [sched, &exec](cnetmod::cancel_token& token)
-                -> cnetmod::task<std::expected<void, std::error_code>>
+        const auto started = scheduler_->start_all(
+            [&runtime](std::string task_name,
+                std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)> fn)
             {
-                while (!token.is_cancelled())
-                {
-                    if (const auto run = co_await sched->run_once("outbox-relay"); !run)
-                        logger::warn{"cnetboot: outbox-relay error: {}", run.error()};
-                    if (!co_await exec.sleep(std::chrono::seconds{2}, token))
-                        break;
-                }
-                co_return std::expected<void, std::error_code>{};
+                return runtime.spawn_managed(std::move(task_name), std::move(fn));
+            },
+            [&exec](std::chrono::milliseconds delay, cnetmod::cancel_token& token)
+                -> cnetmod::task<bool>
+            {
+                co_return co_await exec.sleep(delay, token);
             });
-        if (!spawned)
-            logger::warn{"cnetboot: failed to start outbox-relay task: {}", spawned.error().message()};
+        if (!started)
+        {
+            logger::error{"cnetboot: failed to start distributed job scheduler: {}",
+                started.error().message()};
+            co_return std::unexpected{started.error()};
+        }
+        logger::info{"cnetboot: started {} scheduled background job(s)", *started};
     }
 
     co_return std::expected<void, std::error_code>{};

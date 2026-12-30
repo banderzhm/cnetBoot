@@ -103,9 +103,19 @@ struct startup_migration_state
 class platform_module final : public cnetboot_module
 {
 public:
-    explicit platform_module(bool kernel_only = false) noexcept
-        : kernel_only_{kernel_only}
+    explicit platform_module(bool kernel_only = false,
+        std::string api_title = "cnetBoot SaaS API",
+        std::string api_version = "1.0.0") noexcept
+        : kernel_only_{kernel_only},
+          api_title_{std::move(api_title)},
+          api_version_{std::move(api_version)}
     {}
+
+    void set_api_info(std::string title, std::string version)
+    {
+        api_title_ = std::move(title);
+        api_version_ = std::move(version);
+    }
 
     [[nodiscard]] auto name() const -> std::string_view override;
     void configure_options(cnetmod::application::options_registry& options) override;
@@ -119,6 +129,8 @@ public:
 
 private:
     bool kernel_only_{false};
+    std::string api_title_{"cnetBoot SaaS API"};
+    std::string api_version_{"1.0.0"};
     std::shared_ptr<cnetboot::framework::migration::schema_migrator> migrator_;
     std::shared_ptr<startup_migration_state> migration_state_;
     std::shared_ptr<durable_wiring_state> wiring_state_;

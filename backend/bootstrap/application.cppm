@@ -12,6 +12,9 @@ using module_catalog_factory =
 using native_module_registrar =
     std::function<void(cnetmod::application::application_builder&)>;
 
+using native_offline_contract_declarator =
+    std::function<void(const offline_contract_context&)>;
+
 struct bootstrap_options
 {
     std::string app_name{"cnetboot"};
@@ -20,6 +23,9 @@ struct bootstrap_options
     bool kernel_only{false};
     module_catalog_factory extra_modules;
     native_module_registrar register_native_modules;
+    /// Optional offline contract hook paired with register_native_modules so
+    /// doctor and export-artifacts stay consistent with runtime routes.
+    native_offline_contract_declarator declare_native_offline_contract;
 };
 
 struct cli_invocation

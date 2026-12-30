@@ -503,7 +503,7 @@ auto tenant_module::on_started(app::application_runtime& runtime)
 
         auto sync = capsule_sync_;
         auto& exec = runtime.executor();
-        (void)runtime.spawn_managed(
+        const auto spawned = runtime.spawn_managed(
             "cnetboot-tenant-capsule-sync",
             [sync, &exec](cnetmod::cancel_token& token)
                 -> cnetmod::task<std::expected<void, std::error_code>>
@@ -521,6 +521,12 @@ auto tenant_module::on_started(app::application_runtime& runtime)
                 }
                 co_return std::expected<void, std::error_code>{};
             });
+        if (!spawned)
+        {
+            logger::error{"cnetboot: failed to start tenant-capsule-sync task: {}",
+                spawned.error().message()};
+            co_return std::unexpected{spawned.error()};
+        }
     }
 
     // Hydrate tenant control-plane state (API keys, webhooks, invites) from MySQL on cold start.
@@ -550,7 +556,7 @@ auto tenant_module::on_started(app::application_runtime& runtime)
         auto capsules = capsules_;
         const auto batch_size = static_cast<std::size_t>(mq_options_.batch_size);
         auto& exec = runtime.executor();
-        (void)runtime.spawn_managed(
+        const auto spawned = runtime.spawn_managed(
             "cnetboot-mq-consumer",
             [mq, webhooks, capsules, batch_size, &exec](cnetmod::cancel_token& token)
                 -> cnetmod::task<std::expected<void, std::error_code>>
@@ -579,6 +585,12 @@ auto tenant_module::on_started(app::application_runtime& runtime)
                 }
                 co_return std::expected<void, std::error_code>{};
             });
+        if (!spawned)
+        {
+            logger::error{"cnetboot: failed to start mq-consumer task: {}",
+                spawned.error().message()};
+            co_return std::unexpected{spawned.error()};
+        }
     }
     co_return std::expected<void, std::error_code>{};
 }

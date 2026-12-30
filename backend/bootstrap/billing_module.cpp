@@ -255,6 +255,7 @@ auto billing_module::compose(app::composition_context& context)
                 .lock_ttl = std::chrono::seconds{30},
                 .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
                 {
+                    engine->trim_cache();
                     const auto settled = co_await engine->reconcile_open_invoices();
                     logger::debug{"cnetboot: billing-maintenance reconciled {} open invoices",
                         settled};
@@ -309,26 +310,9 @@ auto billing_module::on_started(app::application_runtime& runtime)
         }
     }
 
-    if (scheduler_)
-    {
-        auto sched = scheduler_;
-        auto& exec = runtime.executor();
-        (void)runtime.spawn_managed(
-            "cnetboot-billing-maintenance",
-            [sched, engine = engine_, &exec](cnetmod::cancel_token& token)
-                -> cnetmod::task<std::expected<void, std::error_code>>
-            {
-                while (!token.is_cancelled())
-                {
-                    if (!co_await exec.sleep(std::chrono::seconds{60}, token))
-                        break;
-                    if (engine) engine->trim_cache();
-                    if (const auto run = co_await sched->run_once("billing-maintenance"); !run)
-                        logger::warn{"cnetboot: billing-maintenance error: {}", run.error()};
-                }
-                co_return std::expected<void, std::error_code>{};
-            });
-    }
+    // Periodic execution of "billing-maintenance" (including cache trim and
+    // invoice reconciliation) is driven automatically by
+    // distributed_job_scheduler::start_all() in platform_module::on_started().
     co_return std::expected<void, std::error_code>{};
 }
 

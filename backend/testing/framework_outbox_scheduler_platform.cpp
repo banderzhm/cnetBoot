@@ -222,6 +222,49 @@ auto main() -> int
         loop->run();
     }
 
+    // 3b. Distributed Job Scheduler automatic periodic driver via start_all().
+    {
+        auto auto_sched = std::make_shared<sched::distributed_job_scheduler>(locks);
+        int auto_runs = 0;
+        check(auto_sched->register_job({
+            .name = "multipart-gc",
+            .interval = std::chrono::milliseconds{5},
+            .lock_ttl = std::chrono::milliseconds{5000},
+            .handler = [&]() -> cnetmod::task<std::expected<void, std::string>>
+            {
+                ++auto_runs;
+                co_return {};
+            },
+            .run_immediately = true,
+        }).has_value(), "register auto-scheduled multipart-gc job");
+
+        int sleep_ticks = 0;
+        std::vector<std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)>> tasks;
+        const auto started = auto_sched->start_all(
+            [&](std::string,
+                std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)> fn)
+                -> std::expected<void, std::error_code>
+            {
+                tasks.push_back(std::move(fn));
+                return {};
+            },
+            [&](std::chrono::milliseconds, cnetmod::cancel_token& tok) -> cnetmod::task<bool>
+            {
+                if (++sleep_ticks >= 2)
+                {
+                    tok.cancel();
+                    co_return false;
+                }
+                co_return true;
+            });
+        check(started.has_value() && *started == 1U && auto_sched->is_started() && tasks.size() == 1U,
+            "start_all spawns periodic loop for registered job");
+        cnetmod::cancel_token tok;
+        (void)cnetmod::sync_wait(tasks.front()(tok));
+        check(auto_runs == 2, "auto-scheduled job executed immediately and on interval tick");
+        check(!auto_sched->has_stalled_jobs(), "active job is not reported as stalled");
+    }
+
     // 4. Tenant middleware + scoped cache key.
     check(ten::scoped_cache_key("acme", "user:1") == "t:acme:user:1",
         "tenant cache key scoping");

@@ -77,11 +77,17 @@ struct offline_contract_bundle
     std::vector<std::shared_ptr<cnetboot_module>> catalog;
     if (options.kernel_only)
     {
-        catalog.push_back(std::make_shared<platform_module>(true));
+        catalog.push_back(std::make_shared<platform_module>(
+            true, options.api_title, options.api_version));
     }
     else
     {
         catalog = make_module_catalog();
+        for (const auto& mod : catalog)
+        {
+            if (auto* plat = dynamic_cast<platform_module*>(mod.get()))
+                plat->set_api_info(options.api_title, options.api_version);
+        }
     }
     if (options.extra_modules)
     {
@@ -110,6 +116,8 @@ struct offline_contract_bundle
     };
     for (const auto& mod : catalog)
         mod->declare_offline_contract(ctx);
+    if (options.declare_native_offline_contract)
+        options.declare_native_offline_contract(ctx);
     return bundle;
 }
 

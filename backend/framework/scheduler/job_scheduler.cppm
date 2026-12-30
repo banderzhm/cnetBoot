@@ -6,6 +6,7 @@ export module cnetboot.framework.scheduler.job_scheduler;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.coro.cancel;
 import cnetboot.framework.concurrency.distributed_lock;
 
 export namespace cnetboot::framework::scheduler {
@@ -13,12 +14,21 @@ export namespace cnetboot::framework::scheduler {
 using job_handler_fn =
     std::function<cnetmod::task<std::expected<void, std::string>>()>;
 
+using job_sleep_fn = std::function<cnetmod::task<bool>(
+    std::chrono::milliseconds, cnetmod::cancel_token&)>;
+
+using job_spawn_fn = std::function<std::expected<void, std::error_code>(
+    std::string,
+    std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)>)>;
+
 struct scheduled_job_definition
 {
     std::string name;
     std::chrono::milliseconds interval{60000};
     std::chrono::milliseconds lock_ttl{55000};
     job_handler_fn handler;
+    /// If true, run once immediately on scheduler start before waiting the first interval.
+    bool run_immediately{false};
 };
 
 struct job_execution_stats
@@ -29,6 +39,9 @@ struct job_execution_stats
     std::uint64_t skipped_locked{0};
     std::int64_t last_duration_ms{0};
     std::string last_error;
+    std::chrono::milliseconds interval{60000};
+    bool scheduled{false};
+    bool stalled{false};
 };
 
 enum class job_run_outcome
@@ -39,6 +52,7 @@ enum class job_run_outcome
 };
 
 class distributed_job_scheduler
+    : public std::enable_shared_from_this<distributed_job_scheduler>
 {
 public:
     explicit distributed_job_scheduler(
@@ -51,6 +65,19 @@ public:
     [[nodiscard]] auto run_once(std::string_view job_name)
         -> cnetmod::task<std::expected<job_run_outcome, std::string>>;
 
+    /// Starts automatic periodic execution for every registered job using the
+    /// host's managed task spawner and cancellable sleep function. Any job
+    /// registered after start_all() is also started automatically.
+    [[nodiscard]] auto start_all(job_spawn_fn spawner, job_sleep_fn sleeper)
+        -> std::expected<std::size_t, std::error_code>;
+
+    [[nodiscard]] auto is_started() const noexcept -> bool;
+
+    /// Returns true if any registered job is overdue (never executed or
+    /// silent for more than max(2 * interval, interval + lock_ttl)) since
+    /// scheduler startup.
+    [[nodiscard]] auto has_stalled_jobs() const -> bool;
+
     [[nodiscard]] auto stats() const -> std::vector<job_execution_stats>;
 
 private:
@@ -58,11 +85,24 @@ private:
     {
         scheduled_job_definition def;
         job_execution_stats stats;
+        std::chrono::steady_clock::time_point started_at{};
+        std::optional<std::chrono::steady_clock::time_point> last_attempt_at;
     };
+
+    [[nodiscard]] auto spawn_job_loop_locked(const std::shared_ptr<job_entry>& entry)
+        -> std::expected<void, std::error_code>;
+
+    [[nodiscard]] static auto is_entry_stalled(
+        const job_entry& entry,
+        bool scheduler_started,
+        std::chrono::steady_clock::time_point now) noexcept -> bool;
 
     std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;
     mutable std::mutex mutex_;
     std::unordered_map<std::string, std::shared_ptr<job_entry>> jobs_;
+    bool started_{false};
+    job_spawn_fn spawner_;
+    job_sleep_fn sleeper_;
 };
 
 } // namespace cnetboot::framework::scheduler

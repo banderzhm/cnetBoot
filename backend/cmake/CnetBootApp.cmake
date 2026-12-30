@@ -64,3 +64,49 @@ function(cnetboot_application target_name)
     add_executable(${target_name} ${ARG_SOURCES})
     target_link_libraries(${target_name} PRIVATE ${_link_libs} ${ARG_EXTRA_LIBS})
 endfunction()
+
+# Deploy only the XML mappers and migrations belonging to the selected modules.
+# Passing `MODULES kernel` (or an empty list) deploys zero SaaS business resources.
+function(cnetboot_deploy_module_resources output_dir)
+    cmake_parse_arguments(ARG "" "SOURCE_ROOT" "MODULES" ${ARGN})
+    if(NOT ARG_SOURCE_ROOT)
+        set(ARG_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+    endif()
+
+    set(_mods ${ARG_MODULES})
+    list(REMOVE_ITEM _mods "http" "kernel")
+    file(MAKE_DIRECTORY "${output_dir}/mapper")
+
+    if(NOT _mods)
+        return()
+    endif()
+
+    if("chat" IN_LIST _mods AND NOT "ai" IN_LIST _mods)
+        list(APPEND _mods ai)
+    endif()
+    if("billing" IN_LIST _mods AND NOT "tenant" IN_LIST _mods)
+        list(APPEND _mods tenant)
+    endif()
+
+    if("system" IN_LIST _mods OR "identity" IN_LIST _mods)
+        file(COPY "${ARG_SOURCE_ROOT}/modules/system/mapper" DESTINATION "${output_dir}")
+    endif()
+    if("chat" IN_LIST _mods)
+        configure_file(
+            "${ARG_SOURCE_ROOT}/modules/chat/mapper/ChatMapper.xml"
+            "${output_dir}/mapper/ChatMapper.xml" COPYONLY)
+    endif()
+    if("billing" IN_LIST _mods)
+        configure_file(
+            "${ARG_SOURCE_ROOT}/modules/billing/mapper/BillingMapper.xml"
+            "${output_dir}/mapper/BillingMapper.xml" COPYONLY)
+    endif()
+    if("tenant" IN_LIST _mods)
+        configure_file(
+            "${ARG_SOURCE_ROOT}/modules/tenant/mapper/TenantMapper.xml"
+            "${output_dir}/mapper/TenantMapper.xml" COPYONLY)
+    endif()
+    if(EXISTS "${ARG_SOURCE_ROOT}/migrations")
+        file(COPY "${ARG_SOURCE_ROOT}/migrations" DESTINATION "${output_dir}")
+    endif()
+endfunction()
