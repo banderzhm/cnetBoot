@@ -14,6 +14,10 @@ class chat_module final : public cnetboot_module
 public:
     static constexpr bool needs_business_platform = true;
     using dependencies = type_list<ai_module>;
+    auto requirements() const -> std::vector<std::type_index> override
+    {
+        return module_types(dependencies{});
+    }
 
     [[nodiscard]] auto name() const -> std::string_view override;
     void configure_options(cnetmod::application::options_registry& options) override;

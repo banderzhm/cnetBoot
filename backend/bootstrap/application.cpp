@@ -46,10 +46,11 @@ void print_help(std::string_view app_name)
         "  {} doctor [--config <path>]          Run full YAML config & preflight diagnostics\n"
         "            [--profile <name>]         Override runtime_profile (dev_memory|prod_durable)\n"
         "            [--json]                   Emit machine-readable JSON report\n"
+        "  {} modules                           Print ordered dependencies as JSON\n"
         "  {} export-artifacts [--out <dir>]    Export openapi.json, client.ts, rbac_seed.sql offline\n"
         "  {} --version [--json]                Print build version, git SHA, timestamp, and MQ protocols\n"
         "  {} --help                            Show this help message",
-        app_name, app_name, app_name, app_name, app_name, app_name);
+        app_name, app_name, app_name, app_name, app_name, app_name, app_name);
 }
 
 void print_version(std::string_view app_name, bool json_output)
@@ -90,6 +91,8 @@ struct offline_contract_bundle
                 plat->set_api_info(options.api_title, options.api_version);
         }
     }
+    if (auto* root = dynamic_cast<platform_module*>(catalog.front().get()))
+        root->configure_starters(options.configure_starters);
     if (options.extra_modules)
     {
         for (auto& mod : options.extra_modules())
@@ -100,7 +103,7 @@ struct offline_contract_bundle
     return catalog;
 }
 
-[[nodiscard]] auto validate_catalog(const std::vector<std::shared_ptr<cnetboot_module>>& catalog)
+[[nodiscard]] auto validate_catalog(std::vector<std::shared_ptr<cnetboot_module>>& catalog)
     -> bool
 {
     std::set<std::string> names{"rpc_stream_registry"};
@@ -112,7 +115,43 @@ struct offline_contract_bundle
             return false;
         }
     }
+    std::set<std::type_index> ready;
+    for (auto pos = catalog.begin(); pos != catalog.end(); ++pos)
+    {
+        auto next = std::find_if(pos, catalog.end(), [&](const auto& mod) {
+            return std::ranges::all_of(mod->requirements(), [&](auto dep) { return ready.contains(dep); });
+        });
+        if (next == catalog.end())
+        {
+            std::println(std::cerr, "Missing or cyclic dependencies for module {}", (*pos)->name());
+            return false;
+        }
+        std::rotate(pos, next, next + 1);
+        const auto& module = **pos;
+        ready.insert(typeid(module));
+    }
     return true;
+}
+
+auto describe_catalog(const std::vector<std::shared_ptr<cnetboot_module>>& catalog)
+    -> cnetmod::json::document
+{
+    auto modules = cnetmod::json::array();
+    std::map<std::type_index, std::string> names;
+    for (const auto& item : catalog)
+    {
+        const auto& module = *item;
+        names.emplace(typeid(module), module.name());
+        auto deps = cnetmod::json::array();
+        const auto required = module.requirements();
+        if (module.name() != "platform" &&
+            std::ranges::find(required, std::type_index{typeid(platform_module)}) == required.end())
+            deps.get_array().emplace_back("platform");
+        for (const auto& dep : required) deps.get_array().emplace_back(names.at(dep));
+        modules.get_array().push_back(cnetmod::json::object({
+            {"name", std::string{module.name()}}, {"requires", std::move(deps)}}));
+    }
+    return cnetmod::json::object({{"modules", std::move(modules)}, {"rpc", web::wire::enabled()}});
 }
 
 [[nodiscard]] auto build_offline_contract_bundle(
@@ -145,7 +184,7 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
     if (i < argc)
     {
         const std::string_view first{argv[i]};
-        if (first == "serve" || first == "doctor" || first == "export-artifacts" ||
+        if (first == "serve" || first == "doctor" || first == "modules" || first == "export-artifacts" ||
             first == "--help" || first == "-h" || first == "help" ||
             first == "--version" || first == "-v" || first == "version")
         {
@@ -217,15 +256,19 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
         return 1;
     }
 
-    // Opt-in, process-wide log verbosity only. Never replace configuration
-    // objects borrowed by live services or expose their contents in logs.
+    // Publish only validated, runtime-safe sections through the native host.
+    const auto enabled = [](const char* name) {
+        const auto* flag = std::getenv(name);
+        return flag && std::string_view{flag} == "1";
+    };
+    const bool watch_config = enabled("CNETBOOT_WATCH_CONFIG");
     std::jthread watcher;
-    if (const auto* watch = std::getenv("CNETBOOT_WATCH_LOG_LEVEL");
-        watch && std::string_view{watch} == "1")
+    if (watch_config || enabled("CNETBOOT_WATCH_LOG_LEVEL"))
     {
         std::error_code ec;
         auto stamp = std::filesystem::last_write_time(configuration_file, ec);
-        watcher = std::jthread([&host, file = std::filesystem::path{configuration_file}, stamp]
+        const auto stats = host->components().shared<reload_stats>();
+        watcher = std::jthread([&host, stats, watch_config, file = std::filesystem::path{configuration_file}, stamp]
             (std::stop_token stop) mutable {
             while (!stop.stop_requested())
             {
@@ -235,6 +278,25 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
                 auto changed = std::filesystem::last_write_time(file, error);
                 if (error || changed == stamp) continue;
                 stamp = changed;
+                if (watch_config)
+                {
+                    const auto result = host->reload_configuration();
+                    if (!result)
+                    {
+                        ++stats->rejected;
+                        logger::warn{"Configuration reload rejected"};
+                        continue;
+                    }
+                    stats->restart_required.store(result->restart_required);
+                    if (result->applied)
+                    {
+                        ++stats->applied;
+                        logger::info{"Applied runtime-safe configuration changes"};
+                    }
+                    if (result->restart_required)
+                        logger::warn{"Validated configuration, some settings require restart"};
+                    continue;
+                }
                 auto candidate = app::load_configuration(file);
                 if (!candidate || !app::validate_configuration(*candidate))
                 {
@@ -257,7 +319,7 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
 
 auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> int
 {
-    const auto catalog = build_full_catalog(options);
+    auto catalog = build_full_catalog(options);
     if (!validate_catalog(catalog)) return 1;
 
     // 1. Load YAML via cnetmod's real configuration loader (with env expansion)
@@ -412,7 +474,7 @@ auto run_export_artifacts(const cli_invocation& cli,
         return 1;
     }
 
-    const auto catalog = build_full_catalog(options);
+    auto catalog = build_full_catalog(options);
     if (!validate_catalog(catalog)) return 1;
     const auto bundle = build_offline_contract_bundle(catalog, options);
     const auto openapi_json = cnetmod::json::write_document(bundle.openapi->build_document());
@@ -438,7 +500,9 @@ auto run_export_artifacts(const cli_invocation& cli,
     };
 
     std::println("cnetBoot offline contract export -> {}", out_dir.string());
-    if (!write_text("openapi.json", *openapi_json) ||
+    const auto modules = cnetmod::json::write_document(describe_catalog(catalog));
+    if (!modules || !write_text("modules.json", *modules) ||
+        !write_text("openapi.json", *openapi_json) ||
         !write_text("client.ts", ts_sdk) ||
         !write_text("rbac_seed.sql", rbac_sql) ||
         !write_text("cnetboot.proto", web::wire::export_proto(bundle.routes)))
@@ -460,6 +524,15 @@ auto dispatch_cli(int argc, char** argv, const bootstrap_options& options) -> in
     if (cli.command == "--version")
     {
         print_version(options.app_name, cli.json_output);
+        return 0;
+    }
+    if (cli.command == "modules")
+    {
+        auto catalog = build_full_catalog(options);
+        if (!validate_catalog(catalog)) return 1;
+        const auto json = cnetmod::json::write_document(describe_catalog(catalog));
+        if (!json) return 1;
+        std::println("{}", *json);
         return 0;
     }
     if (cli.command == "doctor")

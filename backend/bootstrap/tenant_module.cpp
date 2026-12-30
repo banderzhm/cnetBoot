@@ -186,7 +186,7 @@ auto tenant_module::register_components(app::registration_context& context)
         return std::make_shared<tenant_mod::webhook_dispatcher>(std::move(transport));
     });
 
-    di.singleton<cnetboot::framework::storage::object_storage>(
+    starters{di}.provide<cnetboot::framework::storage::object_storage>(
         [](app::component_resolver& r)
             -> std::shared_ptr<cnetboot::framework::storage::object_storage>
         {

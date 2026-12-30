@@ -168,7 +168,7 @@ jobs:
           ./backend/build-clang/cnetboot_server --version
           ./backend/build-clang/cnetboot_server --version --json
           ./backend/build-clang/cnetboot_server doctor --config backend/build-clang/application.yaml
-          export CNETBOOT_GRPC_REFLECTION=1 CNETBOOT_TEST_NATIVE_STREAMS=1
+          export CNETBOOT_GRPC_REFLECTION=1 CNETBOOT_TEST_NATIVE_STREAMS=1 CNETBOOT_WATCH_CONFIG=1
           export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
           source "$RUNNER_TEMP/rpc/bin/activate"
           out="$RUNNER_TEMP/contracts"
@@ -194,6 +194,7 @@ jobs:
           curl -fsS http://127.0.0.1:8080/health/ready
           echo
           MYSQL_PWD="$CNETBOOT_DATABASE_PASSWORD" mysql -h127.0.0.1 -ucnetboot cnetboot -e "INSERT IGNORE INTO sys_role(role_name,role_key,data_scope) VALUES ('Consumer','consumer',5)"
+          python backend/testing/config_reload.py "$RUNNER_TEMP/interop.yaml"
           timeout 20 backend/build-clang/testing/cnetboot_framework_rpc_client_test http://127.0.0.1:8080
           PYTHONPATH="$out/sdk/python" timeout 40 python backend/testing/duplex_interop.py
           timeout 60 python backend/testing/wire_interop.py "$out/cnetboot.proto"
@@ -212,6 +213,7 @@ jobs:
             cmake -S backend -B backend/build-clang -DCNETBOOT_SERVER_PROFILE="$profile"
             cmake --build backend/build-clang --target cnetboot_server --parallel 4
             backend/build-clang/cnetboot_server export-artifacts --out "$RUNNER_TEMP/$profile"
+            ctest --test-dir backend/build-clang -R "^cnetboot_cli_contract$" --output-on-failure
             test ! -e backend/build-clang/mapper/ChatMapper.xml
             test ! -e backend/build-clang/migrations/V005__chat.sql
             if [[ "$profile" == kernel ]]; then

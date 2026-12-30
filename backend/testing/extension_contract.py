@@ -16,9 +16,12 @@ subprocess.run([sys.argv[1], "doctor", "--config", "application.yaml"], cwd=prof
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     subprocess.run([sys.argv[1], "export-artifacts", "--out", directory], check=True, timeout=20)
+    catalog = json.loads((root / "modules.json").read_text(encoding="utf8"))
+    assert catalog["modules"] == [{"name": "platform", "requires": []},
+                                  {"name": "sample_extension", "requires": ["platform"]}]
     spec = json.loads((root / "openapi.json").read_text(encoding="utf8"))
     assert spec["info"]["title"] == "SampleExtension API"
     assert list(spec["paths"]) == ["/sample_extension/echo"]
     proto = (root / "cnetboot.proto").read_text(encoding="utf8")
-    if "service " in proto:
+    if catalog["rpc"]:
         assert "rpc EchoSampleExtension" in proto, proto

@@ -128,6 +128,10 @@ cnetboot_application(cnetboot_downstream_billing_app_test
 add_test(NAME cnetboot_downstream_billing_app
     COMMAND cnetboot_downstream_billing_app_test)
 
+add_executable(cnetboot_module_services_test module_services.cpp)
+target_link_libraries(cnetboot_module_services_test PRIVATE cnetmod::runtime cnetboot::kernel_bootstrap)
+add_test(NAME cnetboot_module_services COMMAND cnetboot_module_services_test)
+
 add_executable(cnetboot_billing_mysql_tx_test billing_mysql_tx.cpp)
 target_link_libraries(cnetboot_billing_mysql_tx_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::mysql cnetmod::orm
@@ -165,11 +169,13 @@ if(TARGET cnetboot_server)
         add_executable(cnetboot_extension_test "${CMAKE_CURRENT_BINARY_DIR}/sample_extension.cpp")
         target_link_libraries(cnetboot_extension_test PRIVATE cnetmod::runtime cnetboot::bootstrap)
         cnetboot_configure_profile("${CMAKE_CURRENT_BINARY_DIR}/sample_extension" kernel)
+        target_compile_definitions(cnetboot_extension_test PRIVATE CNETBOOT_MODULE_SELF_TEST)
+        add_test(NAME cnetboot_extension_self_test COMMAND cnetboot_extension_test --self-test)
         add_test(NAME cnetboot_extension_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/extension_contract.py"
                 $<TARGET_FILE:cnetboot_extension_test> "${CMAKE_CURRENT_BINARY_DIR}/sample_extension")
         add_test(NAME cnetboot_cli_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/cli_contract.py"
-                $<TARGET_FILE:cnetboot_server> "${CMAKE_CURRENT_SOURCE_DIR}/../config/application.yaml")
+                $<TARGET_FILE:cnetboot_server> "${CMAKE_BINARY_DIR}/application.yaml" "${CNETBOOT_SERVER_PROFILE}")
     endif()
 endif()

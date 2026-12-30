@@ -15,6 +15,20 @@ import cnetboot.bootstrap.kernel;
 
 export namespace cnetboot::bootstrap {
 
+template <typename... Ts>
+struct type_list {};
+
+/// Declarative alias for module dependency lists:
+///   using dependencies = cnetboot::bootstrap::requires_modules<tenant_module>;
+template <typename... Ts>
+using requires_modules = type_list<Ts...>;
+
+template<class... Types>
+auto module_types(type_list<Types...>) -> std::vector<std::type_index>
+{
+    return {std::type_index{typeid(Types)}...};
+}
+
 // One binding declaration for both live DI services and offline DTO metadata.
 template<class Service>
 class service_routes
@@ -25,16 +39,48 @@ public:
     service_routes(cnetboot::framework::web::api_router api, std::shared_ptr<Service> service)
         : api_{std::move(api)}, service_{std::move(service)} {}
 
-    template<class Result, class Argument>
-    void post(cnetboot::framework::web::api_route_spec spec, Result (Service::*method)(Argument))
+    using spec_type = cnetboot::framework::web::api_route_spec;
+
+private:
+    template<class Method>
+    auto capture(Method method) const
     {
-        using Request = std::remove_cvref_t<Argument>;
         if (!method) throw std::invalid_argument("Missing service method");
-        api_.template post_json<Request>(std::move(spec),
-            [service = service_, method](const Request& request) -> Result {
-                if (!service) throw std::logic_error("Cannot invoke an offline service");
-                return std::invoke(method, *service, request);
-            });
+        return [service = service_, method](auto&&... args)
+            -> std::invoke_result_t<Method, Service&, decltype(args)...> {
+            if (!service) throw std::logic_error("Cannot invoke an offline service");
+            return std::invoke(method, *service, std::forward<decltype(args)>(args)...);
+        };
+    }
+public:
+    template<class Result, class Argument>
+    void post(spec_type spec, Result (Service::*method)(Argument))
+    {
+        api_.template post_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+    }
+
+    template<class Result, class Argument>
+    void put(spec_type spec, Result (Service::*method)(Argument))
+    {
+        api_.template put_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+    }
+
+    template<class Result, class Argument>
+    void patch(spec_type spec, Result (Service::*method)(Argument))
+    {
+        api_.template patch_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+    }
+
+    template<class Result>
+    void get(spec_type spec, Result (Service::*method)())
+    {
+        api_.get_json(std::move(spec), capture(method));
+    }
+
+    template<class Result>
+    void del(spec_type spec, Result (Service::*method)())
+    {
+        api_.del_json(std::move(spec), capture(method));
     }
 };
 
@@ -44,10 +90,24 @@ class service_module : public cnetboot_module
 public:
     auto name() const -> std::string_view override { return Derived::module_name; }
 
+    auto requirements() const -> std::vector<std::type_index> override
+    {
+        if constexpr (requires { typename Derived::dependencies; })
+            return module_types(typename Derived::dependencies{});
+        else
+            return {};
+    }
+
+    using service_type = Service;
+    static void install(cnetmod::application::component_collection& components)
+    {
+        default_service<Service, Dependencies...>(components);
+    }
+
     auto register_components(cnetmod::application::registration_context& ctx)
         -> std::expected<void, std::string> override
     {
-        default_service<Service, Dependencies...>(ctx.components);
+        install(ctx.components);
         return {};
     }
 
@@ -68,14 +128,6 @@ public:
         Derived::bind(routes);
     }
 };
-
-template <typename... Ts>
-struct type_list {};
-
-/// Declarative alias for module dependency lists:
-///   using dependencies = cnetboot::bootstrap::requires_modules<tenant_module>;
-template <typename... Ts>
-using requires_modules = type_list<Ts...>;
 
 template <typename T>
 inline constexpr bool is_type_list_v = false;
@@ -100,6 +152,13 @@ template <typename T>
 concept has_module_dependencies = requires {
     typename T::dependencies;
 };
+
+template<class Module, bool = has_module_dependencies<Module>>
+struct declared_dependencies { using type = type_list<>; };
+template<class Module>
+struct declared_dependencies<Module, true> { using type = typename Module::dependencies; };
+template<class Module>
+using declared_dependencies_t = typename declared_dependencies<Module>::type;
 
 template <typename Module>
 consteval auto module_dependency_declaration_valid() noexcept -> bool

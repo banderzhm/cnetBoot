@@ -19,7 +19,21 @@ def run(*args, success=True, failure_code=1):
 
 
 with tempfile.TemporaryDirectory() as temp:
+    modules = json.loads(run("modules"))["modules"]
+    graph = {m["name"]: m["requires"] for m in modules}
     root = Path(temp)
+    profile = sys.argv[3]
+    if profile == "kernel":
+        assert graph == {"platform": []}
+        run("doctor", "--config", sys.argv[2])
+        run("export-artifacts", "--out", temp)
+        assert not json.loads((root / "openapi.json").read_text(encoding="utf8"))["paths"]
+        sys.exit(0)
+    assert graph["billing"] == ["platform", "tenant"]
+    if profile == "full":
+        assert graph["chat"] == ["platform", "ai"]
+    else:
+        assert "chat" not in graph and "ai" not in graph
     config = root / "application.yaml"
     run("doctor", "--config", str(config), "--json", success=False)
     template = Path(sys.argv[2]).read_text(encoding="utf8").replace(
@@ -68,8 +82,9 @@ with tempfile.TemporaryDirectory() as temp:
         assert "string username = 1;" in proto and "int64 expires_in = 4;" in proto
         assert "application/x-protobuf" in login["requestBody"]["content"]
         assert "application/x-protobuf" in login["responses"]["200"]["content"]
-        assert "rpc CreateChatSession(ChatSessionRequest) returns (ChatSessionResponse);" in proto
-        assert "rpc ListLlmProviders(Empty) returns (LlmCatalogResponse);" in proto
+        if profile == "full":
+            assert "rpc CreateChatSession(ChatSessionRequest) returns (ChatSessionResponse);" in proto
+            assert "rpc ListLlmProviders(Empty) returns (LlmCatalogResponse);" in proto
         assert "rpc CreateTenantApiKey(CreateApiKeyRequest)" in proto
         assert "rpc CreateBillingCheckout(CheckoutRequest)" in proto
         assert "rpc ListSystemUsers(ListSystemUsersRequest)" in proto
@@ -82,11 +97,14 @@ with tempfile.TemporaryDirectory() as temp:
     for operation in paths["/api/v1/files"].values():
         assert any(p["in"] == "query" and p["name"] == "key" and p["required"]
                    for p in operation["parameters"])
-    chat = paths["/api/v1/chat/sessions/{id}/messages"]["post"]
-    assert "content" in chat["requestBody"]["content"]["application/json"]["schema"]["required"]
-    assert "text/event-stream" in chat["responses"]["200"]["content"]
+    if profile == "full":
+        chat = paths["/api/v1/chat/sessions/{id}/messages"]["post"]
+        assert "content" in chat["requestBody"]["content"]["application/json"]["schema"]["required"]
+        assert "text/event-stream" in chat["responses"]["200"]["content"]
     sdk = (root / "client.ts").read_text(encoding="utf8")
-    for text in ("refreshToken: string", "accessToken: string", "content: string",
+    if profile == "full":
+        assert "content: string" in sdk
+    for text in ("refreshToken: string", "accessToken: string",
                  "uploadTenantFile(body: BodyInit", "range?: string): Promise<Response>"):
         assert text in sdk, text
     seed = (root / "rbac_seed.sql").read_text(encoding="utf8")

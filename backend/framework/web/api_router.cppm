@@ -359,6 +359,12 @@ public:
     }
 
     template<typename BodyDto, typename Handler>
+    auto put_json(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        return unary<BodyDto>("PUT", std::move(spec), std::forward<Handler>(handler));
+    }
+
+    template<typename BodyDto, typename Handler>
     auto patch_json(api_route_spec spec, Handler&& handler) -> api_router&
     {
         return unary<BodyDto>("PATCH", std::move(spec), std::forward<Handler>(handler));
@@ -525,6 +531,7 @@ private:
             };
         if (spec.decorate) dispatch = spec.decorate(std::move(dispatch));
         if (verb == "GET") routes_->get(spec.path, dispatch, meta);
+        else if (verb == "PUT") routes_->put(spec.path, dispatch, meta);
         else if (verb == "PATCH") routes_->patch(spec.path, dispatch, meta);
         else if (verb == "DELETE") routes_->del(spec.path, dispatch, meta);
         else routes_->post(spec.path, dispatch, meta);

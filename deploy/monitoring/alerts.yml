@@ -47,7 +47,7 @@ groups:
           description: "Possible memory leak or unbounded cache growth during soak load."
 
       - alert: CnetBootOutboxStalled
-        expr: cnetboot_outbox_overdue_ms > 60000
+        expr: cnetboot_outbox_overdue_ms > on (job, instance) cnetboot_outbox_overdue_threshold_ms
         for: 1m
         labels:
           severity: warning
@@ -77,6 +77,21 @@ groups:
           severity: warning
         annotations:
           summary: "cnetBoot BillingUnresolved threshold exceeded"
+
+      - alert: CnetBootConfigRejected
+        expr: increase(cnetboot_config_rejected_total[5m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Application rejected an updated configuration"
+
+      - alert: CnetBootSlowJob
+        expr: cnetboot_job_last_duration_ms > on (job, instance) group_left cnetboot_slow_job_threshold_ms
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Scheduled job {{ $labels.name }} exceeded its configured threshold"
 
       - alert: CnetBootJobStalled
         expr: cnetboot_job_stalled == 1

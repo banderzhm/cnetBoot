@@ -58,16 +58,55 @@ Use a configured backend build with the cnetmod SDK. Enable external projects wi
 cmake -S backend -B backend/build-clang -DCNETBOOT_SERVER_PROFILE=kernel -DCNETBOOT_EXTENSIONS="$PWD/extensions/sample_extension"
 cmake --build backend/build-clang --target sample_extension_server
 cd backend/build-clang/extensions/sample_extension
+./sample_extension_server modules
 ./sample_extension_server doctor
 ./sample_extension_server serve
 ```
 
 The helper generates a kernel application.yaml plus mapper and migrations directories. Supply the database password and JWT secret through the environment as for the main server. The sample anonymous echo endpoint is for smoke tests. Apply the appropriate authorization policy before adding business operations.
 
-The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares POST operations once. Offline export reads the same method signatures without constructing the business service. The CLI host checks the live OpenAPI and Protobuf contracts against the offline declarations before serving requests. Legacy native modules contributing public operations must provide declare_native_offline_contract. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
+The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares GET, POST, PUT, PATCH and DELETE operations once. Use get and del for methods without a request body. Use post, put and patch for methods accepting one DTO. Use api_router directly for path parameters, custom request metadata, files and streams. Offline export reads the same method signatures without constructing the business service. The CLI host checks the live OpenAPI and Protobuf contracts against the offline declarations before serving requests. Legacy native modules contributing public operations must provide declare_native_offline_contract. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
 
 ## Job ownership
 
 Register jobs during composition. The final host module starts the driver after all startup hooks succeed. Use local_only for maintenance of process-local state. Distributed jobs should use guarded_handler and check job_context.cancelled() after each asynchronous call and before committing changes. The owner string is a lease identity valid during the callback. It is not a monotonically increasing database version. Use transactional version checks or idempotency keys for irreversible work. Cancellation cannot undo an external request already accepted by a remote system.
 
 Watch cnetboot_job_stalled and cnetboot_job_lease_losses_total alongside failures and lock contention. The scheduler cancels guarded work when renewal fails. Existing parameterless callbacks retain their original behavior. The host cancels managed loops on shutdown.
+
+## Module catalog and diagnostics
+
+The built-in catalog is in backend/cmake/ModuleCatalog.cmake. Each entry specifies its C++ bootstrap name, profiles, direct dependencies, configuration sections and owned migration versions. CMake generates the server imports, link list and catalog. A static assertion checks that the C++ dependency type list agrees with the catalog. The architecture gate still reviews the allowed business domains. Keep applied SQL files immutable. New module-specific SQL and XML files belong in the module's migrations and mapper directories. Duplicate migration versions are rejected during configuration.
+
+Use the modules command to print startup order and direct dependencies, including the platform root. The same data is included as modules.json in export-artifacts. This describes the application module catalog. Native registration callbacks are opaque to the catalog. The CLI rejects missing or cyclic declared dependencies before composition.
+
+For an extension generated with BUILD_TESTING enabled, run its isolated test without starting MySQL or Redis.
+
+```sh
+ctest --test-dir backend/build-clang -R '^sample_extension_self_test$' --output-on-failure
+```
+
+The module_test_context fixture builds a real component container, accepts a component_collection of overrides and binds the module to an in-process HTTP router. Use client() for requests, schema() for OpenAPI operations and proto() for the protobuf schema. Supply middleware explicitly for tests that exercise a particular chain. This fixture does not start production authentication, migrations or background services. See backend/testing/module_services.cpp for five HTTP methods and their gRPC calls.
+
+## Conditional infrastructure
+
+Set bootstrap_options.configure_starters to register replacements before the platform adapters. The callback receives registration_context, including typed options. A starter factory runs through the native resolver. An explicit replacement takes priority over a default factory. The when_present helper checks previously registered component types in the current collection. Named registrations must use the same name as the consumer.
+
+```cpp
+options.configure_starters = [](cnetmod::application::registration_context& ctx)
+    -> std::expected<void, std::string> {
+    cnetboot::bootstrap::starters defaults{ctx.components};
+    defaults.provide<clock_service>([](auto&) {
+        return std::make_shared<clock_service>();
+    });
+    defaults.when_present<report_service, clock_service>([](auto& resolver) {
+        return std::make_shared<report_service>(resolver.template shared<clock_service>());
+    });
+    return {};
+};
+```
+
+## Configuration reload
+
+Enable CNETBOOT_WATCH_CONFIG=1 to watch the configuration file. Replace the file atomically. The host validates updated sections before publishing runtime-safe options. The diagnostics section accepts positive slow_job_ms and outbox_overdue_ms values. An invalid threshold keeps the last valid snapshot. Listener port changes require a restart. To restore an earlier configuration, replace the file with the previous valid revision. The watcher does not store copies of configuration secrets. CNETBOOT_WATCH_LOG_LEVEL=1 remains available for log-only changes if the full watcher is disabled.
+
+Monitor cnetboot_config_applied_total, cnetboot_config_rejected_total and cnetboot_config_restart_required. The two threshold gauges feed the Prometheus alerts for slow jobs and overdue outbox deliveries. Configuration values used to construct services remain fixed until restart unless the owner explicitly uses a runtime-safe monitor.

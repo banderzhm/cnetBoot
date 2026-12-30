@@ -43,6 +43,46 @@ class cnetboot_module : public cnetmod::application::application_module
 {
 public:
     virtual void declare_offline_contract(const offline_contract_context&) const {}
+    [[nodiscard]] virtual auto requirements() const -> std::vector<std::type_index> { return {}; }
+};
+
+// Registration is confined to startup. Existing explicit bindings win.
+class starters
+{
+    cnetmod::application::component_collection& components_;
+public:
+    explicit starters(cnetmod::application::component_collection& components)
+        : components_{components} {}
+
+    template<class T, class Factory>
+    auto provide(Factory factory, std::string name = {}, bool enabled = true) -> bool
+    {
+        if (!enabled || components_.contains<T>(name)) return false;
+        components_.singleton<T>(std::move(name), std::move(factory));
+        return true;
+    }
+
+    template<class T, class... Required, class Factory>
+    auto when_present(Factory factory) -> bool
+    {
+        return provide<T>(std::move(factory), {}, (components_.contains<Required>() && ...));
+    }
+};
+
+using starter_hook = std::function<std::expected<void, std::string>(
+    cnetmod::application::registration_context&)>;
+
+struct diagnostics_options
+{
+    std::int64_t slow_job_ms{5000};
+    std::int64_t outbox_overdue_ms{60000};
+};
+
+struct reload_stats
+{
+    std::atomic<std::uint64_t> applied{};
+    std::atomic<std::uint64_t> rejected{};
+    std::atomic<bool> restart_required{};
 };
 
 struct platform_options
@@ -113,6 +153,8 @@ public:
 
     [[nodiscard]] auto kernel_only() const noexcept -> bool { return kernel_only_; }
 
+    void configure_starters(starter_hook hook) { starters_ = std::move(hook); }
+
     void set_api_info(std::string title, std::string version)
     {
         api_title_ = std::move(title);
@@ -130,6 +172,7 @@ public:
         -> cnetmod::task<std::expected<void, std::error_code>> override;
 
 private:
+    starter_hook starters_;
     bool kernel_only_{false};
     std::string api_title_{"cnetBoot SaaS API"};
     std::string api_version_{"1.0.0"};
@@ -204,6 +247,10 @@ inline void register_modules(
 }
 
 } // namespace cnetboot::bootstrap
+
+CNETMOD_JSON(cnetboot::bootstrap::diagnostics_options,
+    CNETMOD_JSON_FIELD(slow_job_ms),
+    CNETMOD_JSON_FIELD(outbox_overdue_ms))
 
 CNETMOD_JSON(cnetboot::bootstrap::platform_options,
     CNETMOD_JSON_FIELD(mapper_directory),

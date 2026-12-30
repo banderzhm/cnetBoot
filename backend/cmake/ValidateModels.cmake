@@ -2,9 +2,12 @@
 # modules into the kernel or requiring a running database at build time.
 file(GLOB_RECURSE model_sources CONFIGURE_DEPENDS
     "modules/*/domain/*.cppm" "platform/*.cppm" "framework/*.cppm")
-if(NOT CNETBOOT_SERVER_PROFILE STREQUAL "full")
-    list(FILTER model_sources EXCLUDE REGEX "/modules/(ai|chat)/")
-endif()
+cnetboot_profile_modules(probe_modules "${CNETBOOT_SERVER_PROFILE}")
+foreach(item IN LISTS boot_catalog)
+    if(NOT item IN_LIST probe_modules)
+        list(FILTER model_sources EXCLUDE REGEX "/modules/${item}/")
+    endif()
+endforeach()
 set(probes "")
 foreach(source IN LISTS model_sources)
     file(READ "${source}" body)

@@ -96,6 +96,13 @@ auto platform_module::name() const -> std::string_view { return "platform"; }
 
 void platform_module::configure_options(app::options_registry& options)
 {
+    options.section<diagnostics_options>("diagnostics")
+        .reload(app::options_reload::runtime_safe)
+        .validate([](const diagnostics_options& settings) -> std::expected<void, std::string> {
+            if (settings.slow_job_ms <= 0 || settings.outbox_overdue_ms <= 0)
+                return std::unexpected{"diagnostic thresholds must be positive"};
+            return {};
+        });
     options.section<platform_options>("platform")
         .validate(validate_platform_options);
     if (!kernel_only_)
@@ -135,6 +142,12 @@ auto platform_module::register_components(app::registration_context& context)
                      options->slow_query_threshold_ms};
     }
 
+    if (starters_)
+    {
+        if (auto configured = starters_(context); !configured) return configured;
+    }
+    starters defaults{di};
+    di.instance<reload_stats>(std::make_shared<reload_stats>());
     di.singleton<durable_wiring_state>([](app::component_resolver&) {
         return std::make_shared<durable_wiring_state>();
     });
@@ -171,28 +184,28 @@ auto platform_module::register_components(app::registration_context& context)
                 r.get<app::redis_service>(std::string{session_cache}).make_template());
         });
 
-    di.singleton<concurrency::lock_store>(
+    defaults.provide<concurrency::lock_store>(
         [](app::component_resolver& r) -> std::shared_ptr<concurrency::lock_store> {
             auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
             return std::make_shared<concurrency::redis_lock_store>(redis);
         });
-    di.singleton<concurrency::distributed_lock_manager>([](app::component_resolver& r) {
+    defaults.provide<concurrency::distributed_lock_manager>([](app::component_resolver& r) {
         return std::make_shared<concurrency::distributed_lock_manager>(
             r.shared<concurrency::lock_store>());
     });
 
-    di.singleton<web::distributed_rate_limit_store>(
+    defaults.provide<web::distributed_rate_limit_store>(
         [](app::component_resolver& r) -> std::shared_ptr<web::distributed_rate_limit_store> {
             auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
             return std::make_shared<web::redis_rate_limit_store>(redis);
         });
-    di.singleton<web::idempotency_store>(
+    defaults.provide<web::idempotency_store>(
         [](app::component_resolver& r) -> std::shared_ptr<web::idempotency_store> {
             auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
             return std::make_shared<web::redis_idempotency_store>(redis);
         });
 
-    di.singleton<migration::migration_executor>(
+    defaults.provide<migration::migration_executor>(
         [](app::component_resolver& r) -> std::shared_ptr<migration::migration_executor> {
             auto& mysql = r.get<app::mysql_service>(std::string{primary_data_source});
             return std::make_shared<migration::mysql_migration_executor>(mysql);
@@ -206,35 +219,35 @@ auto platform_module::register_components(app::registration_context& context)
         return std::make_shared<startup_migration_state>();
     });
 
-    di.singleton<outbox::outbox_store>(
+    defaults.provide<outbox::outbox_store>(
         [](app::component_resolver& r) -> std::shared_ptr<outbox::outbox_store> {
             auto& mysql = r.get<app::mysql_service>(std::string{primary_data_source});
             return std::make_shared<outbox::mysql_outbox_store>(mysql);
         });
-    di.singleton<outbox::outbox_relay>([](app::component_resolver& r) {
+    defaults.provide<outbox::outbox_relay>([](app::component_resolver& r) {
         return std::make_shared<outbox::outbox_relay>(r.shared<outbox::outbox_store>());
     });
 
-    di.singleton<scheduler::distributed_job_scheduler>([](app::component_resolver& r) {
+    defaults.provide<scheduler::distributed_job_scheduler>([](app::component_resolver& r) {
         return std::make_shared<scheduler::distributed_job_scheduler>(
             r.shared<concurrency::distributed_lock_manager>());
     });
-    di.singleton<flags::feature_flag_service>([](app::component_resolver&) {
+    defaults.provide<flags::feature_flag_service>([](app::component_resolver&) {
         return std::make_shared<flags::feature_flag_service>();
     });
-    di.singleton<flags::mysql_feature_flag_loader>([](app::component_resolver& r) {
+    defaults.provide<flags::mysql_feature_flag_loader>([](app::component_resolver& r) {
         auto& mysql = r.get<app::mysql_service>(std::string{primary_data_source});
         return std::make_shared<flags::mysql_feature_flag_loader>(
             mysql, r.get<flags::feature_flag_service>());
     });
-    di.singleton<health::readiness_aggregator>([](app::component_resolver&) {
+    defaults.provide<health::readiness_aggregator>([](app::component_resolver&) {
         return std::make_shared<health::readiness_aggregator>();
     });
-    di.singleton<web::outbound_http_client>([](app::component_resolver& r) {
+    defaults.provide<web::outbound_http_client>([](app::component_resolver& r) {
         auto& exec = r.get<app::execution_context>();
         return std::make_shared<web::outbound_http_client>(&exec.control_event_loop());
     });
-    di.singleton<fw::mq::message_queue>([](app::component_resolver& r) {
+    defaults.provide<fw::mq::message_queue>([](app::component_resolver& r) {
         const auto opts =
             r.get<app::options_monitor<fw::config::mq_options>>(
                 fw::config::mq_section_name).current();
@@ -404,9 +417,17 @@ auto platform_module::compose(app::composition_context& context)
     context.routes.get(
         "/metrics",
         [metrics, drain, outbound_http, rpc_bindings, wiring = wiring_state_, jobs = scheduler_,
+            diagnostics = di.shared<app::options_monitor<diagnostics_options>>("diagnostics"),
+            reload = di.shared<reload_stats>(),
             queue = kernel_only_ ? nullptr : outbox_store](cnetmod::http::request_context& req) -> cnetmod::task<void>
         {
+            const auto settings = diagnostics->current();
             std::string body = metrics->serialize();
+            body += std::format("cnetboot_config_applied_total {}\ncnetboot_config_rejected_total {}\n"
+                "cnetboot_config_restart_required {}\ncnetboot_slow_job_threshold_ms {}\n"
+                "cnetboot_outbox_overdue_threshold_ms {}\n",
+                reload->applied.load(), reload->rejected.load(), int(reload->restart_required.load()),
+                settings->slow_job_ms, settings->outbox_overdue_ms);
             if (wiring && wiring->billing_metrics) body += wiring->billing_metrics();
             if (jobs)
                 for (const auto& job : jobs->stats())

@@ -70,6 +70,11 @@ services:
     maximum_size: 8
     connect_timeout_ms: 1000
     pool_timeout_ms: 500
+
+diagnostics:
+  slow_job_ms: 5000
+  outbox_overdue_ms: 60000
+
 platform:
   mapper_directory: mapper
   # Runtime profile: 'dev_memory' (local dev) or 'prod_durable' (fail-closed production).

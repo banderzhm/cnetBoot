@@ -26,6 +26,7 @@ struct bootstrap_options
     /// Optional offline contract hook paired with register_native_modules so
     /// doctor and export-artifacts stay consistent with runtime routes.
     native_offline_contract_declarator declare_native_offline_contract;
+    starter_hook configure_starters;
 };
 
 struct cli_invocation

@@ -60,7 +60,8 @@ add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
 target_sources(cnetboot_kernel_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm)
+    FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm
+        bootstrap/module_test_context.cppm)
 target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetboot::http_kernel
     cnetmod::runtime
@@ -162,22 +163,12 @@ add_library(cnetboot::bootstrap ALIAS cnetboot_bootstrap)
 target_sources(cnetboot_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES bootstrap/modules.cppm bootstrap/application.cppm)
+    FILES bootstrap/application.cppm)
 target_link_libraries(cnetboot_bootstrap PUBLIC
     cnetmod::runtime
     cnetmod::application
     cnetboot::kernel_bootstrap)
-if(CNETBOOT_SERVER_PROFILE STREQUAL "kernel")
-    target_compile_definitions(cnetboot_bootstrap PRIVATE CNETBOOT_KERNEL_CATALOG)
-else()
-    target_link_libraries(cnetboot_bootstrap PUBLIC
-        cnetboot::tenant_bootstrap cnetboot::billing_bootstrap cnetboot::identity_bootstrap)
-    if(CNETBOOT_SERVER_PROFILE STREQUAL "full")
-        target_link_libraries(cnetboot_bootstrap PUBLIC cnetboot::ai_bootstrap cnetboot::chat_bootstrap)
-    else()
-        target_compile_definitions(cnetboot_bootstrap PRIVATE CNETBOOT_SAAS_CATALOG)
-    endif()
-endif()
+cnetboot_generate_catalog(cnetboot_bootstrap "${CNETBOOT_SERVER_PROFILE}")
 
 target_compile_definitions(cnetboot_bootstrap PRIVATE
     CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
