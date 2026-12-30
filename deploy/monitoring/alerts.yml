@@ -45,3 +45,51 @@ groups:
         annotations:
           summary: "cnetBoot RSS grew by more than 128 MiB in 30m"
           description: "Possible memory leak or unbounded cache growth during soak load."
+
+      - alert: CnetBootOutboxStalled
+        expr: cnetboot_outbox_overdue_ms > 60000
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot OutboxStalled threshold exceeded"
+
+      - alert: CnetBootOutboxDeadLetters
+        expr: cnetboot_outbox_dead_letters > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot OutboxDeadLetters threshold exceeded"
+
+      - alert: CnetBootOutboxProbeFailed
+        expr: cnetboot_outbox_probe_ok == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot OutboxProbeFailed threshold exceeded"
+
+      - alert: CnetBootBillingUnresolved
+        expr: cnetboot_billing_unresolved_checkouts > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot BillingUnresolved threshold exceeded"
+
+      - alert: CnetBootJobFailures
+        expr: increase(cnetboot_job_failures_total[5m]) > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot JobFailures threshold exceeded"
+
+      - alert: CnetBootRpcFailureRate
+        expr: sum(rate(cnetboot_rpc_failed_total[5m])) / clamp_min(sum(rate(cnetboot_rpc_completed_total[5m])), 0.01) > 0.05
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cnetBoot RpcFailureRate threshold exceeded"

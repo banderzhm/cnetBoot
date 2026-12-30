@@ -1,4 +1,5 @@
 import std;
+import cnetboot.framework.web.wire;
 import cnetmod.protocol.http;
 import cnetboot.chat.controller.chat_route_context;
 import cnetboot.framework.config.llm_settings;
@@ -72,9 +73,11 @@ auto main() -> int
     cnetboot::chat::detail::declare_chat_handlers(routes, {});
 
     using enum cnetmod::http::http_method;
-    const std::vector<route_expectation> expected{
+    std::vector<route_expectation> expected{
+        {POST, "/api/auth/register", access_kind::anonymous, {}},
+        {POST, "/api/auth/claim-guest", access_kind::authenticated, {}},
         {POST, "/api/auth/login", access_kind::anonymous, {}},
-        {POST, "/api/auth/refresh", access_kind::authenticated, {}},
+        {POST, "/api/auth/refresh", access_kind::optional, {}},
         {POST, "/api/auth/logout", access_kind::authenticated, {}},
         {GET, "/api/v1/llm/providers", access_kind::anonymous, {}},
         {POST, "/api/v1/chat/sessions", access_kind::permission, "chat:session:create"},
@@ -86,8 +89,57 @@ auto main() -> int
         {POST, "/api/v1/chat/sessions/:id/messages", access_kind::permission, "chat:message:send"},
     };
 
+    namespace wire = cnetboot::framework::web::wire;
+    if (wire::enabled())
+    {
+        expected.push_back({POST, "/cnetboot.v1.AuthService/Login", access_kind::anonymous, {}});
+        expected.push_back({POST, "/cnetboot.v1.AuthService/Register", access_kind::anonymous, {}});
+        expected.push_back({POST, "/cnetboot.v1.AuthService/ClaimGuest", access_kind::authenticated, {}});
+        expected.push_back({POST, "/cnetboot.v1.AuthService/Refresh", access_kind::optional, {}});
+        expected.push_back({POST, "/cnetboot.v1.AuthService/Logout", access_kind::authenticated, {}});
+        expected.push_back({POST, "/cnetboot.v1.AiService/ListLlmProviders", access_kind::anonymous, {}});
+        for (auto method : {"CreateChatSession", "ListChatSessions", "GetChatSession",
+                            "UpdateChatSession", "DeleteChatSession", "ListChatMessages"})
+        {
+            const auto alias = find_endpoint(routes, POST, std::string("/cnetboot.v1.ChatService/") + method);
+            if (!alias) return 7;
+            auto binding = alias->metadata.find<wire::contract>();
+            if (!binding) return 8;
+            auto verb = std::string_view{method}.starts_with("Create") ? POST :
+                        std::string_view{method}.starts_with("Update") ? PATCH :
+                        std::string_view{method}.starts_with("Delete") ? DELETE_ : GET;
+            auto original = std::ranges::find_if(expected, [&](const auto& item) {
+                return item.path == binding->http_path && item.method == verb;
+            });
+            if (original == expected.end()) return 9;
+            expected.push_back({POST, alias->pattern, original->access, original->permission});
+        }
+        auto unary = expected;
+        for (const auto& route : unary)
+        {
+            if (!route.path.starts_with("/cnetboot.v1."))
+                continue;
+            auto method = find_endpoint(routes, POST, route.path);
+            if (!method)
+                return 5;
+            const auto* contract = method->metadata.find<wire::contract>();
+            if (!contract || contract->rpc_path != route.path ||
+                !std::ranges::any_of(expected, [&](auto& item) { return item.path == contract->http_path; }))
+                return 6;
+            auto path = wire::stream_name(route.path);
+            if (!path.empty())
+            {
+                auto stream = find_endpoint(routes, POST, path);
+                if (!stream) return 10;
+                expected.push_back({POST, stream->pattern, route.access, route.permission});
+            }
+        }
+    }
     if (routes.endpoints().size() != expected.size())
+    {
+        std::println(std::cerr, "Expected {} routes, got {}", expected.size(), routes.endpoints().size());
         return 1;
+    }
     for (const auto& route : expected)
     {
         const auto endpoint = find_endpoint(routes, route.method, route.path);

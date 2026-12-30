@@ -1,0 +1,90 @@
+"""Exercise production CLI wiring without connecting to external services."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+
+def run(*args, success=True, failure_code=1):
+    result = subprocess.run(
+        [sys.argv[1], *args], capture_output=True, text=True, timeout=15,
+        env=dict(os.environ, CNETBOOT_JWT_SECRET="test-secret-" * 5,
+                 CNETBOOT_DATABASE_PASSWORD="test-only"))
+    if result.returncode != (0 if success else failure_code):
+        raise RuntimeError(result.stdout + result.stderr)
+    return result.stdout
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    config = root / "application.yaml"
+    run("doctor", "--config", str(config), "--json", success=False)
+    template = Path(sys.argv[2]).read_text(encoding="utf8").replace(
+        '- "*"', '- "https://example.org"')
+    for service in ("", "mysql", "redis"):
+        yaml = template
+        if service:
+            pos = yaml.index("type: " + service)
+            yaml = yaml[:pos] + yaml[pos:].replace("enabled: true", "enabled: false", 1)
+        config.write_text(yaml, encoding="utf8")
+        result = json.loads(run("doctor", "--config", str(config), "--profile",
+                                "prod_durable", "--json", success=not service))
+        assert result["ok"] == (not service), result
+
+    previous = os.environ.get("CNETBOOT_PROFILE")
+    try:
+        os.environ["CNETBOOT_PROFILE"] = "invalid_test_profile"
+        run("doctor", "--config", str(config), success=False, failure_code=2)
+    finally:
+        if previous is None:
+            os.environ.pop("CNETBOOT_PROFILE")
+        else:
+            os.environ["CNETBOOT_PROFILE"] = previous
+
+    run("export-artifacts", "--out", temp)
+    paths = json.loads((root / "openapi.json").read_text(encoding="utf8"))["paths"]
+    for path, methods in paths.items():
+        for operation in methods.values():
+            params = operation.get("parameters", [])
+            for key in re.findall(r"\{([^}]+)\}", path):
+                assert sum(p["in"] == "path" and p["name"] == key and p["required"]
+                           for p in params) == 1, (path, params)
+    assert "get" in paths["/api/system/roles"]
+    assert "delete" in paths["/api/system/sessions/{user_id}"]
+    assert "get" in paths["/api/system/permissions/tree"]
+    proto = (root / "cnetboot.proto").read_text(encoding="utf8")
+    login = paths["/api/auth/login"]["post"]
+    if "x-grpc-path" in login:
+        assert login["x-grpc-path"] == "/cnetboot.v1.AuthService/Login"
+        assert "rpc Login(LoginRequest) returns (TokenReply);" in proto
+        assert "string username = 1;" in proto and "int64 expires_in = 4;" in proto
+        assert "application/x-protobuf" in login["requestBody"]["content"]
+        assert "application/x-protobuf" in login["responses"]["200"]["content"]
+        assert "rpc CreateChatSession(ChatSessionRequest) returns (ChatSessionResponse);" in proto
+        assert "rpc ListLlmProviders(Empty) returns (LlmCatalogResponse);" in proto
+        assert "rpc CreateTenantApiKey(CreateApiKeyRequest)" in proto
+        assert "rpc CreateBillingCheckout(CheckoutRequest)" in proto
+        assert "rpc ListSystemUsers(ListSystemUsersRequest)" in proto
+        assert "rpc InitMultipartFileUpload(MultipartInitRequest)" in proto
+    else:
+        assert "service AuthService" not in proto
+    refresh = paths["/api/auth/refresh"]["post"]["requestBody"]
+    assert not refresh["required"]
+    assert refresh["content"]["application/json"]["schema"]["required"] == ["refreshToken"]
+    for operation in paths["/api/v1/files"].values():
+        assert any(p["in"] == "query" and p["name"] == "key" and p["required"]
+                   for p in operation["parameters"])
+    chat = paths["/api/v1/chat/sessions/{id}/messages"]["post"]
+    assert "content" in chat["requestBody"]["content"]["application/json"]["schema"]["required"]
+    assert "text/event-stream" in chat["responses"]["200"]["content"]
+    sdk = (root / "client.ts").read_text(encoding="utf8")
+    for text in ("refreshToken: string", "accessToken: string", "content: string",
+                 "uploadTenantFile(body: BodyInit", "range?: string): Promise<Response>"):
+        assert text in sdk, text
+    seed = (root / "rbac_seed.sql").read_text(encoding="utf8")
+    for permission in ("role:list", "permission:list", "audit:list", "session:list",
+                       "session:revoke", "setting:list"):
+        assert "system:" + permission in seed, permission

@@ -1,6 +1,8 @@
 module cnetboot.system.controller.role_controller;
 
 import std;
+import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.api_router;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 import cnetboot.framework.error;
@@ -23,15 +25,14 @@ struct role_route_dependencies
 };
 
 [[nodiscard]] auto handle_list_roles(cnetmod::http::request_context& request,
-    const role_route_dependencies& dependencies) -> cnetmod::task<void>
+    const role_route_dependencies& dependencies) -> cnetmod::task<cnetboot::framework::web::typed_api_result<admin_role_page>>
 {
     auto service = dependencies.resolve_service(request);
     if (!service)
     {
-        cnetboot::framework::web::respond_error(request, service.error());
-        co_return;
+        co_return std::unexpected{service.error()};
     }
-    const auto query = request.query_string();
+    const auto query = cnetboot::framework::web::route_query(request);
     const auto page = cnetboot::framework::pagination::page_request{
         .page = cnetboot::framework::web::query::integer(query, "page").value_or(1),
         .page_size = cnetboot::framework::web::query::integer(query, "page_size")
@@ -41,8 +42,7 @@ struct role_route_dependencies
         page, cnetmod::http::url_decode(cnetmod::http::parse_query_param(query, "keyword")));
     if (!result)
     {
-        cnetboot::framework::web::respond_error(request, result.error());
-        co_return;
+        co_return std::unexpected{result.error()};
     }
     admin_role_page out;
     out.items.reserve(result->items.size());
@@ -59,21 +59,28 @@ struct role_route_dependencies
     out.total = result->total;
     out.page = result->page;
     out.page_size = result->page_size;
-    cnetboot::framework::web::respond_json(request, out);
-    co_return;
+    co_return out;
 }
 
 } // namespace
 
 void declare_role_routes(cnetmod::http::router& routes,
-    role_service_resolver resolve_service)
+    role_service_resolver resolve_service,
+    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi)
 {
     if (!resolve_service)
         throw std::invalid_argument{"role routes require a service resolver"};
-    routes.get("/api/system/roles",
-        cnetboot::framework::web::route_handler<role_route_dependencies>{
-            role_route_dependencies{std::move(resolve_service)}, &handle_list_roles},
-        cnetboot::security::requires_permission("system:role:list"));
+    cnetboot::framework::web::api_router api{routes, std::move(openapi)};
+    api.get_json(
+        {.path = "/api/system/roles", .summary = "List system roles",
+         .operation_id = "listSystemRoles", .tag = "system",
+         .permission = "system:role:list",
+         .parameters = {{.name = "page", .schema_type = "integer", .description = {}},
+                        {.name = "page_size", .schema_type = "integer", .description = {}},
+                        {.name = "keyword", .schema_type = "string", .description = {}}}},
+        [deps = role_route_dependencies{std::move(resolve_service)}](cnetmod::http::request_context& req) {
+            return handle_list_roles(req, deps);
+        });
 }
 
 } // namespace cnetboot::system

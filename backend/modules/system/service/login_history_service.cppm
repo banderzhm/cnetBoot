@@ -1,6 +1,7 @@
 export module cnetboot.system.service.login_history_service;
 
 import std;
+import cnetboot.framework.integration.ip_geolocation;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
@@ -8,10 +9,13 @@ import cnetboot.system.domain.sys_login_history;
 
 export namespace cnetboot::system {
 
+using location_lookup = std::function<cnetmod::task<cnetboot::framework::integration::ip_geolocation>(
+    std::string_view, std::string_view)>;
+
 class login_history_service
 {
 public:
-    login_history_service(cnetmod::application::application_runtime& runtime,
+    login_history_service(location_lookup lookup,
         std::shared_ptr<cnetmod::application::managed_repository<sys_login_history>> history,
         std::string geolocation_endpoint) noexcept;
 
@@ -25,7 +29,7 @@ public:
             cnetboot::framework::error::error_code>>;
 
 private:
-    cnetmod::application::application_runtime* runtime_;
+    location_lookup lookup_;
     std::shared_ptr<cnetmod::application::managed_repository<sys_login_history>> history_;
     std::string geolocation_endpoint_;
 };

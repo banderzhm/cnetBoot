@@ -228,15 +228,19 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
         "    if (this.tenantId) h['X-Tenant-Id'] = this.tenantId;\n"
         "    return h;\n"
         "  }\n\n"
-        "  private async requestJson<T>(method: string, path: string, body?: unknown): Promise<T> {\n"
+        "  private async request<T>(method: string, path: string, body?: unknown, binary = false, raw = false, range?: string): Promise<T> {\n"
+        "    const headers = this.headers(!binary && body !== undefined);\n"
+        "    if (range) headers['Range'] = range;\n"
         "    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {\n"
         "      method,\n"
-        "      headers: this.headers(body !== undefined),\n"
-        "      body: body !== undefined ? JSON.stringify(body) : undefined,\n"
+        "      headers,\n"
+        "      body: binary ? body as BodyInit : body !== undefined ? JSON.stringify(body) : undefined,\n"
         "    });\n"
         "    if (!res.ok) {\n"
         "      throw new Error(`HTTP ${res.status} ${method} ${path}: ${await res.text()}`);\n"
         "    }\n"
+        "    if (raw) return res as T;\n"
+        "    if (res.status === 204) return undefined as T;\n"
         "    return (await res.json()) as T;\n"
         "  }\n");
 
@@ -258,8 +262,10 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
         for (const auto& p : path_params)
             args.push_back(std::format("{}: string | number", p));
 
-        if (op.request_schema)
-            args.push_back(std::format("body: {}Request", pascal_name));
+        if (op.binary_request)
+            args.emplace_back("body: BodyInit");
+        else if (op.request_schema)
+            args.push_back(std::format("body{}: {}Request", op.optional_body ? "?" : "", pascal_name));
 
         std::vector<openapi_parameter> query_params;
         for (const auto& qp : op.parameters)
@@ -269,15 +275,19 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
         }
         if (!query_params.empty())
         {
+            bool required = false;
             std::string qtype = "{ ";
             for (const auto& qp : query_params)
             {
-                qtype.append(std::format("{}{}?: {}; ",
-                    qp.name, "", param_ts_type(qp.schema_type)));
+                required |= qp.required;
+                qtype.append(std::format("{}{}: {}; ",
+                    qp.name, qp.required ? "" : "?", param_ts_type(qp.schema_type)));
             }
             qtype.push_back('}');
-            args.push_back(std::format("query?: {}", qtype));
+            args.push_back(std::format("query{}: {}", required ? "" : "?", qtype));
         }
+        if (op.binary_response)
+            args.emplace_back("range?: string");
 
         std::string arg_list;
         for (std::size_t i = 0; i < args.size(); ++i)
@@ -287,9 +297,10 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
             arg_list.append(args[i]);
         }
 
-        const auto return_type = op.response_schema
-            ? std::format("Promise<{}Response>", pascal_name)
-            : std::string{"Promise<unknown>"};
+        const bool raw = op.binary_response || op.event_stream || http_method == "HEAD";
+        const auto result = raw ? std::string{"Response"} :
+            op.response_schema ? std::format("{}Response", pascal_name) : std::string{"unknown"};
+        const auto return_type = std::format("Promise<{}>", result);
         const auto ts_path = to_ts_template_path(op.path);
 
         out.append(std::format("\n  /** {} */\n", op.summary.empty() ? op.path : op.summary));
@@ -304,16 +315,11 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
                 "      }\n"
                 "    }\n"
                 "    const suffix = qs.toString() ? `?${qs.toString()}` : '';\n");
-            out.append(std::format("    return this.requestJson<{}>('{}', `{}${{suffix}}`{});\n",
-                op.response_schema ? std::format("{}Response", pascal_name) : "unknown",
-                http_method, ts_path, op.request_schema ? ", body" : ""));
         }
-        else
-        {
-            out.append(std::format("    return this.requestJson<{}>('{}', `{}`{});\n",
-                op.response_schema ? std::format("{}Response", pascal_name) : "unknown",
-                http_method, ts_path, op.request_schema ? ", body" : ""));
-        }
+        out.append(std::format("    return this.request<{}>('{}', `{}{}`, {}, {}, {}{});\n",
+            result, http_method, ts_path, query_params.empty() ? "" : "${suffix}",
+            op.request_schema || op.binary_request ? "body" : "undefined",
+            op.binary_request, raw, op.binary_response ? ", range" : ""));
         out.append("  }\n");
     }
 

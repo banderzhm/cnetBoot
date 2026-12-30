@@ -21,6 +21,9 @@ set(CNETBOOT_UNIT_TESTS
     framework_error_contract
     framework_pagination
     framework_route_contract
+    framework_wire_dto
+    framework_rpc_client
+    framework_rpc_codec_bench
     framework_jwt
     framework_sse_frames
     framework_rate_limit
@@ -46,6 +49,16 @@ target_link_libraries(cnetboot_framework_error_registry_test PRIVATE cnetboot::f
 target_link_libraries(cnetboot_framework_error_contract_test PRIVATE
     cnetmod::runtime cnetmod::application cnetboot::framework_core)
 target_link_libraries(cnetboot_framework_pagination_test PRIVATE cnetboot::framework_core)
+target_link_libraries(cnetboot_framework_rpc_codec_bench_test PRIVATE
+    cnetboot::framework_web cnetboot::system cnetboot::chat_web)
+target_link_libraries(cnetboot_framework_rpc_client_test PRIVATE
+    cnetmod::runtime cnetboot::framework_web cnetboot::ai)
+if(CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
+    target_compile_definitions(cnetboot_framework_rpc_client_test PRIVATE TEST_RPC=1)
+endif()
+target_link_libraries(cnetboot_framework_wire_dto_test PRIVATE
+    cnetboot::framework_web cnetboot::system cnetboot::ai cnetboot::chat_web
+    cnetboot::tenant cnetboot::billing)
 target_link_libraries(cnetboot_framework_route_contract_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::system_web cnetboot::ai cnetboot::ai_web cnetboot::chat_web)
 target_link_libraries(cnetboot_framework_jwt_test PRIVATE cnetmod::runtime)
@@ -63,7 +76,7 @@ target_link_libraries(cnetboot_framework_outbox_scheduler_platform_test PRIVATE
     cnetmod::runtime cnetmod::http cnetboot::framework_core
     cnetboot::framework_infra cnetboot::framework_web)
 target_link_libraries(cnetboot_identity_sessions_test PRIVATE
-    cnetmod::runtime cnetmod::redis cnetboot::security cnetboot::system)
+    cnetmod::runtime cnetmod::redis cnetboot::security cnetboot::system cnetboot::framework_web_redis)
 target_link_libraries(cnetboot_llm_provider_selection_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::openai
     cnetboot::ai cnetboot::framework_infra)
@@ -133,3 +146,19 @@ add_test(NAME cnetboot_framework_layering_boundaries
 set_tests_properties(cnetboot_framework_layering_boundaries PROPERTIES
     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 set_tests_properties(cnetboot_identity_sessions PROPERTIES SKIP_RETURN_CODE 77)
+
+if(TARGET cnetboot_server)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        if(CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
+            add_test(NAME cnetboot_rpc_deadlines
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/rpc_deadlines.py"
+                    $<TARGET_FILE:cnetboot_framework_rpc_client_test>)
+            set_tests_properties(cnetboot_rpc_deadlines PROPERTIES TIMEOUT 12
+                ENVIRONMENT "NO_PROXY=localhost,127.0.0.1;no_proxy=localhost,127.0.0.1")
+        endif()
+        add_test(NAME cnetboot_cli_contract
+            COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/cli_contract.py"
+                $<TARGET_FILE:cnetboot_server> "${CMAKE_CURRENT_SOURCE_DIR}/../config/application.yaml")
+    endif()
+endif()

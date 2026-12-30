@@ -47,7 +47,7 @@ services:
     instance: primary
     enabled: true
     required: true
-    host: 127.0.0.1
+    host: ${CNETBOOT_MYSQL_HOST:-127.0.0.1}
     port: 3306
     username: cnetboot
     password: ${CNETBOOT_DATABASE_PASSWORD}
@@ -64,7 +64,7 @@ services:
     instance: primary
     enabled: true
     required: true
-    host: 127.0.0.1
+    host: ${CNETBOOT_REDIS_HOST:-127.0.0.1}
     port: 6379
     minimum_size: 1
     maximum_size: 8
@@ -161,6 +161,8 @@ mq:
   consumer_group: cnetboot-workers
   consumer_name: ${CNETBOOT_NODE_ID:-node-1}
   stream_maxlen: 10000
+  # Redis 6.2+ XAUTOCLAIM. Set above the longest normal batch processing time.
+  claim_idle_ms: 60000
   batch_size: 64
   broker_url: ${CNETBOOT_MQ_BROKER_URL:-}
   username: ${CNETBOOT_MQ_USERNAME:-}

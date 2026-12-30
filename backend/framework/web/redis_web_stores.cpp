@@ -72,12 +72,14 @@ auto redis_idempotency_store::claim(
 {
     const auto ttl_s = std::to_string(std::max<std::int64_t>(1, in_progress_ttl.count()));
     const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 2> args{std::string{in_progress_marker}, ttl_s};
+    thread_local std::random_device rd;
+    const auto owner = std::format("IN_PROGRESS|{:08x}{:08x}{:08x}{:08x}", rd(), rd(), rd(), rd());
+    const std::array<std::string, 2> args{owner, ttl_s};
     const auto acquired = co_await redis_->eval_integer(claim_script, keys, args);
     if (!acquired)
         co_return std::unexpected{acquired.error().message()};
     if (*acquired == 1)
-        co_return idempotency_claim_result{.state = idempotency_claim_state::acquired};
+        co_return idempotency_claim_result{.state = idempotency_claim_state::acquired, .owner = owner};
 
     const auto existing = co_await redis_->get(key);
     if (!existing)
@@ -95,23 +97,42 @@ auto redis_idempotency_store::claim(
 
 auto redis_idempotency_store::complete(
     std::string_view key,
-    const cached_idempotent_response& response,
+    std::string_view owner, const cached_idempotent_response& response,
     std::chrono::seconds completed_ttl)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    const auto encoded = encode_completed(response);
-    const auto saved = co_await redis_->set(
-        key, encoded, cnetmod::redis::ttl_seconds{completed_ttl});
-    if (!saved)
-        co_return std::unexpected{saved.error().message()};
+    constexpr std::string_view script =
+        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end "
+        "if ARGV[3]=='0' then redis.call('SET',KEYS[1],ARGV[2]) "
+        "else redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end return 1";
+    const std::array<std::string, 1> keys{std::string{key}};
+    const std::array<std::string, 3> args{std::string{owner}, encode_completed(response),
+        std::to_string(completed_ttl.count())};
+    auto saved = co_await redis_->eval_integer(script, keys, args);
+    if (!saved) co_return std::unexpected{saved.error().message()};
+    if (*saved != 1) co_return std::unexpected{std::string{"idempotency lease lost"}};
     co_return {};
 }
 
-auto redis_idempotency_store::abandon(std::string_view key)
+auto redis_idempotency_store::renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
+    -> cnetmod::task<bool>
+{
+    constexpr std::string_view script =
+        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end return redis.call('EXPIRE',KEYS[1],ARGV[2])";
+    const std::array<std::string, 1> keys{std::string{key}};
+    const std::array<std::string, 2> args{std::string{owner}, std::to_string(ttl.count())};
+    auto result = co_await redis_->eval_integer(script, keys, args);
+    co_return result && *result == 1;
+}
+
+auto redis_idempotency_store::abandon(std::string_view key, std::string_view owner)
     -> cnetmod::task<void>
 {
-    (void)co_await redis_->del(key);
-    co_return;
+    constexpr std::string_view script =
+        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end return redis.call('DEL',KEYS[1])";
+    const std::array<std::string, 1> keys{std::string{key}};
+    const std::array<std::string, 1> args{std::string{owner}};
+    (void)co_await redis_->eval_integer(script, keys, args);
 }
 
 redis_rate_limit_store::redis_rate_limit_store(

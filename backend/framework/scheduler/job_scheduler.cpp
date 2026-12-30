@@ -1,6 +1,7 @@
 module cnetboot.framework.scheduler.job_scheduler;
 
 import std;
+import cnetboot.framework.concurrency.lease_renewal;
 import cnetmod.coro.task;
 import cnetboot.framework.concurrency.distributed_lock;
 
@@ -67,7 +68,18 @@ auto distributed_job_scheduler::run_once(std::string_view job_name)
     std::expected<void, std::string> result;
     try
     {
-        result = co_await entry->def.handler();
+        if (lease)
+        {
+            bool lost = false;
+            auto renew = [&]() -> cnetmod::task<bool> {
+                auto extended = co_await lease->extend(entry->def.lock_ttl);
+                co_return extended && *extended;
+            };
+            result = co_await concurrency::with_renewal(entry->def.lock_ttl,
+                entry->def.handler, renew, lost);
+            if (lost) result = std::unexpected{std::string{"job lease renewal failed"}};
+        }
+        else result = co_await entry->def.handler();
     }
     catch (const std::exception& ex)
     {
@@ -79,7 +91,11 @@ auto distributed_job_scheduler::run_once(std::string_view job_name)
     }
 
     if (lease)
-        (void)co_await lease->release();
+    {
+        auto released = co_await lease->release();
+        if ((!released || !*released) && result)
+            result = std::unexpected{std::string{"job lease lost before release"}};
+    }
 
     const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now() - started).count();

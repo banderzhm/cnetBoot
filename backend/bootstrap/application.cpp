@@ -11,6 +11,7 @@ import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.security.permission_sync;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.wire;
 import cnetboot.framework.web.ts_sdk_emitter;
 
 namespace cnetboot::bootstrap {
@@ -162,12 +163,13 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
 auto run(std::string configuration_file, const bootstrap_options& options) -> int
 {
     auto builder = app::application_builder{options.app_name}
-                       .configuration_file(std::move(configuration_file))
+                       .configuration_file(configuration_file)
                        .enable_auto_configuration();
-    register_modules(builder, build_full_catalog(options));
+    register_modules(builder, build_full_catalog(options), false);
     if (options.register_native_modules)
         options.register_native_modules(builder);
 
+    builder.add_module(std::make_shared<stream_registry>());
     auto host = builder.build();
     if (!host)
     {
@@ -176,6 +178,35 @@ auto run(std::string configuration_file, const bootstrap_options& options) -> in
         return 1;
     }
 
+    // Opt-in, process-wide log verbosity only. Never replace configuration
+    // objects borrowed by live services or expose their contents in logs.
+    std::jthread watcher;
+    if (const auto* watch = std::getenv("CNETBOOT_WATCH_LOG_LEVEL");
+        watch && std::string_view{watch} == "1")
+    {
+        std::error_code ec;
+        auto stamp = std::filesystem::last_write_time(configuration_file, ec);
+        watcher = std::jthread([&host, file = std::filesystem::path{configuration_file}, stamp]
+            (std::stop_token stop) mutable {
+            while (!stop.stop_requested())
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds{250});
+                if (stop.stop_requested() || host->state() != app::application_state::running) continue;
+                std::error_code error;
+                auto changed = std::filesystem::last_write_time(file, error);
+                if (error || changed == stamp) continue;
+                stamp = changed;
+                auto candidate = app::load_configuration(file);
+                if (!candidate || !app::validate_configuration(*candidate))
+                {
+                    logger::warn{"Rejected log level reload: invalid configuration"};
+                    continue;
+                }
+                logger::set_level(candidate->logging.level);
+                logger::info{"Reloaded logging.level from configuration file"};
+            }
+        });
+    }
     if (const auto served = host->run(); !served)
     {
         logger::critical{"{}: application run failed: {}",
@@ -195,6 +226,8 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
     std::string jwt_secret;
     std::vector<std::string> cors_origins{"*"};
     std::string config_validation_error;
+    bool mysql_enabled = false;
+    bool redis_enabled = false;
 
     if (const auto* env_profile = std::getenv("CNETBOOT_PROFILE");
         env_profile != nullptr && *env_profile != '\0')
@@ -204,7 +237,12 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
     if (const auto* env_jwt = std::getenv("CNETBOOT_JWT_SECRET"); env_jwt != nullptr)
         jwt_secret = env_jwt;
 
-    if (!cli.config_file.empty() && std::filesystem::exists(cli.config_file))
+    std::error_code file_error;
+    if (cli.config_file.empty() || !std::filesystem::is_regular_file(cli.config_file, file_error))
+    {
+        config_validation_error = std::format("Configuration file not found or unreadable: {}", cli.config_file);
+    }
+    else
     {
         auto loaded = app::load_configuration(std::filesystem::path{cli.config_file});
         if (!loaded)
@@ -217,6 +255,14 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
             if (jwt_secret.empty())
                 jwt_secret = loaded->security.jwt.secret;
 
+            for (const auto& [key, service] : loaded->services)
+            {
+                if (!service.enabled || service.instance != "primary")
+                    continue;
+                mysql_enabled |= service.name == "mysql";
+                redis_enabled |= service.name == "redis";
+            }
+
             app::options_registry options;
             for (const auto& mod : catalog)
                 mod->configure_options(options);
@@ -227,7 +273,8 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
             }
             else if (const auto platform = options.current<platform_options>("platform"))
             {
-                if (std::getenv("CNETBOOT_PROFILE") == nullptr &&
+                const auto* env = std::getenv("CNETBOOT_PROFILE");
+                if ((!env || !*env) &&
                     !platform->runtime_profile.empty())
                 {
                     effective_profile = platform->runtime_profile;
@@ -251,12 +298,25 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
         .profile = *parsed_profile,
         .jwt_secret = jwt_secret,
         .cors_allow_origins = cors_origins,
-        .durable_saas_store = true,
-        .durable_billing_store = true,
-        .durable_gas_bank = true,
-        .durable_object_storage = true,
+        .durable_saas_store = mysql_enabled,
+        .durable_billing_store = mysql_enabled,
+        .durable_gas_bank = redis_enabled,
+        .durable_object_storage = false,
         .routes = &bundle.routes,
     });
+
+    for (auto& check : report.items)
+    {
+        if (check.name != "durable_persistence_contract")
+            continue;
+        check.detail = std::format(
+            "Offline configuration only: primary MySQL {}, primary Redis {}. "
+            "Runtime wiring, storage and connectivity not checked.",
+            mysql_enabled ? "enabled" : "missing or disabled",
+            redis_enabled ? "enabled" : "missing or disabled");
+        if (!check.passed)
+            check.remediation = "Enable primary MySQL and Redis, then verify /health/ready at runtime.";
+    }
 
     if (!config_validation_error.empty())
     {
@@ -275,7 +335,7 @@ auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> 
             .passed = true,
             .fatal = true,
             .detail = std::format(
-                "all {} module option schemas validated (storage, oidc, billing, mq, platform, tenant, identity, llm, chat)",
+                "Configuration validated for {} modules",
                 catalog.size()),
         });
     }
@@ -324,7 +384,8 @@ auto run_export_artifacts(const cli_invocation& cli,
     std::println("cnetBoot offline contract export -> {}", out_dir.string());
     if (!write_text("openapi.json", openapi_json) ||
         !write_text("client.ts", ts_sdk) ||
-        !write_text("rbac_seed.sql", rbac_sql))
+        !write_text("rbac_seed.sql", rbac_sql) ||
+        !write_text("cnetboot.proto", web::wire::export_proto(bundle.routes)))
     {
         return 1;
     }

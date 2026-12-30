@@ -32,11 +32,14 @@ void declare_user_routes(cnetmod::http::router& routes,
          .summary = "List users with pagination and optional username filter",
          .operation_id = "listSystemUsers",
          .tag = "system",
-         .permission = "system:user:list"},
+         .permission = "system:user:list",
+         .parameters = {{.name = "page", .schema_type = "integer"},
+                        {.name = "page_size", .schema_type = "integer"},
+                        {.name = "userName"}}},
         [resolve = std::move(resolve_service)](cnetmod::http::request_context& request)
             -> cnetmod::task<web::typed_api_result<user_page_response>>
         {
-            const auto query = request.query_string();
+            const auto query = web::route_query(request);
             const auto page = web::query::page(query);
             auto service = resolve(request);
             if (!service)

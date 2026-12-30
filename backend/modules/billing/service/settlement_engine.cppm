@@ -194,6 +194,7 @@ struct settlement_commit_bundle
     std::optional<journal_entry> journal;
     std::optional<cnetboot::framework::saas::tenant_capsule> capsule;
     std::optional<cnetboot::framework::outbox::outbox_event> outbox;
+    std::shared_ptr<cnetboot::framework::transaction::transaction_report> outcome;
 };
 
 /**
@@ -202,6 +203,16 @@ struct settlement_commit_bundle
  */
 struct settlement_persistence_sink
 {
+    std::function<cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>(
+        const invoice_record&, const subscription_record&, const checkout_session&)> commit_checkout;
+    std::function<cnetmod::task<std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>(
+        const invoice_record&, std::string_view, bool)> begin_checkout;
+    std::function<cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>(
+        const refund_record&, const invoice_record&)> reserve_refund;
+    std::function<cnetmod::task<std::expected<void, std::string>>(const refund_record&)> attach_receipt;
+    std::function<cnetmod::task<std::expected<std::optional<refund_record>, std::string>>(
+        std::string_view, std::string_view)> refund_by_key;
+
     /// Optional single-connection atomic DB transaction commit (preferred in production).
     /// Returns true if newly committed, false if already deduplicated in DB.
     std::function<cnetmod::task<std::expected<bool, std::string>>(
@@ -218,6 +229,13 @@ struct settlement_persistence_sink
     /// Durable transactional outbox append executed in the same transaction boundary.
     std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
         cnetboot::framework::outbox::outbox_event)> append_outbox;
+
+    std::function<cnetmod::task<std::expected<std::optional<std::string>, std::string>>(
+        std::string_view, std::string_view)> checkout_invoice_id;
+
+    // Optional single-snapshot replay for database-backed checkouts.
+    std::function<cnetmod::task<std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>(
+        std::string_view, std::string_view, std::string_view)> lookup_checkout;
 
     /// Cache-aside DB fallback loaders used when bounded startup hydration does not
     /// contain a historical invoice (e.g. paid invoice refunded after restart).
@@ -245,6 +263,9 @@ public:
     void set_transaction_backend(cnetboot::framework::transaction::transaction_backend* backend) noexcept;
     void set_gas_clawback(gas_credit_fn clawback) noexcept;
     void hydrate(const billing_snapshot& snapshot);
+    // Per-instance maintenance, independent of the distributed reconciliation job.
+    void trim_cache(std::size_t history_limit = 10000, std::size_t fact_limit = 2048);
+    [[nodiscard]] auto cache_metrics() const -> std::string;
     void register_plan(plan_definition plan);
 
     [[nodiscard]] auto create_subscription_checkout(
@@ -273,7 +294,7 @@ public:
         std::string_view invoice_id) const
         -> std::expected<invoice_record, cnetboot::framework::error::error_code>;
 
-    /// Cache-aside async invoice lookup: checks memory first, falls back to DB on miss.
+    /// Async reads use the configured store for cross-instance visibility. find_invoice reads local state.
     [[nodiscard]] auto get_invoice(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view invoice_id)
         -> cnetmod::task<std::expected<invoice_record, cnetboot::framework::error::error_code>>;
@@ -282,7 +303,7 @@ public:
         std::string_view subscription_id) const
         -> std::expected<subscription_record, cnetboot::framework::error::error_code>;
 
-    /// Cache-aside async subscription lookup: checks memory first, falls back to DB on miss.
+    /// Async reads use the configured store for cross-instance visibility. find_subscription reads local state.
     [[nodiscard]] auto get_subscription(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view subscription_id)
         -> cnetmod::task<std::expected<subscription_record, cnetboot::framework::error::error_code>>;
@@ -304,6 +325,10 @@ private:
     billing_ledger ledger_;
 
     mutable std::shared_mutex mutex_;
+    using checkout_key = std::pair<std::string, std::string>;
+    std::set<checkout_key> opening_, unresolved_;
+    std::map<checkout_key, std::pair<std::string, checkout_session>> local_sessions_;
+
     std::map<std::string, plan_definition, std::less<>> plans_;
     std::map<std::string, subscription_record, std::less<>> subscriptions_;
     std::map<std::string, invoice_record, std::less<>> invoices_;
@@ -311,6 +336,15 @@ private:
     std::map<std::string, refund_record, std::less<>> refunds_;
     std::map<std::pair<std::string, std::string>, std::string, std::less<>> refund_idem_;
     std::set<std::pair<std::string, std::string>, std::less<>> processed_facts_;
+    std::multiset<std::string, std::less<>> pinned_;
+    struct invoice_pin {
+        billing_engine& engine;
+        std::multiset<std::string, std::less<>>::iterator position;
+        invoice_pin(billing_engine& owner, std::string_view id);
+        ~invoice_pin();
+        invoice_pin(const invoice_pin&) = delete;
+    };
+    std::uint64_t evictions_{};
     std::atomic<std::uint64_t> sequence_{0};
 };
 

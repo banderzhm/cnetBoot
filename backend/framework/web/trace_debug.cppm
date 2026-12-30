@@ -195,6 +195,9 @@ inline void log_request_step(cnetmod::http::request_context& req,
         const auto started = std::chrono::steady_clock::now();
         std::shared_ptr<request_debug_journal> journal;
 
+        const bool hide_body = req.has_body_stream() ||
+            req.get_header("Content-Type").starts_with("application/grpc") ||
+            req.get_header("Content-Type").starts_with("application/x-protobuf");
         if (verbose)
         {
             const auto seq = counter->fetch_add(1, std::memory_order_relaxed) + 1;
@@ -209,7 +212,7 @@ inline void log_request_step(cnetmod::http::request_context& req,
                 snap.request_id.empty() ? "-" : snap.request_id,
                 snap.tenant_id.empty() ? "-" : snap.tenant_id,
                 snap.user_id,
-                sanitize_debug_payload(req.body(), max_body_bytes));
+                hide_body ? std::string{"[omitted]"} : sanitize_debug_payload(req.body(), max_body_bytes));
             logger::info{"{}", journal->format_step(">>>", in_detail)};
         }
 
@@ -222,7 +225,7 @@ inline void log_request_step(cnetmod::http::request_context& req,
         if (verbose && journal)
         {
             const auto out_detail = std::format("{} | body={}",
-                status, sanitize_debug_payload(req.resp().body(), max_body_bytes));
+                status, hide_body ? std::string{"[omitted]"} : sanitize_debug_payload(req.resp().body(), max_body_bytes));
             logger::info{"{}", journal->format_step("<<<", out_detail, elapsed_us)};
         }
         else if (status >= 500 || elapsed_us >= slow_us)

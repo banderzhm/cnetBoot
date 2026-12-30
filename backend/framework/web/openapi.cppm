@@ -38,6 +38,11 @@ struct openapi_operation
     int success_status{200};
     std::optional<cnetmod::json::document> request_schema{};
     std::optional<cnetmod::json::document> response_schema{};
+    bool binary_request{false};
+    bool binary_response{false};
+    bool event_stream{false};
+    bool optional_body{false};
+    std::string rpc_path{};
 };
 
 

@@ -57,7 +57,7 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
         [ctx = shared_ctx](cnetmod::http::request_context& req)
             -> cnetmod::task<web::typed_api_result<dto::oidc_authorize_response>>
         {
-            const auto provider_name = req.param("provider");
+            const auto provider_name = web::route_parameter(req, "provider");
             const auto it = ctx->providers.find(std::string{provider_name});
             if (it == ctx->providers.end())
                 co_return std::unexpected{error_code::request_not_found};
@@ -83,7 +83,7 @@ void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context c
             const dto::oidc_callback_request& body)
             -> cnetmod::task<web::typed_api_result<dto::oidc_callback_response>>
         {
-            const auto provider_name = req.param("provider");
+            const auto provider_name = web::route_parameter(req, "provider");
             const auto it = ctx->providers.find(std::string{provider_name});
             if (it == ctx->providers.end())
                 co_return std::unexpected{error_code::request_not_found};

@@ -1,6 +1,7 @@
 module cnetboot.framework.security.authorization;
 
 import std;
+import cnetboot.framework.web.api_router;
 import cnetmod.coro.task;
 import cnetmod.orm;
 import cnetmod.protocol.http;
@@ -23,10 +24,10 @@ namespace {
     }
 
     [[nodiscard]] auto route_user_id(const cnetmod::http::request_context& request,
-        std::string_view parameter) noexcept
+        std::string_view parameter)
         -> std::optional<std::int64_t>
     {
-        const auto source = request.param(parameter);
+        const auto source = cnetboot::framework::web::route_parameter(request, parameter);
         std::int64_t value{};
         const auto parsed =
             std::from_chars(source.data(), source.data() + source.size(), value);

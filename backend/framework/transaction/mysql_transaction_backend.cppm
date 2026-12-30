@@ -26,6 +26,7 @@ public:
     [[nodiscard]] auto commit()
         -> cnetmod::task<std::expected<void, std::string>> override;
 
+    [[nodiscard]] auto ambiguous_commit() const noexcept -> bool override { return ambiguous_; }
     [[nodiscard]] auto rollback()
         -> cnetmod::task<void> override;
 
@@ -34,6 +35,7 @@ public:
 
 private:
     cnetmod::application::mysql_service* mysql_;
+    bool ambiguous_{};
     std::optional<cnetmod::mysql::pooled_connection> active_conn_;
 };
 

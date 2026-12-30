@@ -12,6 +12,7 @@ export namespace cnetboot::framework::outbox {
 enum class outbox_status
 {
     pending,
+    processing,
     dispatched,
     dead_letter,
 };
@@ -24,6 +25,8 @@ struct outbox_event
     std::string aggregate_id;
     std::string event_type;
     std::string payload_json;
+    std::string event_key;
+    std::int64_t lease_version{};
     outbox_status status{outbox_status::pending};
     int retry_count{0};
     int max_retries{5};
@@ -34,6 +37,7 @@ struct outbox_event
 struct outbox_relay_options
 {
     std::size_t batch_size{64};
+    std::chrono::milliseconds lease_ttl{30000};
     std::int64_t base_backoff_ms{1000};
     std::int64_t max_backoff_ms{60000};
 };
@@ -46,10 +50,18 @@ struct outbox_relay_report
     std::size_t dead_lettered{};
 };
 
+struct outbox_backlog
+{
+    std::int64_t pending{}, processing{}, dead_letters{}, overdue_ms{};
+};
+
 class outbox_store
 {
 public:
     virtual ~outbox_store() = default;
+
+    [[nodiscard]] virtual auto backlog(std::int64_t now_ms)
+        -> cnetmod::task<std::expected<outbox_backlog, std::string>> = 0;
 
     [[nodiscard]] virtual auto append(outbox_event event)
         -> cnetmod::task<std::expected<std::int64_t, std::string>> = 0;
@@ -57,16 +69,22 @@ public:
     [[nodiscard]] virtual auto fetch_due(std::int64_t now_ms, std::size_t limit)
         -> cnetmod::task<std::expected<std::vector<outbox_event>, std::string>> = 0;
 
-    [[nodiscard]] virtual auto mark_dispatched(std::int64_t id)
+    [[nodiscard]] virtual auto claim(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
+        -> cnetmod::task<std::expected<bool, std::string>> = 0;
+
+    [[nodiscard]] virtual auto renew(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
+        -> cnetmod::task<std::expected<bool, std::string>> = 0;
+
+    [[nodiscard]] virtual auto mark_dispatched(const outbox_event& claim)
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto mark_retry(
-        std::int64_t id, int retry_count, std::int64_t next_attempt_at_ms,
+        const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
         std::string_view error_message)
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto mark_dead_letter(
-        std::int64_t id, int retry_count, std::string_view error_message)
+        const outbox_event& claim, int retry_count, std::string_view error_message)
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto replay_dead_letter(std::int64_t id, std::int64_t now_ms)
@@ -79,22 +97,31 @@ public:
 class in_memory_outbox_store final : public outbox_store
 {
 public:
+    [[nodiscard]] auto backlog(std::int64_t now_ms)
+        -> cnetmod::task<std::expected<outbox_backlog, std::string>> override;
+
     [[nodiscard]] auto append(outbox_event event)
         -> cnetmod::task<std::expected<std::int64_t, std::string>> override;
 
     [[nodiscard]] auto fetch_due(std::int64_t now_ms, std::size_t limit)
         -> cnetmod::task<std::expected<std::vector<outbox_event>, std::string>> override;
 
-    [[nodiscard]] auto mark_dispatched(std::int64_t id)
+    [[nodiscard]] auto claim(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
+        -> cnetmod::task<std::expected<bool, std::string>> override;
+
+    [[nodiscard]] auto renew(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
+        -> cnetmod::task<std::expected<bool, std::string>> override;
+
+    [[nodiscard]] auto mark_dispatched(const outbox_event& claim)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_retry(
-        std::int64_t id, int retry_count, std::int64_t next_attempt_at_ms,
+        const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
         std::string_view error_message)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_dead_letter(
-        std::int64_t id, int retry_count, std::string_view error_message)
+        const outbox_event& claim, int retry_count, std::string_view error_message)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto replay_dead_letter(std::int64_t id, std::int64_t now_ms)

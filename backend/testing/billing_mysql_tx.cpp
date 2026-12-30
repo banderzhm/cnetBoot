@@ -65,11 +65,14 @@ private:
 class live_mock_rail final : public billing::payment_rail
 {
 public:
+    int checkouts{};
+    int refunds{};
     auto name() const noexcept -> std::string_view override { return "live_mock"; }
 
     auto create_checkout(const billing::checkout_request& cmd)
         -> cnetmod::task<std::expected<billing::checkout_session, std::string>> override
     {
+        ++checkouts;
         co_return billing::checkout_session{
             .rail_name = "live_mock",
             .external_payment_id = "ext_" + cmd.invoice_id,
@@ -93,6 +96,9 @@ public:
     auto create_refund(const billing::refund_command& cmd)
         -> cnetmod::task<std::expected<billing::refund_receipt, std::string>> override
     {
+        ++refunds;
+        if (cmd.idempotency_key == "unknown-refund")
+            co_return std::unexpected{std::string{"reply lost"}};
         co_return billing::refund_receipt{
             .external_refund_id = "ext_ref_" + cmd.refund_id,
             .settled_immediately = true,
@@ -220,11 +226,13 @@ auto main(int argc, char** argv) -> int
             co_return;
         }
 
-        // Apply real V007 + V008 + V009 migrations verbatim.
+        // Apply the real settlement and checkout migrations verbatim.
         for (const char* file : {
                  "V007__outbox_and_feature_flags.sql",
                  "V008__saas_core.sql",
-                 "V009__billing_and_payments.sql"})
+                 "V009__billing_and_payments.sql",
+                 "V013__billing_checkout_attempt.sql",
+                 "V014__outbox_delivery.sql"})
         {
             const auto ok = co_await execute_sql_file(probe_conn->get(), migrations_dir / file);
             expect.check(ok.has_value(), std::string{"apply migration "} + file);
@@ -239,6 +247,8 @@ auto main(int argc, char** argv) -> int
         (void)co_await (*probe_conn)->execute(
             "DELETE FROM billing_refund WHERE tenant_id = 'tx_it_tenant'");
         (void)co_await (*probe_conn)->execute(
+            "DELETE FROM billing_checkout_attempt WHERE tenant_id = 'tx_it_tenant'");
+        (void)co_await (*probe_conn)->execute(
             "DELETE FROM billing_invoice WHERE tenant_id = 'tx_it_tenant'");
         (void)co_await (*probe_conn)->execute(
             "DELETE FROM billing_subscription WHERE tenant_id = 'tx_it_tenant'");
@@ -249,6 +259,28 @@ auto main(int argc, char** argv) -> int
         (void)co_await (*probe_conn)->execute(
             "DELETE FROM sys_outbox_event WHERE tenant_id = 'tx_it_tenant'");
 
+        {
+            namespace ob = cnetboot::framework::outbox;
+            auto store = std::make_shared<ob::mysql_outbox_store>(mysql);
+            ob::outbox_event ev{.tenant_id = tid, .aggregate_type = "test", .aggregate_id = "1",
+                .event_type = "test.overlap", .payload_json = "{}", .event_key = "probe"};
+            auto id = co_await store->append(ev);
+            auto dup = co_await store->append(ev);
+            expect.check(id && dup && *id == *dup, "outbox stable key deduplicates inserts");
+            ev.id = id.value();
+            auto claim = co_await store->claim(ev, 0, 100);
+            ++ev.lease_version;
+            auto busy = co_await store->claim(ev, 99, 200);
+            auto takeover = co_await store->claim(ev, 101, 201);
+            auto newer = ev;
+            ++newer.lease_version;
+            auto sent = co_await store->mark_dispatched(newer);
+            auto stale = co_await store->mark_retry(ev, 1, 105, "late");
+            auto due = co_await store->fetch_due(250, 64);
+            expect.check(claim && *claim && busy && !*busy && takeover && *takeover &&
+                sent && !stale && due && due->empty(), "stale relay cannot overwrite a successful delivery");
+        }
+
         billing::billing_mapper mapper{
             make_repo<billing::billing_invoice_record>(mysql),
             make_repo<billing::billing_subscription_record>(mysql),
@@ -257,6 +289,7 @@ auto main(int argc, char** argv) -> int
             make_repo<billing::billing_payment_fact_record>(mysql),
         };
 
+        bool lose_checkout_reply = false;
         auto wire_engine = [&](billing::billing_engine& engine)
         {
             engine.register_plan(billing::plan_definition{
@@ -273,6 +306,25 @@ auto main(int argc, char** argv) -> int
                 },
             });
             engine.set_persistence_sink({
+                .commit_checkout = [&mapper, &mysql, &lose_checkout_reply](const auto& inv, const auto& sub, const auto& session)
+                    -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>> {
+                    auto saved = co_await mapper.commit_checkout_tx(mysql, inv, sub, session);
+                    if (saved && lose_checkout_reply)
+                        co_return std::unexpected{cnetboot::framework::error::error_code::system_commit_unknown};
+                    co_return saved;
+                },
+                .begin_checkout = [&mapper, &mysql](const auto& inv, std::string_view url, bool replay) {
+                    return mapper.begin_checkout(mysql, inv, url, replay);
+                },
+                .reserve_refund = [&mapper, &mysql](const auto& ref, const auto& inv) {
+                    return mapper.reserve_refund(mysql, ref, inv);
+                },
+                .attach_receipt = [&mapper, &mysql](const auto& ref) {
+                    return mapper.attach_receipt(mysql, ref);
+                },
+                .refund_by_key = [&mapper, &mysql](std::string_view tenant, std::string_view key) {
+                    return mapper.refund_by_key(tenant, key);
+                },
                 .commit_atomic = [&mapper, &mysql](const billing::settlement_commit_bundle& b) {
                     return mapper.commit_settlement_tx(mysql, b);
                 },
@@ -291,6 +343,9 @@ auto main(int argc, char** argv) -> int
                 .record_payment_fact = [&mapper](const billing::payment_fact& f) {
                     return mapper.record_payment_fact(f);
                 },
+                .lookup_checkout = [&mapper, &mysql](std::string_view tenant, std::string_view key, std::string_view url) {
+                    return mapper.lookup_checkout(mysql, tenant, key, url);
+                },
                 .load_invoice = [&mapper](std::string_view id) {
                     return mapper.find_invoice(id);
                 },
@@ -304,9 +359,29 @@ auto main(int argc, char** argv) -> int
         };
 
         billing::payment_rail_registry rails;
-        rails.register_rail(std::make_shared<live_mock_rail>());
+        auto provider = std::make_shared<live_mock_rail>();
+        rails.register_rail(provider);
         saas::tenant_capsule_store capsules;
         saas::event_spine spine;
+        namespace outbox = cnetboot::framework::outbox;
+        auto store = std::make_shared<outbox::mysql_outbox_store>(mysql);
+        spine.add_reactor({
+            .name = "outbox-durable-sink",
+            .topic_pattern = "*",
+            .handler = [store](const saas::tenant_event& ev) -> cnetmod::task<bool> {
+                if (ev.outbox_committed) co_return true;
+                const auto saved = co_await store->append(outbox::outbox_event{
+                    .tenant_id = ev.tenant_id,
+                    .aggregate_type = ev.aggregate_type,
+                    .aggregate_id = ev.aggregate_id,
+                    .event_type = ev.event_type,
+                    .payload_json = ev.payload_json,
+                    .next_attempt_at_ms = ev.occurred_at_ms,
+                });
+                co_return saved.has_value();
+            },
+        });
+
 
         capsules.put(saas::tenant_capsule{
             .tenant_id = tid,
@@ -319,9 +394,47 @@ auto main(int argc, char** argv) -> int
         billing::billing_engine engine1{rails, &capsules, {}, &spine};
         wire_engine(engine1);
 
+        lose_checkout_reply = true;
+        const auto uncertain = co_await engine1.create_subscription_checkout(
+            scope, "pro_cny", "live_mock", "idem-mysql-co-1", "");
+        expect.check(!uncertain && uncertain.error() == cnetboot::framework::error::error_code::system_commit_unknown,
+            "lost reply after a real checkout commit leaves the key unresolved");
+        lose_checkout_reply = false;
         const auto co_res = co_await engine1.create_subscription_checkout(
             scope, "pro_cny", "live_mock", "idem-mysql-co-1", "");
         expect.check(co_res.has_value(), "real MySQL checkout persists open invoice & subscription");
+        if (!co_res)
+        {
+            exit_code = 1;
+            io.stop();
+            co_return;
+        }
+
+        auto duplicate = co_res->invoice;
+        auto orphan = co_res->subscription;
+        duplicate.invoice_id += "-collision";
+        orphan.subscription_id += "-collision";
+        duplicate.subscription_id = orphan.subscription_id;
+        const auto rejected = co_await mapper.commit_checkout_tx(mysql, duplicate, orphan, co_res->session);
+        expect.check(!rejected && rejected.error() == cnetboot::framework::error::error_code::request_idempotency_conflict &&
+            co_await count_rows(probe_conn->get(),
+            "SELECT COUNT(*) FROM billing_subscription WHERE tenant_id = 'tx_it_tenant'") == 1,
+            "duplicate invoice key rolls back the second subscription");
+
+        billing::billing_engine cold{rails, &capsules, {}, &spine};
+        wire_engine(cold);
+        auto retry = co_await cold.create_subscription_checkout(
+            scope, "pro_cny", "live_mock", "idem-mysql-co-1", "");
+        expect.check(retry && retry->invoice.invoice_id == co_res->invoice.invoice_id,
+            "cold checkout resolves the stored tenant/key before creating a new invoice");
+
+        auto changed_url = co_await cold.create_subscription_checkout(
+            scope, "pro_cny", "live_mock", "idem-mysql-co-1", "https://example.test/changed");
+        expect.check(!changed_url && retry && retry->invoice.amount.minor == 9900 &&
+            retry->invoice.amount.currency == "CNY" && retry->subscription.subscription_id == co_res->subscription.subscription_id &&
+            retry->subscription.status == billing::subscription_status::trialing &&
+            retry->session.checkout_url == co_res->session.checkout_url &&
+            provider->checkouts == 1, "reconcile and cold replay use the original session and validate return URL");
 
         const billing::payment_fact pay_fact{
             .rail_name = "live_mock",
@@ -383,14 +496,13 @@ auto main(int argc, char** argv) -> int
         expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id).has_value(),
             "paid invoice is intentionally excluded from bounded startup snapshot");
 
-        // 3b. Async cache-aside query (used by GET /api/v1/billing/invoices/:id) transparently
-        //     hydrates historical paid invoice & subscription from MySQL after restart!
+        // 3b. Async queries read the durable invoice and subscription after restart.
         const auto queried_inv = co_await restarted.get_invoice(scope, co_res->invoice.invoice_id);
         expect.check(queried_inv.has_value() && queried_inv->status == billing::invoice_status::paid,
-            "async get_invoice hydrates historical paid invoice from MySQL after restart");
+            "async get_invoice reads historical paid invoice from MySQL after restart");
         const auto queried_sub = co_await restarted.get_subscription(scope, co_res->subscription.subscription_id);
         expect.check(queried_sub.has_value() && queried_sub->status == billing::subscription_status::active,
-            "async get_subscription hydrates subscription from MySQL after restart");
+            "async get_subscription reads subscription from MySQL after restart");
 
         const auto dup_after_restart = co_await restarted.ingest_fact(pay_fact);
         expect.check(dup_after_restart.has_value() && dup_after_restart->deduplicated && !dup_after_restart->applied,
@@ -415,6 +527,35 @@ auto main(int argc, char** argv) -> int
         expect.check(co_await count_rows(probe_conn->get(),
                 "SELECT COUNT(*) FROM sys_outbox_event WHERE tenant_id = 'tx_it_tenant' AND event_type = 'billing.refund.succeeded'") == 1,
             "billing.refund.succeeded appended to sys_outbox_event in MySQL");
+
+        auto original_invoice = co_await engine1.get_invoice(scope, co_res->invoice.invoice_id);
+        auto original_sub = co_await engine1.get_subscription(scope, co_res->subscription.subscription_id);
+        expect.check(original_invoice && original_invoice->status == billing::invoice_status::refunded &&
+            original_invoice->refundable_minor() == 0 && original_sub &&
+            original_sub->status == billing::subscription_status::canceled,
+            "original engine observes another engine's refund and subscription cancellation");
+        billing::billing_engine replay_only{rails, &capsules, {}, &spine};
+        wire_engine(replay_only);
+        auto cold_refund = co_await replay_only.request_refund(scope, co_res->invoice.invoice_id, 9900,
+            "post-restart full refund", billing::clawback_policy::immediate_downgrade, "idem-mysql-ref-1");
+        expect.check(cold_refund && cold_refund->status == billing::refund_status::succeeded &&
+            !replay_only.find_invoice(scope, co_res->invoice.invoice_id),
+            "cold refund replay needs neither invoice nor subscription hydration");
+        auto mismatch = co_await restarted.request_refund(scope, co_res->invoice.invoice_id, 123,
+            "post-restart full refund", billing::clawback_policy::immediate_downgrade, "idem-mysql-ref-1");
+        auto previous = co_await engine1.request_refund(scope, co_res->invoice.invoice_id, 9900,
+            "post-restart full refund", billing::clawback_policy::immediate_downgrade, "idem-mysql-ref-1");
+        auto stale = co_await engine1.request_refund(scope, co_res->invoice.invoice_id, 9900,
+            "second node", billing::clawback_policy::immediate_downgrade, "other-node");
+        auto closed = co_await cold.create_subscription_checkout(
+            scope, "pro_cny", "live_mock", "idem-mysql-co-1", "");
+        expect.check(refund_after_restart && !mismatch && mismatch.error() == error_code::request_idempotency_conflict &&
+            previous && previous->refund_id == refund_after_restart->refund_id,
+            "durable replay checks refund parameters and returns the original refund");
+        expect.check(!closed && provider->checkouts == 1, "closed invoice cannot start another checkout");
+        expect.check(!stale && provider->refunds == 1 && co_await count_rows(probe_conn->get(),
+            "SELECT COUNT(*) FROM billing_refund WHERE tenant_id='tx_it_tenant' AND status='succeeded'") == 1,
+            "stale engine cannot issue a second full refund");
 
         // 4. Multi-instance concurrent settlement test: two independent billing_engine nodes
         //    sharing the same live MySQL race to ingest the exact same payment webhook.
@@ -469,6 +610,72 @@ auto main(int argc, char** argv) -> int
                 multi_co->invoice.invoice_id + "'") == 1,
             "MySQL ledger journal records exactly 1 credit entry under dual-instance race");
 
+        auto lost = co_await node_a.request_refund(scope, multi_co->invoice.invoice_id, 100,
+            "unknown", billing::clawback_policy::immediate_downgrade, "unknown-refund");
+        auto replay_lost = co_await node_b.request_refund(scope, multi_co->invoice.invoice_id, 100,
+            "unknown", billing::clawback_policy::immediate_downgrade, "unknown-refund");
+        expect.check(!lost && !replay_lost && lost.error() == error_code::system_commit_unknown &&
+            replay_lost.error() == error_code::system_commit_unknown && provider->refunds == 2,
+            "a missing receipt never becomes a successful response on retry");
+        auto pending = co_await mapper.refund_by_key(tid, "unknown-refund");
+        if (pending && *pending)
+        {
+            billing::payment_fact failed{
+                .rail_name = "live_mock", .provider_event_id = "refund-rejected",
+                .kind = billing::payment_fact_kind::refund_failed,
+                .invoice_id = multi_co->invoice.invoice_id, .refund_id = (**pending).refund_id};
+            // Simulate delivery to a node still holding the original open invoice.
+            billing::billing_engine observer{rails, &capsules, {}, &spine};
+            wire_engine(observer);
+            observer.hydrate(billing::billing_snapshot{.invoices = {multi_co->invoice}});
+            auto released = co_await observer.ingest_fact(failed);
+            auto refreshed = co_await mapper.find_invoice(multi_co->invoice.invoice_id);
+            expect.check(refreshed && *refreshed && (**refreshed).status == billing::invoice_status::paid &&
+                (**refreshed).captured_minor == 9900 && (**refreshed).pending_refund_minor == 0,
+                "remote refund failure releases only the hold and preserves the settled balance");
+            auto rejected_retry = co_await node_b.request_refund(scope, multi_co->invoice.invoice_id, 100,
+                "unknown", billing::clawback_policy::immediate_downgrade, "unknown-refund");
+            expect.check(released && released->applied && !rejected_retry &&
+                rejected_retry.error() == error_code::upstream_unavailable,
+                "confirmed rejection releases the reservation but preserves failed replay");
+        }
+        else expect.check(false, "missing pending refund");
+
+        int finished = 0;
+        int accepted = 0;
+        auto race_refund = [&](billing::billing_engine& engine, std::string key) -> cnetmod::task<void> {
+            auto result = co_await engine.request_refund(scope, multi_co->invoice.invoice_id, 9900,
+                "race", billing::clawback_policy::immediate_downgrade, key);
+            if (result) ++accepted;
+            ++finished;
+        };
+        cnetmod::spawn(io, race_refund(node_a, "race-A"));
+        cnetmod::spawn(io, race_refund(node_b, "race-B"));
+        while (finished != 2) co_await cnetmod::async_sleep(io, std::chrono::milliseconds{2});
+        expect.check(accepted == 1 && provider->refunds == 3 && co_await count_rows(probe_conn->get(),
+            "SELECT COUNT(*) FROM billing_invoice WHERE tenant_id='tx_it_tenant' "
+            "AND refunded_minor=captured_minor AND pending_refund_minor=0") == 2,
+            "two simultaneous full refunds permit one provider call and one settlement");
+
+        int completed_checkouts = 0;
+        std::set<std::string> session_ids;
+        auto race_checkout = [&](billing::billing_engine& node) -> cnetmod::task<void> {
+            auto result = co_await node.create_subscription_checkout(
+                scope, "pro_cny", "live_mock", "race-checkout", "");
+            if (result) session_ids.insert(result->invoice.invoice_id);
+            ++completed_checkouts;
+        };
+        const auto before = provider->checkouts;
+        cnetmod::spawn(io, race_checkout(node_a));
+        cnetmod::spawn(io, race_checkout(node_b));
+        while (completed_checkouts != 2) co_await cnetmod::async_sleep(io, std::chrono::milliseconds{2});
+        expect.check(session_ids.size() == 1 && provider->checkouts == before + 1,
+            "a concurrent checkout claim reaches the payment provider once");
+
+        restarted.trim_cache(0, 0);
+        expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id) &&
+            (co_await restarted.get_invoice(scope, co_res->invoice.invoice_id)).has_value() &&
+            restarted.ledger().is_balanced("CNY"), "settled history reloads after local eviction");
         exit_code = expect.report("cnetboot_billing_mysql_tx");
         co_await pool.cancel();
         while (!pool_done)

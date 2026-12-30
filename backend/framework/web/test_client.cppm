@@ -70,11 +70,13 @@ public:
 
     [[nodiscard]] auto request(std::string_view method, std::string_view target,
         std::string body = {},
-        cnetmod::http::header_map extra_headers = {}) const -> test_response
+        cnetmod::http::header_map extra_headers = {},
+        bool http2 = false) const -> test_response
     {
         auto io = cnetmod::make_io_context();
         cnetmod::socket peer;
         cnetmod::http::response resp;
+        if (http2) resp.set_version(cnetmod::http::http_version::http_2);
 
         cnetmod::http::header_map headers = default_headers_;
         for (auto& [k, v] : extra_headers)

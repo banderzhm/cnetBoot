@@ -94,6 +94,7 @@ if (-not $ninja) { throw 'Ninja was not found on PATH or in Visual Studio.' }
 $options = @(
     '-DCNETMOD_ENABLE_ALL_PROTOCOLS=OFF',
     '-DCNETMOD_ENABLE_HTTP=ON',
+    '-DCNETMOD_ENABLE_GRPC=ON',
     '-DCNETMOD_ENABLE_MYSQL=ON',
     '-DCNETMOD_ENABLE_REDIS=ON',
     '-DCNETMOD_ENABLE_OPENAI=ON',

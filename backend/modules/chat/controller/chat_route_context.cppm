@@ -63,7 +63,8 @@ handle_session_create(cnetmod::http::request_context &context,
 
 [[nodiscard]] auto handle_session_list(cnetmod::http::request_context &context,
                                        const chat_route_context &services)
-    -> cnetmod::task<cnetboot::framework::web::api_result>;
+    -> cnetmod::task<cnetboot::framework::web::typed_api_result<cnetboot::chat::dto::chat_page_response<
+        cnetboot::chat::dto::chat_session_response>>>;
 
 [[nodiscard]] auto handle_session_read(cnetmod::http::request_context &context,
                                        const chat_route_context &services)
@@ -84,7 +85,8 @@ handle_session_delete(cnetmod::http::request_context &context,
 
 [[nodiscard]] auto handle_message_list(cnetmod::http::request_context &context,
                                        const chat_route_context &services)
-    -> cnetmod::task<cnetboot::framework::web::api_result>;
+    -> cnetmod::task<cnetboot::framework::web::typed_api_result<cnetboot::chat::dto::chat_page_response<
+        cnetboot::chat::dto::chat_message_response>>>;
 
 [[nodiscard]] auto handle_message_send(cnetmod::http::request_context &context,
                                        const chat_route_context &services)

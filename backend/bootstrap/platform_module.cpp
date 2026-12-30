@@ -2,6 +2,7 @@ module cnetboot.bootstrap.kernel;
 
 import std;
 import cnetmod.application;
+import cnetboot.framework.web.wire;
 import cnetmod.core.log;
 import cnetmod.coro.cancel;
 import cnetmod.coro.task;
@@ -72,8 +73,9 @@ constexpr std::size_t request_body_limit{1024 * 1024};
     if (const auto* env_profile = std::getenv("CNETBOOT_PROFILE");
         env_profile != nullptr && *env_profile != '\0')
     {
-        if (const auto parsed = health::parse_runtime_profile(env_profile))
-            return *parsed;
+        auto parsed = health::parse_runtime_profile(env_profile);
+        if (!parsed) throw std::invalid_argument("Invalid CNETBOOT_PROFILE: " + parsed.error());
+        return *parsed;
     }
     return health::parse_runtime_profile(configured)
         .value_or(health::runtime_profile::dev_memory);
@@ -116,6 +118,9 @@ auto platform_module::register_components(app::registration_context& context)
     const auto options = context.options.current<platform_options>("platform");
 
     profile_ = resolve_effective_profile(options->runtime_profile);
+    const auto* override_profile = std::getenv("CNETBOOT_PROFILE");
+    logger::info{"Runtime profile {} from {}", health::to_string(profile_),
+        override_profile && *override_profile ? "CNETBOOT_PROFILE" : "platform.runtime_profile"};
     cors_allow_origins_ = options->cors_allow_origins;
     auto_sync_permissions_ = options->auto_sync_permissions;
     jwt_secret_ = context.configuration.security.jwt.secret;
@@ -350,11 +355,41 @@ auto platform_module::compose(app::composition_context& context)
             });
     }
 
+    std::shared_ptr<web::wire::bindings> rpc_bindings;
+    if (web::wire::enabled())
+    {
+        const auto* reflection = std::getenv("CNETBOOT_GRPC_REFLECTION");
+        rpc_bindings = web::wire::install_runtime(context.routes,
+            [drain] { return !drain || !drain->draining(); },
+            reflection && std::string_view{reflection} == "1");
+    }
+
     context.routes.get(
         "/metrics",
-        [metrics, drain, outbound_http](cnetmod::http::request_context& req) -> cnetmod::task<void>
+        [metrics, drain, outbound_http, rpc_bindings, wiring = wiring_state_, jobs = scheduler_,
+            queue = kernel_only_ ? nullptr : outbox_store](cnetmod::http::request_context& req) -> cnetmod::task<void>
         {
             std::string body = metrics->serialize();
+            if (wiring && wiring->billing_metrics) body += wiring->billing_metrics();
+            if (jobs)
+                for (const auto& job : jobs->stats())
+                    body += std::format("cnetboot_job_runs_total{{name=\"{}\"}} {}\n"
+                        "cnetboot_job_failures_total{{name=\"{}\"}} {}\n"
+                        "cnetboot_job_lock_skips_total{{name=\"{}\"}} {}\n"
+                        "cnetboot_job_last_duration_ms{{name=\"{}\"}} {}\n",
+                        job.name, job.runs, job.name, job.failures, job.name, job.skipped_locked,
+                        job.name, job.last_duration_ms);
+            if (queue)
+            {
+                auto report = co_await queue->backlog(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+                body += std::format("cnetboot_outbox_probe_ok {}\n", report ? 1 : 0);
+                if (report)
+                    body += std::format("cnetboot_outbox_pending {}\ncnetboot_outbox_processing {}\n"
+                        "cnetboot_outbox_dead_letters {}\ncnetboot_outbox_overdue_ms {}\n",
+                        report->pending, report->processing, report->dead_letters, report->overdue_ms);
+            }
+            if (rpc_bindings) body += web::wire::prometheus(*rpc_bindings);
             body += health::render_runtime_prometheus_metrics({
                 .in_flight_requests = drain ? drain->in_flight() : 0U,
                 .draining = drain ? drain->draining() : false,
@@ -412,6 +447,8 @@ auto platform_module::compose(app::composition_context& context)
 
     // Native cnetmod production edge & observability pipeline (outer -> inner):
     // recover -> request_id -> W3C tracing -> Prometheus metrics -> access_log -> CORS
+    if (web::wire::enabled())
+        context.middleware.push_back(web::wire::adapt_errors());
     context.middleware.push_back(cnetmod::recover());
     context.middleware.push_back(cnetmod::request_id());
     if (auto trace_mw = cnetmod::http::tracing::tracing_middleware({
@@ -434,6 +471,8 @@ auto platform_module::compose(app::composition_context& context)
                                       : cnetmod::access_log_format::brief,
         .dump = trace_debug_enabled ? cnetmod::access_log_dump::always
                                     : cnetmod::access_log_dump::error_only,
+        .log_request_body = false,
+        .log_response_body = false,
         .redact_sensitive_headers = true,
     }));
     context.middleware.push_back(cnetmod::cors({
@@ -470,7 +509,18 @@ auto platform_module::compose(app::composition_context& context)
         context.middleware.push_back(web::idempotency_middleware(
             idem_store, web::idempotency_options{.trusted_proxies = edge->trusted_proxies}));
     }
-    context.middleware.push_back(cnetmod::body_limit(request_body_limit));
+    // body() drains queued chunks, so streaming routes must enforce the
+    // transport cap without inspecting a prefix that belongs to the decoder.
+    context.middleware.push_back([limit = cnetmod::body_limit(request_body_limit)]
+        (cnetmod::http::request_context& req, cnetmod::http::next_fn next) -> cnetmod::task<void> {
+        if (auto stream = req.share_body_stream())
+        {
+            stream->constrain_limit(request_body_limit);
+            if (stream->error()) { req.resp().set_status(413); co_return; }
+            co_await next();
+        }
+        else co_await limit(req, std::move(next));
+    });
     return {};
 }
 
@@ -512,6 +562,24 @@ auto platform_module::on_started(app::application_runtime& runtime)
             logger::critical{"cnetboot: schema migration failed: {}", migrated.error()};
             co_return std::unexpected{std::make_error_code(std::errc::io_error)};
         }
+        if (!kernel_only_ && mysql_)
+        {
+            static constexpr const char* probes[] = {
+#include "model_probes.inc"
+            };
+            auto conn = co_await mysql_->acquire();
+            if (!conn) co_return std::unexpected(conn.error());
+            for (auto sql : probes)
+            {
+                const auto checked = co_await (*conn)->execute(sql);
+                if (!checked.ok())
+                {
+                    logger::critical{"ORM schema validation failed: {} ({})", checked.error_msg, sql};
+                    co_return std::unexpected(std::make_error_code(std::errc::invalid_argument));
+                }
+            }
+            logger::info{"Validated {} ORM projections", std::size(probes)};
+        }
         if (migration_state_)
         {
             migration_state_->current_version.store(migrated->current_version,
@@ -544,9 +612,12 @@ auto platform_module::on_started(app::application_runtime& runtime)
                 const auto res = co_await (*conn)->execute(
                     cnetmod::mysql::with_params(
                         "INSERT IGNORE INTO sys_menu "
-                        "(parent_id, menu_name, menu_type, permission, status, visible) "
-                        "VALUES (0, {}, 'F', {}, 0, 1)",
+                        "(parent_id, menu_name, menu_type, permission, status, visible, route_permission) "
+                        "SELECT 0, LEFT({}, 64), 'F', {}, 0, 1, {} FROM DUAL "
+                        "WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = {})",
                         {cnetmod::mysql::param_value::from_string(perm.code),
+                         cnetmod::mysql::param_value::from_string(perm.code),
+                         cnetmod::mysql::param_value::from_string(perm.code),
                          cnetmod::mysql::param_value::from_string(perm.code)}));
                 if (!res.ok())
                     co_return std::unexpected{res.error_msg};

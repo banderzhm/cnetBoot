@@ -142,7 +142,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 const cnetmod::http::request_context& req)
                 -> cnetmod::task<web::typed_api_result<dto::revoke_api_key_response>>
             {
-                const auto id = req.param("id");
+                const auto id = web::route_parameter(req, "id");
                 if (id.empty() || !keys->revoke(scope, id))
                     co_return std::unexpected{error_code::request_not_found};
                 if (mapper)
@@ -294,7 +294,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 const cnetmod::http::request_context& req)
                 -> cnetmod::task<web::typed_api_result<dto::async_job_response>>
             {
-                const auto found = jobs->find(scope, req.param("id"));
+                const auto found = jobs->find(scope, web::route_parameter(req, "id"));
                 if (!found)
                     co_return std::unexpected{found.error()};
                 co_return dto::async_job_response{

@@ -101,7 +101,7 @@ void declare_billing_routes(cnetmod::http::router& routes,
             const cnetmod::http::request_context& req)
             -> cnetmod::task<web::typed_api_result<dto::invoice_response>>
         {
-            const auto inv = co_await engine->get_invoice(scope, req.param("id"));
+            const auto inv = co_await engine->get_invoice(scope, web::route_parameter(req, "id"));
             if (!inv)
                 co_return std::unexpected{inv.error()};
 
@@ -127,7 +127,7 @@ void declare_billing_routes(cnetmod::http::router& routes,
         [rails = context.rails, engine = context.engine](
             cnetmod::http::request_context& req) -> cnetmod::task<void>
         {
-            const auto rail = rails->find(req.param("rail"));
+            const auto rail = rails->find(web::route_parameter(req, "rail"));
             if (!rail) { web::respond_error(req, error_code::request_not_found); co_return; }
 
             header_table headers;

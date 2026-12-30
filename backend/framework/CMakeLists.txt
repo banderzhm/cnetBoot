@@ -22,6 +22,7 @@ cnetboot_module(framework_core
         migration/schema_migrator.cppm
         transaction/unit_of_work.cppm
         outbox/outbox.cppm
+        concurrency/lease_renewal.cppm
         feature_flags/feature_flags.cppm
         concurrency/graceful_drain.cppm
         saas/tenant_capsule.cppm
@@ -73,6 +74,8 @@ endforeach()
 cnetboot_module(framework_web
     SOURCES
         web/query.cpp
+        web/wire.cpp
+        web/rpc_runtime.cpp
         web/error_response.cpp
         web/sse_stream.cpp
         web/response.cpp
@@ -86,6 +89,8 @@ cnetboot_module(framework_web
         health/readiness_probe.cpp
     MODULES
         web/query.cppm
+        web/wire.cppm
+        web/rpc_client.cppm
         web/error_response.cppm
         web/sse_stream.cppm
         web/route_handler.cppm
@@ -105,6 +110,24 @@ cnetboot_module(framework_web
         health/readiness_probe.cppm
     CNETMOD cnetmod::http cnetmod::reflection
     DEPENDS cnetboot::framework_core)
+
+option(CNETBOOT_ENABLE_GRPC "Enable shared typed HTTP and gRPC endpoints" ON)
+if(CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
+    get_target_property(_grpc_flags cnetmod::grpc INTERFACE_COMPILE_DEFINITIONS)
+    if(NOT "${_grpc_flags}" MATCHES "CNETMOD_GRPC_NATIVE_STREAMS=1" OR NOT "${_grpc_flags}" MATCHES "CNETMOD_GRPC_STREAM_DEADLINES=1")
+        message(FATAL_ERROR "Native gRPC streams require a rebuilt cnetmod SDK at the pinned revision.")
+    endif()
+    target_link_libraries(cnetboot_framework_web PUBLIC cnetmod::grpc)
+    target_compile_definitions(cnetboot_framework_web PRIVATE CNETBOOT_WITH_GRPC=1)
+elseif(CNETBOOT_ENABLE_GRPC)
+    message(FATAL_ERROR "Missing cnetmod::grpc. Install the pinned SDK or explicitly set CNETBOOT_ENABLE_GRPC=OFF.")
+endif()
+
+# Embed the last published field assignments without a runtime filesystem dependency.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS web/published.proto)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/web/published.proto" published_proto)
+configure_file(web/wire_history.inc.in wire_history.inc @ONLY)
+target_include_directories(cnetboot_framework_web PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Optional Redis adapters for distributed HTTP rate limiting & idempotency.
 cnetboot_module(framework_web_redis

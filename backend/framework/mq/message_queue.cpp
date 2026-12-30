@@ -77,6 +77,7 @@ struct parsed_broker
         {"event_type", msg.event_type},
         {"payload_json", msg.payload_json},
         {"created_at_ms", msg.created_at_ms},
+        {"outbox_id", msg.outbox_id},
     });
     return cnetmod::json::write_document(doc).value_or("{}");
 }
@@ -93,6 +94,7 @@ struct parsed_broker
         out.tenant_id = cnetmod::json::value_or(*doc, "tenant_id", std::string{});
         out.event_type = cnetmod::json::value_or(*doc, "event_type", std::string{});
         out.payload_json = cnetmod::json::value_or(*doc, "payload_json", std::string{});
+        out.outbox_id = cnetmod::json::value_or(*doc, "outbox_id", std::int64_t{0});
         out.created_at_ms = cnetmod::json::value_or(*doc, "created_at_ms", std::int64_t{0});
     }
     return out;
@@ -1123,34 +1125,63 @@ auto redis_stream_message_queue::consume_batch(std::string_view topic,
             if (const auto ok = co_await ensure_group(key); !ok)
                 co_return std::unexpected{ok.error()};
 
+            // Scan pending entries before reading new traffic. Keep the cursor even
+            // when the scanned window contained no sufficiently idle messages.
+            std::string cursor{"0-0"};
+            {
+                std::lock_guard lock{group_mutex_};
+                if (const auto it = claim_cursors_.find(key); it != claim_cursors_.end())
+                    cursor = it->second;
+            }
+            std::vector<mq_message> batch;
+            const auto append_entries = [&](const auto& nodes)
+            {
+                // Both commands return [id, [field, value, ...]] entries. Do not
+                // mistake the claim cursor or deleted IDs for message IDs.
+                for (std::size_t i = 2; i + 1 < nodes.size(); ++i)
+                {
+                    if (nodes[i].value == "envelope" && nodes[i - 1].is_aggregate() &&
+                        !nodes[i - 2].value.empty())
+                    {
+                        batch.push_back(decode_envelope(nodes[i - 2].value, topic, nodes[i + 1].value));
+                        ++i;
+                    }
+                }
+            };
+            auto claim = redis_->pipeline();
+            const std::vector<std::string> pending{
+                "XAUTOCLAIM", key, options_.consumer_group, options_.consumer_name,
+                std::to_string(options_.claim_idle_ms), cursor, "COUNT", std::to_string(max_count),
+            };
+            claim.raw_command(pending);
+            const auto claimed = co_await redis_->execute(claim);
+            if (!claimed)
+                co_return std::unexpected{claimed.error().message()};
+            if (claimed->empty() || !claimed->front() || claimed->front()->size() < 3 ||
+                !claimed->front()->front().is_aggregate())
+                co_return std::unexpected{"Redis XAUTOCLAIM failed (requires Redis 6.2+)"};
+            const auto& reply = *claimed->front();
+            {
+                std::lock_guard lock{group_mutex_};
+                claim_cursors_[key] = reply[1].value;
+            }
+            append_entries(reply);
+            if (batch.size() >= max_count)
+                co_return batch;
+
             auto pipe = redis_->pipeline();
             const std::vector<std::string> cmd{
                 "XREADGROUP", "GROUP", options_.consumer_group, options_.consumer_name,
-                "COUNT", std::to_string(max_count), "STREAMS", key, ">",
+                "COUNT", std::to_string(max_count - batch.size()), "STREAMS", key, ">",
             };
             pipe.raw_command(cmd);
             const auto res = co_await redis_->execute(pipe);
             if (!res)
                 co_return std::unexpected{res.error().message()};
-            if (res->empty() || !(*res)[0])
-                co_return std::vector<mq_message>{};
-
-            const auto& nodes = (*res)[0].value();
-            std::vector<mq_message> batch;
-            std::string last_id;
-            for (std::size_t i = 0; i < nodes.size(); ++i)
-            {
-                const auto& val = nodes[i].value;
-                if (val == "envelope" && i + 1 < nodes.size())
-                {
-                    batch.push_back(decode_envelope(last_id, topic, nodes[i + 1].value));
-                    ++i;
-                }
-                else if (val.find('-') != std::string::npos && val.size() >= 10)
-                {
-                    last_id = val;
-                }
-            }
+            if (res->empty() || !res->front() ||
+                (!res->front()->empty() && res->front()->front().is_error()))
+                co_return std::unexpected{"Redis XREADGROUP failed"};
+            append_entries(*res->front());
             co_return batch;
         },
         [this, &key]() {
@@ -1171,7 +1202,13 @@ auto redis_stream_message_queue::consume_batch(std::string_view topic,
                 "XACK", key, options_.consumer_group, msg.id,
             };
             ack_pipe.raw_command(ack_cmd);
-            (void)co_await redis_->execute(ack_pipe);
+            const auto ack = co_await redis_->execute(ack_pipe);
+            if (!ack)
+                co_return std::unexpected{ack.error().message()};
+            if (ack->empty() || !ack->front() || ack->front()->size() != 1 ||
+                ack->front()->front().data_type != cnetmod::redis::resp3_type::number ||
+                ack->front()->front().value != "1")
+                co_return std::unexpected{"Redis XACK did not confirm the pending entry"};
             ++acked;
         }
     }

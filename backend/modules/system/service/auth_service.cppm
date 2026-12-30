@@ -19,10 +19,18 @@ struct auth_service_options
 };
 
 /** Authentication use cases; controllers only adapt HTTP to this service. */
+struct auth_dependencies
+{
+    cnetmod::application::execution_context& executor;
+    const cnetmod::application::jwt_configuration& jwt;
+    std::function<std::expected<void, std::error_code>(std::string,
+        cnetmod::application::supervised_task)> schedule;
+};
+
 class auth_service
 {
 public:
-    auth_service(cnetmod::application::application_runtime& runtime,
+    auth_service(auth_dependencies dependencies,
         std::shared_ptr<cnetmod::application::managed_repository<sys_user>> users,
         std::shared_ptr<cnetboot::security::jwt_session_store> sessions,
         std::shared_ptr<login_guard> guard,
@@ -59,7 +67,7 @@ private:
         -> cnetmod::task<std::expected<token_response,
             cnetboot::framework::error::error_code>>;
 
-    cnetmod::application::application_runtime* runtime_;
+    auth_dependencies dependencies_;
     std::shared_ptr<cnetmod::application::managed_repository<sys_user>> users_;
     std::shared_ptr<cnetboot::security::jwt_session_store> sessions_;
     std::shared_ptr<login_guard> guard_;

@@ -126,12 +126,13 @@ auto handle_session_create(cnetmod::http::request_context &context,
 
 auto handle_session_list(cnetmod::http::request_context &context,
                          const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<web::typed_api_result<cnetboot::chat::dto::chat_page_response<
+        cnetboot::chat::dto::chat_session_response>>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
 
-  const auto raw = context.query_string();
+  const auto raw = web::route_query(context);
   cnetboot::chat::chat_session_query filter;
   filter.category = web::query::value(raw, "category").value_or("");
   filter.page = page_from(raw);
@@ -144,10 +145,7 @@ auto handle_session_list(cnetmod::http::request_context &context,
       cnetboot::chat::dto::project_chat_page(*result, [](const auto &value) {
         return cnetboot::chat::dto::project(value);
       });
-  co_return cnetboot::chat::dto::page_document(
-      page, [](const cnetboot::chat::dto::chat_session_response &value) {
-        return cnetboot::chat::dto::to_document(value);
-      });
+  co_return page;
 }
 
 auto handle_session_read(cnetmod::http::request_context &context,
@@ -158,7 +156,7 @@ auto handle_session_read(cnetmod::http::request_context &context,
   if (!scope)
     co_return std::unexpected{scope.error()};
 
-  const auto id = web::query::path_id(context.param("id"));
+  const auto id = web::query::path_id(web::route_parameter(context, "id"));
   if (!id)
     co_return std::unexpected{error::error_code::request_invalid_argument};
 
@@ -177,7 +175,7 @@ auto handle_session_update(cnetmod::http::request_context &context,
   if (!scope)
     co_return std::unexpected{scope.error()};
 
-  const auto id = web::query::path_id(context.param("id"));
+  const auto id = web::query::path_id(web::route_parameter(context, "id"));
   if (!id)
     co_return std::unexpected{error::error_code::request_invalid_argument};
 
@@ -213,7 +211,7 @@ auto handle_session_delete(cnetmod::http::request_context &context,
   if (!scope)
     co_return std::unexpected{scope.error()};
 
-  const auto id = web::query::path_id(context.param("id"));
+  const auto id = web::query::path_id(web::route_parameter(context, "id"));
   if (!id)
     co_return std::unexpected{error::error_code::request_invalid_argument};
 
@@ -226,17 +224,18 @@ auto handle_session_delete(cnetmod::http::request_context &context,
 
 auto handle_message_list(cnetmod::http::request_context &context,
                          const chat_route_context &services)
-    -> cnetmod::task<web::api_result> {
+    -> cnetmod::task<web::typed_api_result<cnetboot::chat::dto::chat_page_response<
+        cnetboot::chat::dto::chat_message_response>>> {
   auto scope = services.resolve_chat(context);
   if (!scope)
     co_return std::unexpected{scope.error()};
 
-  const auto id = web::query::path_id(context.param("id"));
+  const auto id = web::query::path_id(web::route_parameter(context, "id"));
   if (!id)
     co_return std::unexpected{error::error_code::request_invalid_argument};
 
   const auto result =
-      co_await (*scope)->service.list_messages(*id, page_from(context.query_string()));
+      co_await (*scope)->service.list_messages(*id, page_from(web::route_query(context)));
   if (!result)
     co_return std::unexpected{result.error()};
 
@@ -244,10 +243,7 @@ auto handle_message_list(cnetmod::http::request_context &context,
       cnetboot::chat::dto::project_chat_page(*result, [](const auto &value) {
         return cnetboot::chat::dto::project(value);
       });
-  co_return cnetboot::chat::dto::page_document(
-      page, [](const cnetboot::chat::dto::chat_message_response &value) {
-        return cnetboot::chat::dto::to_document(value);
-      });
+  co_return page;
 }
 
 auto handle_message_send(cnetmod::http::request_context &context,
@@ -259,7 +255,7 @@ auto handle_message_send(cnetmod::http::request_context &context,
     co_return;
   }
   auto &chat = (*scope)->service;
-  const auto id = web::query::path_id(context.param("id"));
+  const auto id = web::query::path_id(web::route_parameter(context, "id"));
   if (!id) {
     web::respond_error(context, error::error_code::request_invalid_argument);
     co_return;

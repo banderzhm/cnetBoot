@@ -24,6 +24,13 @@ struct repeat_submit_policy
     std::int64_t window_seconds{5};
 };
 
+struct idempotency_actor { std::int64_t id; };
+
+struct deferred_idempotency
+{
+    cnetmod::http::middleware_fn execute;
+};
+
 struct idempotency_options
 {
     bool enabled{true};
@@ -51,6 +58,7 @@ enum class idempotency_claim_state
 struct idempotency_claim_result
 {
     idempotency_claim_state state{idempotency_claim_state::acquired};
+    std::string owner;
     std::optional<cached_idempotent_response> replay;
 };
 
@@ -65,11 +73,14 @@ public:
 
     [[nodiscard]] virtual auto complete(
         std::string_view key,
-        const cached_idempotent_response& response,
+        std::string_view owner, const cached_idempotent_response& response,
         std::chrono::seconds completed_ttl)
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
-    [[nodiscard]] virtual auto abandon(std::string_view key)
+    [[nodiscard]] virtual auto renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
+        -> cnetmod::task<bool> = 0;
+
+    [[nodiscard]] virtual auto abandon(std::string_view key, std::string_view owner)
         -> cnetmod::task<void> = 0;
 };
 
@@ -82,16 +93,20 @@ public:
 
     [[nodiscard]] auto complete(
         std::string_view key,
-        const cached_idempotent_response& response,
+        std::string_view owner, const cached_idempotent_response& response,
         std::chrono::seconds completed_ttl)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
-    [[nodiscard]] auto abandon(std::string_view key)
+    [[nodiscard]] auto renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
+        -> cnetmod::task<bool> override;
+
+    [[nodiscard]] auto abandon(std::string_view key, std::string_view owner)
         -> cnetmod::task<void> override;
 
 private:
     struct record
     {
+        std::string owner;
         bool completed{false};
         cached_idempotent_response response;
         std::chrono::steady_clock::time_point expires_at;

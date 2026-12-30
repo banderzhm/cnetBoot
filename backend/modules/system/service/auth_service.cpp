@@ -35,14 +35,14 @@ using error_code = cnetboot::framework::error::error_code;
 
 } // namespace
 
-auth_service::auth_service(cnetmod::application::application_runtime& runtime,
+auth_service::auth_service(auth_dependencies dependencies,
     std::shared_ptr<cnetmod::application::managed_repository<sys_user>> users,
     std::shared_ptr<cnetboot::security::jwt_session_store> sessions,
     std::shared_ptr<login_guard> guard,
     std::string decoy_password_hash,
     std::shared_ptr<login_history_service> login_history,
     auth_service_options options) noexcept
-    : runtime_{&runtime},
+    : dependencies_{std::move(dependencies)},
       users_{std::move(users)},
       sessions_{std::move(sessions)},
       guard_{std::move(guard)},
@@ -56,8 +56,8 @@ auto auth_service::issue_token(std::int64_t user_id,
     const std::string& session_id)
     -> cnetmod::task<std::expected<token_response, error_code>>
 {
-    auto& executor = runtime_->executor();
-    const auto& jwt = runtime_->configuration().security.jwt;
+    auto& executor = dependencies_.executor;
+    const auto& jwt = dependencies_.jwt;
     const auto lifetime = std::chrono::seconds{jwt.expires_in_seconds};
     auto token = co_await cnetmod::security::sign_jwt(executor.cpu_pool(),
         executor.event_loop(),
@@ -104,7 +104,7 @@ auto auth_service::register_email(email_registration_request credentials)
     if (!existing.data.empty() && existing.data.front())
         co_return std::unexpected{error_code::user_conflict};
 
-    auto& executor = runtime_->executor();
+    auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(
         executor.cpu_pool(), executor.event_loop(), std::move(credentials.password));
     if (!encoded)
@@ -196,7 +196,7 @@ auto auth_service::claim_guest(std::int64_t user_id,
     if (!existing.data.empty() && existing.data.front())
         co_return std::unexpected{error_code::user_conflict};
 
-    auto& executor = runtime_->executor();
+    auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(
         executor.cpu_pool(), executor.event_loop(), std::move(credentials.password));
     if (!encoded)
@@ -254,7 +254,7 @@ auto auth_service::login(login_request credentials, std::string client,
         }
     }
 
-    auto& executor = runtime_->executor();
+    auto& executor = dependencies_.executor;
     const bool unique_known = candidates.size() == 1 && candidates.front().deleted == 0;
     const auto* user = unique_known ? &candidates.front() : nullptr;
     const bool valid = co_await cnetmod::security::verify_password(
@@ -290,11 +290,9 @@ auto auth_service::login(login_request credentials, std::string client,
     {
         const auto task_name = std::format("login-history:{}:{}",
             user->user_id, std::hash<std::string_view>{}(*session));
-        cnetmod::application::recovery_policy one_shot;
-        one_shot.budget = std::chrono::milliseconds::zero();
         try
         {
-            auto accepted = runtime_->spawn_managed(
+            auto accepted = dependencies_.schedule(
                 task_name,
                 [history = login_history_, sessions = sessions_, session_id = *session,
                  uid = user->user_id, uname = user->user_name,
@@ -324,8 +322,7 @@ auto auth_service::login(login_request credentials, std::string client,
                     if (!updated)
                         logger::warn{"failed to update login location for user {}", uid};
                     co_return std::expected<void, std::error_code>{};
-                },
-                one_shot, false);
+                });
             if (!accepted)
             {
                 logger::warn{"login history task not accepted for user {}: {}",

@@ -60,6 +60,8 @@ constexpr std::array k_registry{
         "Resource not found", "platform", "request", false, true, false},
     cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::system_internal_error, "SYSTEM.INTERNAL_ERROR", 500,
         "Internal server error", "platform", "system", false, false, false},
+    cnetboot::framework::error::error_entry{cnetboot::framework::error::error_code::system_commit_unknown, "SYSTEM.COMMIT_UNKNOWN", 500,
+        "Commit outcome unknown. Reconcile before retrying", "platform", "system", false, true, false},
 };
 
 constexpr std::array k_prefixes{std::string_view{"SYSTEM"}, std::string_view{"REQUEST"},
@@ -134,7 +136,7 @@ auto validate() noexcept -> std::expected<void, std::error_code>
     }
 
     // Every enum value must have exactly one public registry entry.
-    constexpr auto last = static_cast<std::uint16_t>(error_code::system_internal_error);
+    constexpr auto last = static_cast<std::uint16_t>(error_code::system_commit_unknown);
     for (std::uint16_t raw = 0; raw <= last; ++raw)
     {
         const auto code = static_cast<error_code>(raw);

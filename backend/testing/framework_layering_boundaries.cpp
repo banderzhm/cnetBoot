@@ -263,6 +263,8 @@ auto main() -> int
             while (std::getline(in, line))
             {
                 std::smatch m;
+                if (rel.starts_with("backend/modules/") && line.contains("application_runtime"))
+                    expect.require(false, rel + ": inject narrow dependencies instead of application_runtime");
                 if (current_module.empty() && std::regex_search(line, m, module_decl_re))
                     current_module = m[1].str();
                 else if (std::regex_search(line, m, import_decl_re))

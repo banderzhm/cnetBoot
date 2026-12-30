@@ -79,10 +79,10 @@ void apply_location(sys_login_history& row,
 } // namespace
 
 login_history_service::login_history_service(
-    cnetmod::application::application_runtime& runtime,
+    location_lookup lookup,
     std::shared_ptr<cnetmod::application::managed_repository<sys_login_history>> history,
     std::string geolocation_endpoint) noexcept
-    : runtime_{&runtime},
+    : lookup_{std::move(lookup)},
       history_{std::move(history)},
       geolocation_endpoint_{std::move(geolocation_endpoint)}
 {
@@ -111,8 +111,7 @@ auto login_history_service::record(std::int64_t user_id, std::string username,
     }
     else if (!geolocation_endpoint_.empty())
     {
-        auto location = co_await cnetboot::framework::integration::resolve_ip_geolocation(
-            *runtime_, geolocation_endpoint_, row.ip);
+        auto location = co_await lookup_(geolocation_endpoint_, row.ip);
         apply_location(row, location);
     }
 

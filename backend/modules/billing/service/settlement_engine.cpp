@@ -39,6 +39,73 @@ billing_engine::billing_engine(payment_rail_registry& rails,
     sequence_.store((epoch_bits << 20U) | (salt << 12U), std::memory_order_relaxed);
 }
 
+billing_engine::invoice_pin::invoice_pin(billing_engine& owner, std::string_view id) : engine(owner)
+{
+    std::unique_lock lock{engine.mutex_};
+    position = engine.pinned_.emplace(id);
+}
+
+billing_engine::invoice_pin::~invoice_pin()
+{
+    std::unique_lock lock{engine.mutex_};
+    engine.pinned_.erase(position);
+}
+
+void billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limit)
+{
+    // Only evict projections backed by a durable source of truth.
+    if (!sink_.commit_atomic || !sink_.load_invoice || !sink_.load_subscription ||
+        !sink_.load_refund || !sink_.refund_by_key || !sink_.lookup_checkout) return;
+    ledger_.trim_history(history_limit);
+    std::unique_lock lock{mutex_};
+    while (processed_facts_.size() > fact_limit)
+    {
+        processed_facts_.erase(processed_facts_.begin());
+        ++evictions_;
+    }
+    for (auto it = refunds_.begin(); refunds_.size() > history_limit && it != refunds_.end();)
+    {
+        const auto& r = it->second;
+        if (r.status == refund_status::pending || pinned_.contains(r.invoice_id)) { ++it; continue; }
+        refund_idem_.erase({r.tenant_id, r.idempotency_key});
+        it = refunds_.erase(it);
+        ++evictions_;
+    }
+    for (auto it = invoices_.begin(); invoices_.size() > history_limit && it != invoices_.end();)
+    {
+        const auto& row = it->second;
+        const checkout_key key{row.tenant_id, row.idempotency_key};
+        if (row.status == invoice_status::open || row.pending_refund_minor ||
+            pinned_.contains(row.invoice_id) || opening_.contains(key) || unresolved_.contains(key))
+        { ++it; continue; }
+        invoice_idem_.erase(key);
+        it = invoices_.erase(it);
+        ++evictions_;
+    }
+    if (subscriptions_.size() > history_limit)
+    {
+        std::set<std::string_view> referenced;
+        for (const auto& [_, inv] : invoices_) referenced.insert(inv.subscription_id);
+        for (auto it = subscriptions_.begin(); subscriptions_.size() > history_limit && it != subscriptions_.end();)
+        {
+            if (it->second.status != subscription_status::canceled || referenced.contains(it->first))
+            { ++it; continue; }
+            it = subscriptions_.erase(it);
+            ++evictions_;
+        }
+    }
+}
+
+auto billing_engine::cache_metrics() const -> std::string
+{
+    std::shared_lock lock{mutex_};
+    return std::format("cnetboot_billing_cached_invoices {}\ncnetboot_billing_cached_subscriptions {}\n"
+        "cnetboot_billing_cached_refunds {}\ncnetboot_billing_cached_events {}\n"
+        "cnetboot_billing_unresolved_checkouts {}\ncnetboot_billing_cache_evictions_total {}\n",
+        invoices_.size(), subscriptions_.size(), refunds_.size(), processed_facts_.size(),
+        unresolved_.size(), evictions_);
+}
+
 void billing_engine::set_persistence_sink(settlement_persistence_sink sink) noexcept
 {
     sink_ = std::move(sink);
@@ -107,19 +174,90 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
     invoice_record invoice;
     subscription_record sub;
     bool already_created = false;
-    const auto idem_key = std::pair{std::string{scope.tenant_id()}, idempotency_key};
+    const checkout_key idem_key{std::string{scope.tenant_id()}, idempotency_key};
+    struct reservation {
+        billing_engine& engine;
+        const checkout_key& key;
+        bool owned{};
+        bool uncertain{};
+        ~reservation()
+        {
+            if (!owned) return;
+            std::unique_lock lock{engine.mutex_};
+            auto node = engine.opening_.extract(key);
+            if (uncertain) engine.unresolved_.insert(std::move(node));
+        }
+    } pending{*this, idem_key};
+    std::optional<std::string> known_id;
+    bool reconcile = false;
 
     {
         std::unique_lock lock{mutex_};
+        reconcile = unresolved_.contains(idem_key);
+        if (!opening_.insert(idem_key).second)
+            co_return std::unexpected{error_code::request_idempotency_conflict};
+        pending.owned = true;
         const auto plan_it = plans_.find(plan_id);
         if (plan_it == plans_.end())
             co_return std::unexpected{error_code::request_not_found};
         plan = plan_it->second;
+        if (auto it = invoice_idem_.find(idem_key); it != invoice_idem_.end())
+            known_id = it->second;
+    }
+    if (sink_.lookup_checkout)
+    {
+        auto row = co_await sink_.lookup_checkout(idem_key.first, idem_key.second, return_url);
+        if (!row)
+            co_return std::unexpected{reconcile ? error_code::system_commit_unknown : row.error()};
+        if (*row)
+        {
+            const auto& inv = (**row).invoice;
+            if (inv.tenant_id != idem_key.first || inv.idempotency_key != idem_key.second ||
+                inv.plan_id != plan_id || inv.rail_name != rail->name() || inv.status != invoice_status::open)
+                co_return std::unexpected{error_code::request_idempotency_conflict};
+            // A replay can recover a lost commit reply. Keep the open invoice
+            // available to the reconciler without overwriting a newer webhook.
+            std::unique_lock lock{mutex_};
+            invoices_.try_emplace(inv.invoice_id, inv);
+            invoice_idem_.try_emplace(idem_key, inv.invoice_id);
+            subscriptions_.try_emplace(inv.subscription_id, (**row).subscription);
+            unresolved_.erase(idem_key);
+            co_return std::move(**row);
+        }
+        if (known_id) co_return std::unexpected{error_code::system_commit_unknown};
+    }
+    // A bounded startup snapshot can omit an older key. Resolve it before
+    // contacting the provider, without holding a lock across I/O.
+    if (!known_id && sink_.checkout_invoice_id)
+    {
+        auto id = co_await sink_.checkout_invoice_id(idem_key.first, idem_key.second);
+        if (!id && reconcile) co_return std::unexpected{error_code::system_commit_unknown};
+        if (!id) co_return std::unexpected{error_code::upstream_unavailable};
+        known_id = std::move(*id);
+    }
+    // An absent row does not prove rollback after losing a commit reply.
+    if (reconcile && !known_id)
+        co_return std::unexpected{error_code::system_commit_unknown};
+    if (known_id)
+    {
+        auto loaded = co_await ensure_loaded(*known_id, {});
+        if (!loaded) co_return std::unexpected{loaded.error()};
+    }
+    {
+        std::unique_lock lock{mutex_};
+        if (known_id && !invoice_idem_.contains(idem_key))
+            co_return std::unexpected{error_code::request_idempotency_conflict};
 
         if (const auto existing = invoice_idem_.find(idem_key); existing != invoice_idem_.end())
         {
             invoice = invoices_.at(existing->second);
-            sub = subscriptions_.at(invoice.subscription_id);
+            if (invoice.plan_id != plan_id || invoice.rail_name != rail->name())
+                co_return std::unexpected{error_code::request_idempotency_conflict};
+            const auto previous = subscriptions_.find(invoice.subscription_id);
+            if (previous == subscriptions_.end())
+                co_return std::unexpected{error_code::upstream_unavailable};
+            sub = previous->second;
+            unresolved_.erase(idem_key);
             already_created = true;
         }
         else
@@ -148,18 +286,43 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         }
     }
 
+    // Never start a provider checkout with a partially configured split writer.
+    if (!already_created && !sink_.commit_checkout && (sink_.save_invoice || sink_.save_subscription) &&
+        (!tx_backend_ || !sink_.save_invoice || !sink_.save_subscription))
+        co_return std::unexpected{error_code::upstream_unavailable};
+
+    if (already_created && invoice.status != invoice_status::open)
+        co_return std::unexpected{error_code::request_idempotency_conflict};
+    if (sink_.begin_checkout)
+    {
+        auto previous = co_await sink_.begin_checkout(invoice, return_url, already_created);
+        if (!previous) co_return std::unexpected{previous.error()};
+        if (*previous) co_return checkout_result{invoice, sub, std::move(**previous)};
+    }
+    if (already_created)
+    {
+        std::shared_lock lock{mutex_};
+        auto it = local_sessions_.find(idem_key);
+        if (it == local_sessions_.end() || it->second.first != return_url)
+            co_return std::unexpected{error_code::request_idempotency_conflict};
+        co_return checkout_result{invoice, sub, it->second.second};
+    }
+
     auto session = co_await rail->create_checkout(checkout_request{
         .invoice_id = invoice.invoice_id,
         .tenant_id = invoice.tenant_id,
         .description = plan.name,
         .amount = invoice.amount,
-        .return_url = std::move(return_url),
+        .return_url = return_url,
         .idempotency_key = std::move(idempotency_key),
     });
     if (!session)
-        co_return std::unexpected{error_code::upstream_unavailable};
+    {
+        pending.uncertain = static_cast<bool>(sink_.begin_checkout);
+        co_return std::unexpected{pending.uncertain ? error_code::system_commit_unknown :
+            error_code::upstream_unavailable};
+    }
 
-    if (!already_created)
     {
         invoice.external_payment_id = session->external_payment_id;
 
@@ -181,14 +344,29 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         };
 
         std::expected<void, std::string> persisted{};
-        if (tx_backend_ != nullptr)
+        tx::transaction_report checkout;
+        if (sink_.commit_checkout)
+        {
+            auto result = co_await sink_.commit_checkout(invoice, sub, *session);
+            if (!result)
+            {
+                pending.uncertain = sink_.begin_checkout || result.error() == error_code::system_commit_unknown;
+                co_return std::unexpected{pending.uncertain ? error_code::system_commit_unknown : result.error()};
+            }
+        }
+        else if (tx_backend_ != nullptr)
         {
             tx::unit_of_work uow{*tx_backend_};
             persisted = co_await uow.execute<void>(
                 [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
                 {
                     co_return co_await persist_all();
-                });
+                }, &checkout);
+            if (checkout.state == tx::transaction_state::commit_unknown)
+            {
+                pending.uncertain = true;
+                co_return std::unexpected{error_code::system_commit_unknown};
+            }
         }
         else
         {
@@ -201,6 +379,7 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         subscriptions_.insert_or_assign(sub.subscription_id, sub);
         invoices_.insert_or_assign(invoice.invoice_id, invoice);
         invoice_idem_.insert_or_assign(idem_key, invoice.invoice_id);
+        if (!sink_.begin_checkout) local_sessions_[idem_key] = {std::move(return_url), *session};
     }
 
     co_return checkout_result{
@@ -298,31 +477,64 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
     if (amount_minor <= 0 || idempotency_key.empty())
         co_return std::unexpected{error_code::request_invalid_argument};
 
-    if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
-        co_return std::unexpected{loaded.error()};
-
+    invoice_pin pending_pin{*this, invoice_id};
     refund_record refund;
     invoice_record updated_invoice;
     std::string external_payment_id;
     std::string rail_name;
     const auto idem_key = std::pair{std::string{scope.tenant_id()}, idempotency_key};
 
+    auto replay = [&](const refund_record& previous) -> std::expected<refund_record, error_code> {
+        if (previous.invoice_id != invoice_id || previous.amount.minor != amount_minor ||
+            previous.reason != reason || previous.clawback != clawback)
+            return std::unexpected{error_code::request_idempotency_conflict};
+        if (previous.status == refund_status::failed)
+            return std::unexpected{error_code::upstream_unavailable};
+        if (previous.status == refund_status::pending && previous.external_refund_id.empty())
+            return std::unexpected{error_code::system_commit_unknown};
+        return previous;
+    };
+    if (sink_.refund_by_key)
+    {
+        auto previous = co_await sink_.refund_by_key(idem_key.first, idem_key.second);
+        if (!previous) co_return std::unexpected{error_code::upstream_unavailable};
+        if (*previous) co_return replay(**previous);
+    }
+    std::optional<invoice_record> current;
+    if (sink_.reserve_refund && sink_.load_invoice)
+    {
+        auto row = co_await sink_.load_invoice(invoice_id);
+        if (!row) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!*row) co_return std::unexpected{error_code::request_not_found};
+        current = std::move(*row);
+    }
+    else if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
+        co_return std::unexpected{loaded.error()};
     {
         std::unique_lock lock{mutex_};
-        if (const auto it = refund_idem_.find(idem_key); it != refund_idem_.end())
-            co_return refunds_.at(it->second);
+        if (!sink_.refund_by_key)
+        {
+            if (const auto it = refund_idem_.find(idem_key); it != refund_idem_.end())
+                co_return replay(refunds_.at(it->second));
+        }
 
         const auto inv_it = invoices_.find(invoice_id);
-        if (inv_it == invoices_.end() ||
-            (!scope.is_system_admin() && inv_it->second.tenant_id != scope.tenant_id()))
+        if (!current && inv_it == invoices_.end())
             co_return std::unexpected{error_code::request_not_found};
 
-        auto& inv = inv_it->second;
+        // The durable path uses one fresh snapshot without warming unrelated
+        // cache entries. Publish only after the reservation commits.
+        auto inv = current ? std::move(*current) : inv_it->second;
+        if (!scope.is_system_admin() && inv.tenant_id != scope.tenant_id())
+            co_return std::unexpected{error_code::request_not_found};
         if (inv.status != invoice_status::paid &&
             inv.status != invoice_status::partially_refunded)
             co_return std::unexpected{error_code::request_invalid_argument};
 
-        // Strict conservation guard: mathematically prevents concurrent over-refund.
+        // Local fast rejection. The transactional store owns the final decision.
+        if (!rails_->find(inv.rail_name)) co_return std::unexpected{error_code::upstream_unavailable};
+        if (sink_.reserve_refund && inv.pending_refund_minor != 0)
+            co_return std::unexpected{error_code::request_idempotency_conflict};
         if (amount_minor > inv.refundable_minor())
             co_return std::unexpected{error_code::request_idempotency_conflict};
 
@@ -342,14 +554,27 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         };
         external_payment_id = inv.external_payment_id;
         rail_name = inv.rail_name;
-        refunds_.emplace(refund.refund_id, refund);
-        refund_idem_.emplace(idem_key, refund.refund_id);
+        if (!sink_.reserve_refund)
+        {
+            inv_it->second = updated_invoice;
+            refunds_.emplace(refund.refund_id, refund);
+            refund_idem_.emplace(idem_key, refund.refund_id);
+        }
     }
 
     const auto rail = rails_->find(rail_name);
     if (!rail)
         co_return std::unexpected{error_code::upstream_unavailable};
 
+    if (sink_.reserve_refund)
+    {
+        auto reserved = co_await sink_.reserve_refund(refund, updated_invoice);
+        if (!reserved) co_return std::unexpected{reserved.error()};
+        std::unique_lock lock{mutex_};
+        invoices_.insert_or_assign(updated_invoice.invoice_id, updated_invoice);
+        refunds_.emplace(refund.refund_id, refund);
+        refund_idem_.emplace(idem_key, refund.refund_id);
+    }
     auto receipt = co_await rail->create_refund(refund_command{
         .refund_id = refund.refund_id,
         .invoice_id = refund.invoice_id,
@@ -361,6 +586,9 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
 
     if (!receipt)
     {
+        // A gateway transport error cannot prove that the transfer failed.
+        // Retain the durable reservation until a confirmed outcome arrives.
+        if (sink_.reserve_refund) co_return std::unexpected{error_code::system_commit_unknown};
         std::unique_lock lock{mutex_};
         invoices_.at(refund.invoice_id).pending_refund_minor -= refund.amount.minor;
         refunds_.at(refund.refund_id).status = refund_status::failed;
@@ -373,13 +601,18 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         refunds_.at(refund.refund_id).external_refund_id = receipt->external_refund_id;
     }
 
-    if (sink_.save_refund)
+    if (sink_.attach_receipt)
+    {
+        if (!(co_await sink_.attach_receipt(refund)))
+            co_return std::unexpected{error_code::system_commit_unknown};
+    }
+    else if (sink_.save_refund)
     {
         const auto saved_ref = co_await sink_.save_refund(refund);
         if (!saved_ref)
             co_return std::unexpected{error_code::upstream_unavailable};
     }
-    if (sink_.save_invoice)
+    if (!sink_.reserve_refund && sink_.save_invoice)
     {
         const auto saved_inv = co_await sink_.save_invoice(updated_invoice);
         if (!saved_inv)
@@ -427,13 +660,49 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
         std::int64_t gas_clawback{0};
     };
 
+    invoice_pin pending_pin{*this, fact.invoice_id};
     const auto dedup_key = std::pair{fact.rail_name, fact.provider_event_id};
     planned_transition plan;
+
+    // Avoid hydrating historical records for events already applied on this node.
+    // Keep the second check after any suspended loads.
+    {
+        std::shared_lock lock{mutex_};
+        if (processed_facts_.contains(dedup_key))
+            co_return settlement_outcome{.deduplicated = true, .applied = false};
+    }
 
     // Cache-aside DB hydration before Phase 1 so bounded startup snapshots never
     // lose historical paid invoices or subscriptions on refund/dispute webhooks.
     if (const auto loaded = co_await ensure_loaded(fact.invoice_id, fact.refund_id); !loaded)
         co_return std::unexpected{loaded.error()};
+
+    // A different node may have reserved the refund after this invoice
+    // entered our cache. Use the database balance for a remote callback,
+    // leaving the immediate local receipt path free of extra reads.
+    std::optional<invoice_record> reserved_invoice;
+    if (sink_.reserve_refund && sink_.load_invoice &&
+        (fact.kind == payment_fact_kind::refund_failed || fact.kind == payment_fact_kind::refund_succeeded))
+    {
+        bool refresh = false;
+        {
+            std::shared_lock lock{mutex_};
+            auto ref = refunds_.find(fact.refund_id);
+            auto inv = invoices_.find(fact.invoice_id);
+            if (ref != refunds_.end() && ref->second.status == refund_status::pending)
+            {
+                if (ref->second.invoice_id != fact.invoice_id || ref->second.rail_name != fact.rail_name)
+                    co_return std::unexpected{error_code::request_idempotency_conflict};
+                refresh = inv == invoices_.end() || inv->second.pending_refund_minor != ref->second.amount.minor;
+            }
+        }
+        if (refresh)
+        {
+            auto row = co_await sink_.load_invoice(fact.invoice_id);
+            if (!row || !*row) co_return std::unexpected{error_code::upstream_unavailable};
+            reserved_invoice = std::move(**row);
+        }
+    }
 
     // Phase 1: Pure validation & candidate computation under shared lock (zero in-memory mutation).
     {
@@ -508,13 +777,15 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
             if (inv_it == invoices_.end())
                 co_return settlement_outcome{.deduplicated = false, .applied = false};
 
-            auto next_inv = inv_it->second;
+            auto next_inv = reserved_invoice.value_or(inv_it->second);
             auto refund_amount = fact.amount.minor;
             clawback_policy policy = clawback_policy::immediate_downgrade;
 
             if (const auto ref_it = refunds_.find(fact.refund_id); ref_it != refunds_.end())
             {
-                if (ref_it->second.status == refund_status::succeeded)
+                if (ref_it->second.invoice_id != fact.invoice_id || ref_it->second.rail_name != fact.rail_name)
+                    co_return std::unexpected{error_code::request_idempotency_conflict};
+                if (ref_it->second.status != refund_status::pending)
                     co_return settlement_outcome{.deduplicated = false, .applied = false};
                 auto next_ref = ref_it->second;
                 refund_amount = next_ref.amount.minor;
@@ -525,7 +796,8 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                     0, next_inv.pending_refund_minor - refund_amount);
             }
 
-            if (refund_amount <= 0 || next_inv.refunded_minor + refund_amount > next_inv.captured_minor)
+            if (refund_amount <= 0 || refund_amount > next_inv.captured_minor - next_inv.refunded_minor -
+                next_inv.pending_refund_minor)
                 co_return std::unexpected{error_code::request_idempotency_conflict};
 
             next_inv.refunded_minor += refund_amount;
@@ -596,7 +868,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 if (const auto inv_it = invoices_.find(next_ref.invoice_id);
                     inv_it != invoices_.end())
                 {
-                    auto next_inv = inv_it->second;
+                    auto next_inv = reserved_invoice.value_or(inv_it->second);
                     next_inv.pending_refund_minor = std::max<std::int64_t>(
                         0, next_inv.pending_refund_minor - next_ref.amount.minor);
                     plan.invoice = std::move(next_inv);
@@ -617,8 +889,12 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
         }
     }
 
+    if (plan.event)
+        plan.event->event_id = std::format("billing:{}:{}:{}", fact.rail_name.size(), fact.rail_name, fact.provider_event_id);
+
     // Phase 2: Durable transactional write FIRST (DB is authoritative; zero swallowed errors).
     bool db_deduplicated = false;
+    auto durable = std::make_shared<tx::transaction_report>();
     auto run_durable_writes = [&]() -> cnetmod::task<std::expected<void, std::string>>
     {
         if (sink_.commit_atomic)
@@ -631,6 +907,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 .refund = plan.refund,
                 .journal = plan.journal,
                 .capsule = plan.capsule,
+                .outcome = durable,
             };
             if (plan.event)
             {
@@ -640,6 +917,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                     .aggregate_id = plan.event->aggregate_id,
                     .event_type = plan.event->event_type,
                     .payload_json = plan.event->payload_json,
+                    .event_key = plan.event->event_id,
                     .next_attempt_at_ms = now_ms(),
                 };
             }
@@ -703,6 +981,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                 .aggregate_id = plan.event->aggregate_id,
                 .event_type = plan.event->event_type,
                 .payload_json = plan.event->payload_json,
+                    .event_key = plan.event->event_id,
                 .next_attempt_at_ms = now_ms(),
             });
             if (!r)
@@ -740,6 +1019,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
     {
         if (plan.event && events_ != nullptr && capsules_ != nullptr)
         {
+            plan.event->outbox_committed = sink_.commit_atomic || sink_.append_outbox;
             if (const auto scope = saas::tenant_scope_issuer::issue_from_store(*capsules_, plan.tenant_id))
                 (void)co_await events_->publish(*scope, std::move(*plan.event));
         }
@@ -748,6 +1028,7 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
     if (tx_backend_ != nullptr)
     {
         tx::unit_of_work uow{*tx_backend_};
+        tx::transaction_report outer;
         const auto tx_res = co_await uow.execute<void>(
             [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<void, std::string>>
             {
@@ -763,13 +1044,18 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
                     });
                 }
                 co_return {};
-            });
+            }, &outer);
+        if (outer.state == tx::transaction_state::commit_unknown ||
+            durable->state == tx::transaction_state::commit_unknown)
+            co_return std::unexpected{error_code::system_commit_unknown};
         if (!tx_res)
             co_return std::unexpected{error_code::upstream_unavailable};
     }
     else
     {
         const auto wrote = co_await run_durable_writes();
+        if (durable->state == tx::transaction_state::commit_unknown)
+            co_return std::unexpected{error_code::system_commit_unknown};
         if (!wrote)
             co_return std::unexpected{error_code::upstream_unavailable};
         if (!db_deduplicated)
@@ -830,10 +1116,14 @@ auto billing_engine::find_invoice(const saas::tenant_scope& scope,
 auto billing_engine::get_invoice(const saas::tenant_scope& scope,
     std::string_view invoice_id) -> cnetmod::task<std::expected<invoice_record, error_code>>
 {
-    if (const auto cached = find_invoice(scope, invoice_id); cached.has_value())
-        co_return *cached;
-    if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
-        co_return std::unexpected{loaded.error()};
+    if (sink_.load_invoice)
+    {
+        auto loaded = co_await sink_.load_invoice(invoice_id);
+        if (!loaded) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!*loaded || (!scope.is_system_admin() && (**loaded).tenant_id != scope.tenant_id()))
+            co_return std::unexpected{error_code::request_not_found};
+        co_return std::move(**loaded);
+    }
     co_return find_invoice(scope, invoice_id);
 }
 
@@ -853,18 +1143,13 @@ auto billing_engine::get_subscription(const saas::tenant_scope& scope,
     std::string_view subscription_id)
     -> cnetmod::task<std::expected<subscription_record, error_code>>
 {
-    if (const auto cached = find_subscription(scope, subscription_id); cached.has_value())
-        co_return *cached;
     if (sink_.load_subscription)
     {
-        const auto loaded = co_await sink_.load_subscription(subscription_id);
-        if (!loaded)
-            co_return std::unexpected{error_code::upstream_unavailable};
-        if (loaded->has_value())
-        {
-            std::unique_lock lock{mutex_};
-            subscriptions_.try_emplace((*loaded)->subscription_id, **loaded);
-        }
+        auto loaded = co_await sink_.load_subscription(subscription_id);
+        if (!loaded) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!*loaded || (!scope.is_system_admin() && (**loaded).tenant_id != scope.tenant_id()))
+            co_return std::unexpected{error_code::request_not_found};
+        co_return std::move(**loaded);
     }
     co_return find_subscription(scope, subscription_id);
 }

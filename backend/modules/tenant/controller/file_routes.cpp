@@ -131,6 +131,8 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             .tag = "files",
             .permission = "saas:file:write",
             .success_status = 201,
+            .parameters = {{.name = "key", .required = true}},
+            .binary_request = true,
         },
         [capsules = context.capsules, storage = context.storage](
             cnetmod::http::request_context& req) -> cnetmod::task<void>
@@ -141,7 +143,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 web::respond_error(req, scope.error());
                 co_return;
             }
-            const auto key = web::query::value(req.query_string(), "key");
+            const auto key = web::query::value(web::route_query(req), "key");
             if (!key || key->empty())
             {
                 web::respond_error(req, error_code::request_invalid_argument);
@@ -209,6 +211,9 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             .operation_id = "downloadTenantFile",
             .tag = "files",
             .permission = "saas:file:read",
+            .parameters = {{.name = "key", .required = true},
+                           {.name = "Range", .in = "header"}},
+            .binary_response = true,
         },
         [capsules = context.capsules, storage = context.storage](
             cnetmod::http::request_context& req) -> cnetmod::task<void>
@@ -219,7 +224,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 web::respond_error(req, scope.error());
                 co_return;
             }
-            const auto key = web::query::value(req.query_string(), "key");
+            const auto key = web::query::value(web::route_query(req), "key");
             if (!key || key->empty())
             {
                 web::respond_error(req, error_code::request_invalid_argument);
@@ -320,12 +325,13 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             .operation_id = "deleteTenantFile",
             .tag = "files",
             .permission = "saas:file:delete",
+            .parameters = {{.name = "key", .required = true}},
         },
         [storage = context.storage](const saas::tenant_scope& scope,
             cnetmod::http::request_context& req)
             -> cnetmod::task<web::typed_api_result<dto::file_delete_response>>
         {
-            const auto key = web::query::value(req.query_string(), "key");
+            const auto key = web::query::value(web::route_query(req), "key");
             if (!key || key->empty())
                 co_return std::unexpected{error_code::request_invalid_argument};
             const auto removed = co_await storage->remove(scope, *key);
@@ -343,6 +349,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             .operation_id = "headTenantFile",
             .tag = "files",
             .permission = "saas:file:read",
+            .parameters = {{.name = "key", .required = true}},
         },
         [capsules = context.capsules, storage = context.storage](
             cnetmod::http::request_context& req) -> cnetmod::task<void>
@@ -353,7 +360,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 web::respond_error(req, scope.error());
                 co_return;
             }
-            const auto key = web::query::value(req.query_string(), "key");
+            const auto key = web::query::value(web::route_query(req), "key");
             if (!key || key->empty())
             {
                 web::respond_error(req, error_code::request_invalid_argument);
@@ -408,6 +415,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             .operation_id = "uploadMultipartFilePart",
             .tag = "files",
             .permission = "saas:file:write",
+            .binary_request = true,
         },
         [capsules = context.capsules, storage = context.storage](
             cnetmod::http::request_context& req) -> cnetmod::task<void>
@@ -418,8 +426,8 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 web::respond_error(req, scope.error());
                 co_return;
             }
-            const auto upload_id = req.param("uploadId");
-            const auto part_num = parse_part_number_param(req.param("partNumber"));
+            const auto upload_id = web::route_parameter(req, "uploadId");
+            const auto part_num = parse_part_number_param(web::route_parameter(req, "partNumber"));
             if (upload_id.empty() || !part_num)
             {
                 web::respond_error(req, error_code::request_invalid_argument);
@@ -470,7 +478,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 web::respond_error(req, scope.error());
                 co_return;
             }
-            const auto upload_id = req.param("uploadId");
+            const auto upload_id = web::route_parameter(req, "uploadId");
             if (upload_id.empty())
             {
                 web::respond_error(req, error_code::request_invalid_argument);
@@ -504,7 +512,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             cnetmod::http::request_context& req)
             -> cnetmod::task<web::typed_api_result<dto::multipart_abort_response>>
         {
-            const auto upload_id = req.param("uploadId");
+            const auto upload_id = web::route_parameter(req, "uploadId");
             if (upload_id.empty())
                 co_return std::unexpected{error_code::request_invalid_argument};
             const auto res = co_await storage->abort_multipart(scope, upload_id);

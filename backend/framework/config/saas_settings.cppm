@@ -166,6 +166,7 @@ struct mq_options
     std::string consumer_group{"cnetboot-workers"};
     std::string consumer_name{"node-1"};
     std::int64_t stream_maxlen{10'000};
+    std::int64_t claim_idle_ms{60'000};
     std::int64_t batch_size{64};
     std::string broker_url;
     std::string username;
@@ -195,6 +196,8 @@ struct mq_options
             return std::unexpected{
                 "mq.backend=redis_stream requires consumer_group and consumer_name"};
         }
+        if (opts.claim_idle_ms <= 0)
+            return std::unexpected{"mq.claim_idle_ms must be positive"};
         if (opts.stream_maxlen <= 0)
             return std::unexpected{"mq.stream_maxlen must be positive"};
     }
@@ -265,6 +268,7 @@ CNETMOD_JSON(cnetboot::framework::config::mq_options,
     CNETMOD_JSON_FIELD(consumer_group),
     CNETMOD_JSON_FIELD(consumer_name),
     CNETMOD_JSON_FIELD(stream_maxlen),
+    CNETMOD_JSON_FIELD(claim_idle_ms),
     CNETMOD_JSON_FIELD(batch_size),
     CNETMOD_JSON_FIELD(broker_url),
     CNETMOD_JSON_FIELD(username),

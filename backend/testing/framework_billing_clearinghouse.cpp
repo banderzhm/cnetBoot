@@ -198,6 +198,15 @@ void check_all_three_rails_and_settlement(checklist& expect)
             ali_co->invoice.invoice_id == ali_co_dup->invoice.invoice_id,
         "idempotent checkout returns the same invoice on retry");
 
+    const auto wrong_plan = cnetmod::sync_wait(engine->create_subscription_checkout(
+        acme, "pro_usd", "alipay", "idem-ali-1", "https://app.test/return"));
+    const auto wrong_rail = cnetmod::sync_wait(engine->create_subscription_checkout(
+        acme, "pro_cny", "poll_mock", "idem-ali-1", "https://app.test/return"));
+    expect.check(!wrong_plan && !wrong_rail &&
+        wrong_plan.error() == error_code::request_idempotency_conflict &&
+        wrong_rail.error() == error_code::request_idempotency_conflict,
+        "a checkout key cannot change plan or rail");
+
     const auto ali_body = std::format(
         R"({{"notify_id":"ali_evt_1","trade_status":"TRADE_SUCCESS","out_trade_no":"{}","trade_no":"20260001","total_amount_fen":9900}})",
         ali_co->invoice.invoice_id);
@@ -337,6 +346,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     // 7. Transactional rollback on DB sink failure preserves zero memory/DB drift.
     struct fake_tx_backend final : public cnetboot::framework::transaction::transaction_backend
     {
+        bool lose_reply{};
         int begins{};
         int commits{};
         int rollbacks{};
@@ -347,6 +357,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         }
         auto commit() -> cnetmod::task<std::expected<void, std::string>> override
         {
+            if (lose_reply) throw std::runtime_error("commit response lost");
             ++commits;
             co_return {};
         }
@@ -358,6 +369,24 @@ void check_all_three_rails_and_settlement(checklist& expect)
     };
 
     fake_tx_backend tx_backend;
+    billing::billing_engine split{*rails, capsules.get(), nullptr, &spine};
+    split.register_plan(billing::plan_definition{
+        .plan_id = "pro_cny", .name = "Pro", .interval_days = 30,
+        .price = {.minor = 9900, .currency = "CNY"}});
+    int writes = 0;
+    split.set_persistence_sink({
+        .save_invoice = [&](const billing::invoice_record&) -> cnetmod::task<std::expected<void, std::string>> {
+            ++writes;
+            co_return std::unexpected{std::string{"invoice failed"}};
+        },
+        .save_subscription = [&](const billing::subscription_record&) -> cnetmod::task<std::expected<void, std::string>> {
+            ++writes;
+            co_return {};
+        },
+    });
+    auto refused = cnetmod::sync_wait(split.create_subscription_checkout(acme, "pro_cny", "poll_mock", "split", ""));
+    expect.check(!refused && refused.error() == error_code::upstream_unavailable && writes == 0,
+        "split writers require a transaction before either write");
     auto outbox_store = std::make_shared<cnetboot::framework::outbox::in_memory_outbox_store>();
     auto tx_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &spine);
     tx_engine->register_plan(billing::plan_definition{
@@ -418,6 +447,19 @@ void check_all_three_rails_and_settlement(checklist& expect)
             tx_engine->find_invoice(acme, tx_co->invoice.invoice_id)->status == billing::invoice_status::paid &&
             outbox_pending.has_value() && *outbox_pending == 1,
         "retry after rollback commits cleanly and writes billing.invoice.paid to outbox");
+
+    tx_backend.lose_reply = true;
+    const auto uncertain = cnetmod::sync_wait(tx_engine->create_subscription_checkout(
+        acme, "pro_cny", "poll_mock", "idem-unknown", ""));
+    expect.check(!uncertain && uncertain.error() == error_code::system_commit_unknown &&
+            !cnetboot::framework::error::find(error_code::system_commit_unknown)->retryable,
+        "unknown commit outcome requires reconciliation before retry");
+
+    tx_backend.lose_reply = false;
+    const auto blocked = cnetmod::sync_wait(tx_engine->create_subscription_checkout(
+        acme, "pro_cny", "poll_mock", "idem-unknown", ""));
+    expect.check(!blocked && blocked.error() == error_code::system_commit_unknown,
+        "an unresolved checkout cannot run again");
 
     // 8. Cold-start hydration + cross-instance DB deduplication + pull reconciliation.
     auto restarted_engine = std::make_shared<billing::billing_engine>(*rails, capsules.get(), nullptr, &spine);

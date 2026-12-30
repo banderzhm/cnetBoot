@@ -37,6 +37,7 @@ enum class error_code : std::uint16_t
     tenant_invalid,               ///< TENANT.INVALID
     request_not_found,            ///< REQUEST.NOT_FOUND
     system_internal_error,        ///< SYSTEM.INTERNAL_ERROR
+    system_commit_unknown,        ///< SYSTEM.COMMIT_UNKNOWN
 };
 
 /** @brief Registry metadata for one error code. */

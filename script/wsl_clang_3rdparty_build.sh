@@ -49,7 +49,9 @@ dependencies=(
     3rdparty/yaml-cpp
     3rdparty/yaml-cpp-modules
 )
-git -C "$cnetmod_source" submodule update --init --depth 1 -- "${dependencies[@]}"
+if [[ -e "$cnetmod_source/.git" ]]; then
+    git -C "$cnetmod_source" submodule update --init --depth 1 -- "${dependencies[@]}"
+fi
 
 required_files=(
     CMakeLists.txt
@@ -80,6 +82,10 @@ if [[ "${CNETBOOT_ENABLE_MQ_PROTOCOLS:-0}" == 1 ]]; then
     )
 fi
 
+# Container builds use epoll under the default Docker syscall policy.
+if [[ "${CNETBOOT_EPOLL_ONLY:-0}" == 1 ]]; then
+    mq_flags+=(-DCNETMOD_HAS_IO_URING=OFF)
+fi
 fresh=()
 if [[ "${CNETBOOT_FRESH:-0}" == 1 ]]; then fresh+=(--fresh); fi
 cmake "${fresh[@]}" -S "$cnetmod_source" -B "$build_dir" -G Ninja \
@@ -92,6 +98,7 @@ cmake "${fresh[@]}" -S "$cnetmod_source" -B "$build_dir" -G Ninja \
     -DCMAKE_INSTALL_PREFIX="$prefix" \
     -DCNETMOD_ENABLE_ALL_PROTOCOLS=OFF \
     -DCNETMOD_ENABLE_HTTP=ON \
+    -DCNETMOD_ENABLE_GRPC=ON \
     -DCNETMOD_ENABLE_MYSQL=ON \
     -DCNETMOD_ENABLE_REDIS=ON \
     -DCNETMOD_ENABLE_OPENAI=ON \

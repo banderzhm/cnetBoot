@@ -5,6 +5,7 @@ module;
 module cnetboot.system.controller.auth_controller;
 
 import std;
+import cnetboot.framework.web.schema_reflect;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
@@ -29,8 +30,6 @@ constexpr std::size_t max_login_body{4096};
     const login_request& credentials, const auth_route_dependencies& dependencies)
     -> cnetmod::task<web::typed_api_result<token_response>>
 {
-    if (request.body().size() > max_login_body)
-        co_return std::unexpected{error_code::request_invalid_argument};
     if (!dependencies.service || !dependencies.edge)
         co_return std::unexpected{error_code::upstream_unavailable};
 
@@ -46,8 +45,6 @@ constexpr std::size_t max_login_body{4096};
     const email_registration_request& credentials, const auth_route_dependencies& dependencies)
     -> cnetmod::task<web::typed_api_result<email_registration_response>>
 {
-    if (request.body().size() > max_login_body)
-        co_return std::unexpected{error_code::request_invalid_argument};
     if (!dependencies.service)
         co_return std::unexpected{error_code::upstream_unavailable};
     auto result = co_await dependencies.service->register_email(credentials);
@@ -60,8 +57,6 @@ constexpr std::size_t max_login_body{4096};
     const email_registration_request& credentials, const auth_route_dependencies& dependencies)
     -> cnetmod::task<web::typed_api_result<email_registration_response>>
 {
-    if (request.body().size() > max_login_body)
-        co_return std::unexpected{error_code::request_invalid_argument};
     if (!dependencies.service)
         co_return std::unexpected{error_code::upstream_unavailable};
     const auto* user = request.scope().find<cnetboot::security::current_user>();
@@ -74,26 +69,21 @@ constexpr std::size_t max_login_body{4096};
 }
 
 [[nodiscard]] auto handle_refresh(cnetmod::http::request_context& request,
-    const auth_route_dependencies& dependencies)
+    const refresh_request& body, const auth_route_dependencies& dependencies)
     -> cnetmod::task<web::typed_api_result<token_response>>
 {
     if (!dependencies.service)
         co_return std::unexpected{error_code::upstream_unavailable};
-    if (!request.body().empty())
+    if (!body.refresh_token.empty())
     {
-        if (auto body = cnetmod::json::parse<refresh_request>(request.body());
-            body && !body->refresh_token.empty())
-        {
-            const auto ip = dependencies.edge
-                ? web::client_ip(request, *dependencies.edge)
-                : std::string{};
-            auto result = co_await dependencies.service->refresh_with_token(
-                std::move(body->refresh_token), ip,
-                std::string{request.get_header("User-Agent")});
-            if (!result)
-                co_return std::unexpected{result.error()};
-            co_return std::move(*result);
-        }
+        const auto ip = dependencies.edge
+            ? web::client_ip(request, *dependencies.edge)
+            : std::string{};
+        auto result = co_await dependencies.service->refresh_with_token(
+            body.refresh_token, ip, std::string{request.get_header("User-Agent")});
+        if (!result)
+            co_return std::unexpected{result.error()};
+        co_return std::move(*result);
     }
     const auto* user = request.scope().find<cnetboot::security::current_user>();
     const auto* session = request.scope().find<cnetboot::security::jwt_session_id>();
@@ -136,7 +126,7 @@ void declare_auth_handlers(cnetmod::http::router& routes,
         {.path = "/api/auth/register",
          .summary = "Register a new account by email and password",
          .operation_id = "authRegister",
-         .tag = "auth",
+         .tag = "auth", .max_body_bytes = max_login_body,
          .is_anonymous = true,
          .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login)},
         [deps](cnetmod::http::request_context& req, const email_registration_request& body) {
@@ -147,7 +137,7 @@ void declare_auth_handlers(cnetmod::http::router& routes,
         {.path = "/api/auth/login",
          .summary = "Authenticate user and issue JWT token pair",
          .operation_id = "authLogin",
-         .tag = "auth",
+         .tag = "auth", .max_body_bytes = max_login_body,
          .is_anonymous = true,
          .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login),
          .repeat_submit_seconds = 3},
@@ -159,26 +149,31 @@ void declare_auth_handlers(cnetmod::http::router& routes,
         {.path = "/api/auth/claim-guest",
          .summary = "Bind an email and password to an authenticated guest account",
          .operation_id = "authClaimGuest",
-         .tag = "auth"},
+         .tag = "auth", .max_body_bytes = max_login_body},
         [deps](cnetmod::http::request_context& req, const email_registration_request& body) {
             return handle_claim_guest(req, body, *deps);
         });
 
-    api.post_json(
+    api.post_json<refresh_request>(
         {.path = "/api/auth/refresh",
          .summary = "Refresh active JWT session",
          .operation_id = "authRefresh",
-         .tag = "auth",
+         .tag = "auth", .max_body_bytes = max_login_body,
          .is_anonymous = true,
-         .metadata = web::optional_identity()},
-        [deps](cnetmod::http::request_context& req) { return handle_refresh(req, *deps); });
+         .metadata = web::optional_identity(),
+         .optional_body_schema = web::json_schema_for<refresh_request>()},
+        [deps](cnetmod::http::request_context& req, const refresh_request& body) {
+            return handle_refresh(req, body, *deps);
+        });
 
     api.post_json(
         {.path = "/api/auth/logout",
          .summary = "Revoke active JWT session",
          .operation_id = "authLogout",
-         .tag = "auth"},
-        [deps](cnetmod::http::request_context& req) { return handle_logout(req, *deps); });
+         .tag = "auth", .max_body_bytes = max_login_body},
+        [deps](cnetmod::http::request_context& req) {
+            return handle_logout(req, *deps);
+        });
 }
 
 } // namespace detail

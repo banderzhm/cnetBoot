@@ -1,6 +1,7 @@
 module cnetboot.framework.security.jwt_security;
 
 import std;
+import cnetboot.framework.web.idempotency;
 import cnetmod.application;
 import cnetmod.core.log;
 import cnetmod.coro.task;
@@ -325,6 +326,9 @@ namespace {
         }
 
         request.scope().bind(std::make_shared<current_user>((*principal)->user));
+        if (request.scope().find<cnetboot::framework::web::deferred_idempotency>())
+            request.scope().bind(std::make_shared<cnetboot::framework::web::idempotency_actor>(
+                cnetboot::framework::web::idempotency_actor{(*principal)->user.id}));
         request.scope().bind(std::make_shared<jwt_session_id>(
             jwt_session_id{.value = session->second}));
         request.scope().bind(std::make_shared<cnetmod::orm::data_permission_scope>(

@@ -21,6 +21,7 @@ import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.wire;
 
 export namespace cnetboot::bootstrap {
 
@@ -60,6 +61,7 @@ struct durable_wiring_state
 {
     std::atomic<bool> durable_saas_store{false};
     std::atomic<bool> durable_billing_store{false};
+    std::function<std::string()> billing_metrics;
     std::atomic<bool> durable_gas_bank{false};
     std::atomic<bool> durable_object_storage{false};
 };
@@ -133,15 +135,39 @@ private:
     bool auto_sync_permissions_{true};
 };
 
+// Capture the complete application middleware chain, including extensions.
+struct stream_registry final : cnetmod::application::application_module
+{
+    auto name() const -> std::string_view override { return "rpc_stream_registry"; }
+    auto compose(cnetmod::application::composition_context& ctx) -> std::expected<void, std::string> override
+    {
+        cnetboot::framework::web::wire::finalize_streams(ctx.routes, ctx.middleware);
+        return {};
+    }
+};
+
+// Keep component construction inside the native resolver, so cycles and
+// missing dependencies are still diagnosed before the listener starts.
+template<class Service, class... Dependencies>
+void default_service(cnetmod::application::component_collection& components)
+{
+    static_assert(std::constructible_from<Service, std::shared_ptr<Dependencies>...>);
+    if (!components.contains<Service>())
+        components.singleton<Service>([](cnetmod::application::component_resolver& resolver) {
+            return std::make_shared<Service>(resolver.shared<Dependencies>()...);
+        });
+}
+
 inline void register_modules(
     cnetmod::application::application_builder& builder,
-    const std::vector<std::shared_ptr<cnetboot_module>>& catalog)
+    const std::vector<std::shared_ptr<cnetboot_module>>& catalog, bool finalize = true)
 {
     for (const auto& mod : catalog)
     {
         if (mod)
             builder.add_module(mod);
     }
+    if (finalize) builder.add_module(std::make_shared<stream_registry>());
 }
 
 } // namespace cnetboot::bootstrap

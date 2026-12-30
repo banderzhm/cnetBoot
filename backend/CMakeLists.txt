@@ -57,6 +57,7 @@ target_link_libraries(cnetboot_http_kernel PUBLIC
 add_library(cnetboot_kernel_bootstrap STATIC
     bootstrap/platform_module.cpp)
 add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
+include(cmake/ValidateModels.cmake)
 target_sources(cnetboot_kernel_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -150,6 +151,11 @@ target_link_libraries(cnetboot_chat_bootstrap PUBLIC
     cnetboot::chat
     cnetboot::chat_web)
 
+set(CNETBOOT_SERVER_PROFILE "full" CACHE STRING "Standalone server catalog: full, saas, kernel")
+set_property(CACHE CNETBOOT_SERVER_PROFILE PROPERTY STRINGS full saas kernel)
+if(NOT CNETBOOT_SERVER_PROFILE MATCHES "^(full|saas|kernel)$")
+    message(FATAL_ERROR "CNETBOOT_SERVER_PROFILE must be full, saas or kernel")
+endif()
 add_library(cnetboot_bootstrap STATIC
     bootstrap/application.cpp)
 add_library(cnetboot::bootstrap ALIAS cnetboot_bootstrap)
@@ -160,12 +166,18 @@ target_sources(cnetboot_bootstrap PUBLIC
 target_link_libraries(cnetboot_bootstrap PUBLIC
     cnetmod::runtime
     cnetmod::application
-    cnetboot::kernel_bootstrap
-    cnetboot::tenant_bootstrap
-    cnetboot::billing_bootstrap
-    cnetboot::identity_bootstrap
-    cnetboot::ai_bootstrap
-    cnetboot::chat_bootstrap)
+    cnetboot::kernel_bootstrap)
+if(CNETBOOT_SERVER_PROFILE STREQUAL "kernel")
+    target_compile_definitions(cnetboot_bootstrap PRIVATE CNETBOOT_KERNEL_CATALOG)
+else()
+    target_link_libraries(cnetboot_bootstrap PUBLIC
+        cnetboot::tenant_bootstrap cnetboot::billing_bootstrap cnetboot::identity_bootstrap)
+    if(CNETBOOT_SERVER_PROFILE STREQUAL "full")
+        target_link_libraries(cnetboot_bootstrap PUBLIC cnetboot::ai_bootstrap cnetboot::chat_bootstrap)
+    else()
+        target_compile_definitions(cnetboot_bootstrap PRIVATE CNETBOOT_SAAS_CATALOG)
+    endif()
+endif()
 
 target_compile_definitions(cnetboot_bootstrap PRIVATE
     CNETBOOT_VERSION_STR="${PROJECT_VERSION}"
@@ -185,6 +197,16 @@ if(CNETBOOT_BUILD_SERVER)
         cnetmod::runtime
         cnetboot::bootstrap)
 
+    if(CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
+        add_custom_target(cnetboot_update_proto
+            COMMAND cnetboot_server export-artifacts --out "${CMAKE_CURRENT_BINARY_DIR}/contracts"
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${CMAKE_CURRENT_BINARY_DIR}/contracts/cnetboot.proto"
+                "${CMAKE_CURRENT_SOURCE_DIR}/framework/web/published.proto"
+            DEPENDS cnetboot_server
+            VERBATIM)
+    endif()
+
     if(CNETBOOT_STRIP_RELEASE AND UNIX AND NOT MSVC)
         if(APPLE)
             target_link_options(cnetboot_server PRIVATE
@@ -197,9 +219,24 @@ if(CNETBOOT_BUILD_SERVER)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-    configure_file(config/application.yaml application.yaml COPYONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/application.yaml)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/config/application.yaml" server_config)
+    if(NOT CNETBOOT_SERVER_PROFILE STREQUAL "full")
+        set(omitted_sections chat llm)
+        if(CNETBOOT_SERVER_PROFILE STREQUAL "kernel")
+            list(APPEND omitted_sections edge identity storage oidc billing)
+        endif()
+        # Keep the single source YAML and omit top-level blocks owned by excluded modules.
+        foreach(section IN LISTS omitted_sections)
+            string(REGEX REPLACE "\n${section}:[^\n]*\n([ \t#][^\n]*\n|\n)*" "\n" server_config "${server_config}")
+        endforeach()
+    endif()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/application.yaml" CONTENT "${server_config}" @ONLY)
     file(COPY modules/system/mapper DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
-    file(COPY migrations DESTINATION "${CMAKE_CURRENT_BINARY_DIR}")
+    file(GLOB migration_files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "migrations/*.sql")
+    foreach(migration IN LISTS migration_files)
+        configure_file("${migration}" "${migration}" COPYONLY)
+    endforeach()
     configure_file(modules/chat/mapper/ChatMapper.xml mapper/ChatMapper.xml COPYONLY)
     configure_file(modules/billing/mapper/BillingMapper.xml mapper/BillingMapper.xml COPYONLY)
     configure_file(modules/tenant/mapper/TenantMapper.xml mapper/TenantMapper.xml COPYONLY)

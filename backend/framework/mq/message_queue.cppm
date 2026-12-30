@@ -16,6 +16,7 @@ struct mq_message
     std::string event_type;
     std::string payload_json;
     std::int64_t created_at_ms{0};
+    std::int64_t outbox_id{0}; // Separate from broker acknowledgment IDs.
 };
 
 using mq_consumer_handler = std::function<
@@ -91,6 +92,7 @@ private:
     cnetboot::framework::config::mq_options options_;
     mutable std::mutex group_mutex_;
     std::set<std::string, std::less<>> ensured_streams_;
+    std::map<std::string, std::string, std::less<>> claim_cursors_;
 };
 
 /// Constructs the configured message_queue backend (fail-closed if an optional

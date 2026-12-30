@@ -20,6 +20,7 @@ struct tenant_event
     std::string before_json;    ///< Optional pre-change snapshot for audit diff.
     std::string after_json;     ///< Optional post-change snapshot for audit diff.
     std::int64_t occurred_at_ms{};
+    bool outbox_committed{};
 };
 
 

@@ -1,6 +1,8 @@
 module cnetboot.system.controller.system_inspection_controller;
 
 import std;
+import cnetboot.framework.web.openapi;
+import cnetboot.framework.web.api_router;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 import cnetboot.framework.audit.record;
@@ -81,39 +83,37 @@ struct inspection_dependencies
 }
 
 [[nodiscard]] auto handle_permissions(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<std::vector<admin_permission>>>
 {
     auto service = deps.resolve_service(request);
-    if (!service) { web::respond_error(request, service.error()); co_return; }
+    if (!service) { co_return std::unexpected{service.error()}; }
     auto result = co_await (*service)->permissions();
-    if (!result) { web::respond_error(request, result.error()); co_return; }
+    if (!result) { co_return std::unexpected{result.error()}; }
     std::vector<admin_permission> items;
     items.reserve(result->size());
     for (const auto& m : *result) items.push_back(to_permission(m));
-    web::respond_json(request, items);
-    co_return;
+    co_return items;
 }
 
 [[nodiscard]] auto handle_permission_tree(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<std::vector<admin_permission_tree>>>
 {
     auto service = deps.resolve_service(request);
-    if (!service) { web::respond_error(request, service.error()); co_return; }
+    if (!service) { co_return std::unexpected{service.error()}; }
     auto result = co_await (*service)->permissions();
-    if (!result) { web::respond_error(request, result.error()); co_return; }
+    if (!result) { co_return std::unexpected{result.error()}; }
     std::vector<admin_permission_tree> items;
     for (const auto& m : *result)
         if (m.parent_id == 0) items.push_back(to_permission_tree(m, *result));
-    web::respond_json(request, items);
-    co_return;
+    co_return items;
 }
 
 [[nodiscard]] auto handle_audit(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<audit_page_response>>
 {
     auto service = deps.resolve_service(request);
-    if (!service) { web::respond_error(request, service.error()); co_return; }
-    const auto q = request.query_string();
+    if (!service) { co_return std::unexpected{service.error()}; }
+    const auto q = web::route_query(request);
     auto result = co_await (*service)->audit_page(
         {.page = web::query::integer(q, "page").value_or(1),
          .page_size = web::query::integer(q, "page_size")
@@ -121,7 +121,7 @@ struct inspection_dependencies
         web::query::integer(q, "user_id"),
         cnetmod::http::url_decode(cnetmod::http::parse_query_param(q, "action")),
         cnetmod::http::url_decode(cnetmod::http::parse_query_param(q, "resource")));
-    if (!result) { web::respond_error(request, result.error()); co_return; }
+    if (!result) { co_return std::unexpected{result.error()}; }
     audit_page_response out{
         .total = result->total, .page = result->page, .page_size = result->page_size};
     out.items.reserve(result->items.size());
@@ -143,16 +143,15 @@ struct inspection_dependencies
             .created_at = audit_created_at(row),
         });
     }
-    web::respond_json(request, out);
-    co_return;
+    co_return out;
 }
 
 [[nodiscard]] auto handle_sessions(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<std::vector<online_session_item>>>
 {
-    if (!deps.sessions) { web::respond_error(request, error_code::upstream_unavailable); co_return; }
+    if (!deps.sessions) { co_return std::unexpected{error_code::upstream_unavailable}; }
     auto sessions = co_await deps.sessions->list();
-    if (!sessions) { web::respond_error(request, sessions.error()); co_return; }
+    if (!sessions) { co_return std::unexpected{sessions.error()}; }
     std::vector<online_session_item> items;
     items.reserve(sessions->size());
     for (const auto& s : *sessions)
@@ -169,22 +168,19 @@ struct inspection_dependencies
             .last_seen = s.last_seen,
         });
     }
-    web::respond_json(request, items);
-    co_return;
+    co_return items;
 }
 
 [[nodiscard]] auto handle_session_history(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<std::vector<login_history_item>>>
 {
-    const auto user_id = web::query::path_id(request.param("user_id"));
+    const auto user_id = web::query::path_id(web::route_parameter(request, "user_id"));
     if (!user_id || !deps.login_history)
     {
-        web::respond_error(request,
-            user_id ? error_code::upstream_unavailable : error_code::request_invalid_argument);
-        co_return;
+        co_return std::unexpected{user_id ? error_code::upstream_unavailable : error_code::request_invalid_argument};
     }
     auto history = co_await deps.login_history->recent(static_cast<std::int64_t>(*user_id));
-    if (!history) { web::respond_error(request, history.error()); co_return; }
+    if (!history) { co_return std::unexpected{history.error()}; }
     std::vector<login_history_item> items;
     items.reserve(history->size());
     for (const auto& row : *history)
@@ -201,36 +197,30 @@ struct inspection_dependencies
             .login_at = login_history_time(row),
         });
     }
-    web::respond_json(request, items);
-    co_return;
+    co_return items;
 }
 
 [[nodiscard]] auto handle_session_kick(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<revocation_count>>
 {
-    const auto user_id = web::query::path_id(request.param("user_id"));
+    const auto user_id = web::query::path_id(web::route_parameter(request, "user_id"));
     if (!user_id || !deps.sessions)
     {
-        web::respond_error(request,
-            user_id ? error_code::upstream_unavailable : error_code::request_invalid_argument);
-        co_return;
+        co_return std::unexpected{user_id ? error_code::upstream_unavailable : error_code::request_invalid_argument};
     }
     auto revoked = co_await deps.sessions->revoke_user(static_cast<std::int64_t>(*user_id));
-    if (!revoked) { web::respond_error(request, revoked.error()); co_return; }
-    web::respond_json(request,
-        revocation_count{.revoked = static_cast<std::int64_t>(*revoked)});
-    co_return;
+    if (!revoked) { co_return std::unexpected{revoked.error()}; }
+    co_return revocation_count{.revoked = static_cast<std::int64_t>(*revoked)};
 }
 
 [[nodiscard]] auto handle_settings(cnetmod::http::request_context& request,
-    const inspection_dependencies& deps) -> cnetmod::task<void>
+    const inspection_dependencies& deps) -> cnetmod::task<web::typed_api_result<std::vector<runtime_setting_item>>>
 {
     std::vector<runtime_setting_item> items;
     items.reserve(deps.settings.size());
     for (const auto& s : deps.settings)
         items.push_back(runtime_setting_item{.key = s.key, .value = s.value});
-    web::respond_json(request, items);
-    co_return;
+    co_return items;
 }
 
 } // namespace
@@ -239,7 +229,8 @@ void declare_system_inspection_routes(cnetmod::http::router& routes,
     system_inspection_service_resolver resolve_service,
     std::shared_ptr<cnetboot::security::jwt_session_store> sessions,
     std::shared_ptr<login_history_service> login_history,
-    std::vector<system_runtime_setting> settings)
+    std::vector<system_runtime_setting> settings,
+    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi)
 {
     if (!resolve_service)
         throw std::invalid_argument{"system inspection routes require a service resolver"};
@@ -249,21 +240,50 @@ void declare_system_inspection_routes(cnetmod::http::router& routes,
         .login_history = std::move(login_history),
         .settings = std::move(settings),
     };
-    using handler = web::route_handler<inspection_dependencies>;
-    routes.get("/api/system/permissions", handler{deps, &handle_permissions},
-        cnetboot::security::requires_permission("system:permission:list"));
-    routes.get("/api/system/permissions/tree", handler{deps, &handle_permission_tree},
-        cnetboot::security::requires_permission("system:permission:list"));
-    routes.get("/api/system/audit-logs", handler{deps, &handle_audit},
-        cnetboot::security::requires_permission("system:audit:list"));
-    routes.get("/api/system/sessions", handler{deps, &handle_sessions},
-        cnetboot::security::requires_permission("system:session:list"));
-    routes.del("/api/system/sessions/:user_id", handler{deps, &handle_session_kick},
-        cnetboot::security::requires_permission("system:session:revoke"));
-    routes.get("/api/system/sessions/:user_id/history", handler{deps, &handle_session_history},
-        cnetboot::security::requires_permission("system:session:list"));
-    routes.get("/api/system/settings", handler{std::move(deps), &handle_settings},
-        cnetboot::security::requires_permission("system:setting:list"));
+    auto handler = [shared = std::make_shared<inspection_dependencies>(std::move(deps))](auto fn) {
+        return [shared, fn](cnetmod::http::request_context& req) { return fn(req, *shared); };
+    };
+    cnetboot::framework::web::api_router api{routes, std::move(openapi)};
+    api.get_json(
+        {.path = "/api/system/permissions", .summary = "List system permissions",
+         .operation_id = "listSystemPermissions", .tag = "system",
+         .permission = "system:permission:list"},
+        handler(&handle_permissions));
+    api.get_json(
+        {.path = "/api/system/permissions/tree", .summary = "Get system permission tree",
+         .operation_id = "getSystemPermissionTree", .tag = "system",
+         .permission = "system:permission:list"},
+        handler(&handle_permission_tree));
+    api.get_json(
+        {.path = "/api/system/audit-logs", .summary = "List system audit logs",
+         .operation_id = "listSystemAuditLogs", .tag = "system",
+         .permission = "system:audit:list",
+         .parameters = {{.name = "page", .schema_type = "integer", .description = {}},
+                        {.name = "page_size", .schema_type = "integer", .description = {}},
+                        {.name = "user_id", .schema_type = "integer", .description = {}},
+                        {.name = "action", .schema_type = "string", .description = {}},
+                        {.name = "resource", .schema_type = "string", .description = {}}}},
+        handler(&handle_audit));
+    api.get_json(
+        {.path = "/api/system/sessions", .summary = "List system sessions",
+         .operation_id = "listSystemSessions", .tag = "system",
+         .permission = "system:session:list"},
+        handler(&handle_sessions));
+    api.del_json(
+        {.path = "/api/system/sessions/:user_id", .summary = "Revoke system sessions",
+         .operation_id = "revokeSystemSessions", .tag = "system",
+         .permission = "system:session:revoke"},
+        handler(&handle_session_kick));
+    api.get_json(
+        {.path = "/api/system/sessions/:user_id/history", .summary = "Get system session history",
+         .operation_id = "getSystemSessionHistory", .tag = "system",
+         .permission = "system:session:list"},
+        handler(&handle_session_history));
+    api.get_json(
+        {.path = "/api/system/settings", .summary = "List system settings",
+         .operation_id = "listSystemSettings", .tag = "system",
+         .permission = "system:setting:list"},
+        handler(&handle_settings));
 }
 
 } // namespace cnetboot::system

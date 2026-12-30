@@ -166,6 +166,21 @@ auto billing_module::register_components(app::registration_context& context)
         register_default_plans(*engine);
 
         engine->set_persistence_sink({
+            .commit_checkout = [mapper, mysql](const auto& inv, const auto& sub, const auto& session) {
+                return mapper->commit_checkout_tx(*mysql, inv, sub, session);
+            },
+            .begin_checkout = [mapper, mysql](const auto& inv, std::string_view url, bool replay) {
+                return mapper->begin_checkout(*mysql, inv, url, replay);
+            },
+            .reserve_refund = [mapper, mysql](const auto& ref, const auto& inv) {
+                return mapper->reserve_refund(*mysql, ref, inv);
+            },
+            .attach_receipt = [mapper, mysql](const auto& ref) {
+                return mapper->attach_receipt(*mysql, ref);
+            },
+            .refund_by_key = [mapper, mysql](std::string_view tenant, std::string_view key) {
+                return mapper->refund_by_key(tenant, key);
+            },
             .commit_atomic = [mapper, mysql](const billing_mod::settlement_commit_bundle& bundle) {
                 return mapper->commit_settlement_tx(*mysql, bundle);
             },
@@ -194,6 +209,9 @@ auto billing_module::register_components(app::registration_context& context)
                         return outbox_store->append(std::move(ev));
                     }}
                 : nullptr,
+            .lookup_checkout = [mapper, mysql](std::string_view tenant, std::string_view key, std::string_view url) {
+                return mapper->lookup_checkout(*mysql, tenant, key, url);
+            },
             .load_invoice = [mapper](std::string_view invoice_id) {
                 return mapper->find_invoice(invoice_id);
             },
@@ -222,9 +240,9 @@ auto billing_module::compose(app::composition_context& context)
     // Materialize ORM-backed billing mapper and retain references for cold-start hydration.
     mapper_ = di.shared<billing_mod::billing_mapper>();
     engine_ = engine;
-    auto mapper = mapper_;
     if (auto wiring = di.shared<durable_wiring_state>())
     {
+        wiring->billing_metrics = [engine] { return engine->cache_metrics(); };
         wiring->durable_billing_store.store(true, std::memory_order_release);
     }
 
@@ -235,21 +253,8 @@ auto billing_module::compose(app::composition_context& context)
                 .name = "billing-maintenance",
                 .interval = std::chrono::seconds{60},
                 .lock_ttl = std::chrono::seconds{30},
-                .handler = [engine, mapper]() -> cnetmod::task<std::expected<void, std::string>>
+                .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
                 {
-                    static std::atomic<bool> hydrated{false};
-                    if (!hydrated.exchange(true, std::memory_order_acq_rel) && mapper)
-                    {
-                        const auto snap = co_await mapper->load_snapshot();
-                        if (snap)
-                        {
-                            engine->hydrate(*snap);
-                            logger::info{
-                                "cnetboot: hydrated billing engine ({} invoices, {} subs, {} facts)",
-                                snap->invoices.size(), snap->subscriptions.size(),
-                                snap->processed_facts.size()};
-                        }
-                    }
                     const auto settled = co_await engine->reconcile_open_invoices();
                     logger::debug{"cnetboot: billing-maintenance reconciled {} open invoices",
                         settled};
@@ -299,7 +304,8 @@ auto billing_module::on_started(app::application_runtime& runtime)
         }
         else
         {
-            logger::warn{"cnetboot: billing cold-start hydration skipped: {}", snap.error()};
+            logger::critical{"cnetboot: billing hydration failed: {}", snap.error()};
+            co_return std::unexpected{std::make_error_code(std::errc::io_error)};
         }
     }
 
@@ -309,13 +315,14 @@ auto billing_module::on_started(app::application_runtime& runtime)
         auto& exec = runtime.executor();
         (void)runtime.spawn_managed(
             "cnetboot-billing-maintenance",
-            [sched, &exec](cnetmod::cancel_token& token)
+            [sched, engine = engine_, &exec](cnetmod::cancel_token& token)
                 -> cnetmod::task<std::expected<void, std::error_code>>
             {
                 while (!token.is_cancelled())
                 {
                     if (!co_await exec.sleep(std::chrono::seconds{60}, token))
                         break;
+                    if (engine) engine->trim_cache();
                     if (const auto run = co_await sched->run_once("billing-maintenance"); !run)
                         logger::warn{"cnetboot: billing-maintenance error: {}", run.error()};
                 }

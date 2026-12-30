@@ -71,12 +71,16 @@ auto error_body_json(cnetboot::framework::error::error_code code,
 void respond_error(cnetmod::http::request_context& context,
     cnetboot::framework::error::error_code code)
 {
+    if (code == cnetboot::framework::error::error_code::system_commit_unknown)
+        context.scope().bind(std::make_shared<commit_unknown_marker>());
     context.json(error_http_status(code), error_body_json(code));
 }
 
 void respond_error(cnetmod::http::request_context& context,
     cnetboot::framework::error::error_code code, std::string_view detail_message)
 {
+    if (code == cnetboot::framework::error::error_code::system_commit_unknown)
+        context.scope().bind(std::make_shared<commit_unknown_marker>());
     context.json(error_http_status(code), error_body_json(code, detail_message));
 }
 

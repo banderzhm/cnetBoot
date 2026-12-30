@@ -36,7 +36,10 @@ void declare_chat_handlers(cnetmod::http::router &routes,
        .summary = "List chat sessions with pagination",
        .operation_id = "listChatSessions",
        .tag = "chat",
-       .permission = "chat:session:list"},
+       .permission = "chat:session:list",
+       .parameters = {{.name = "page", .schema_type = "integer"},
+                      {.name = "page_size", .schema_type = "integer"},
+                      {.name = "category"}}},
       [ctx](cnetmod::http::request_context &req) {
         return handle_session_list(req, *ctx);
       });
@@ -77,12 +80,14 @@ void declare_chat_handlers(cnetmod::http::router &routes,
        .summary = "List messages in a chat session",
        .operation_id = "listChatMessages",
        .tag = "chat",
-       .permission = "chat:session:list"},
+       .permission = "chat:session:list",
+       .parameters = {{.name = "page", .schema_type = "integer"},
+                      {.name = "page_size", .schema_type = "integer"}}},
       [ctx](cnetmod::http::request_context &req) {
         return handle_message_list(req, *ctx);
       });
 
-  api.raw_post(
+  api.raw_post<cnetboot::chat::dto::chat_message_request>(
       {.path = "/api/v1/chat/sessions/:id/messages",
        .summary = "Send a chat message (JSON or SSE stream)",
        .operation_id = "sendChatMessage",
@@ -90,7 +95,9 @@ void declare_chat_handlers(cnetmod::http::router &routes,
        .permission = "chat:message:send",
        .metadata = web::with_rate_limit(
            cnetboot::security::requires_permission("chat:message:send"),
-           web::rate_limit_policy::ai)},
+           web::rate_limit_policy::ai),
+       .event_stream = true,
+       .required_body_fields = {"content"}},
       [ctx](cnetmod::http::request_context &req) {
         return handle_message_send(req, *ctx);
       });

@@ -1,6 +1,7 @@
 module cnetboot.billing.mapper;
 
 import std;
+import cnetboot.framework.error;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.orm;
@@ -75,6 +76,22 @@ using cnetboot::framework::now_ms;
     case payment_fact_kind::dispute_opened: return "dispute_opened";
     }
     return "unknown";
+}
+
+[[nodiscard]] auto to_refund(const billing_refund_record& r) -> refund_record
+{
+    return refund_record{
+        .refund_id = r.refund_id,
+        .invoice_id = r.invoice_id,
+        .tenant_id = r.tenant_id,
+        .status = parse_refund_status(r.status),
+        .amount = {.minor = r.amount_minor, .currency = r.currency},
+        .rail_name = r.rail_name,
+        .external_refund_id = r.external_refund_id,
+        .reason = r.reason,
+        .clawback = parse_clawback_policy(r.clawback_policy),
+        .idempotency_key = r.idempotency_key,
+    };
 }
 
 } // namespace
@@ -214,6 +231,252 @@ auto billing_mapper::record_payment_fact(const payment_fact& fact)
     co_return true;
 }
 
+auto billing_mapper::lookup_checkout(cnetmod::application::mysql_service& mysql,
+    std::string_view tenant, std::string_view key, std::string_view return_url)
+    -> cnetmod::task<std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>
+{
+    using cnetboot::framework::error::error_code;
+    using pv = cnetmod::mysql::param_value;
+    auto conn = co_await mysql.acquire();
+    if (!conn) co_return std::unexpected{error_code::upstream_unavailable};
+    // Anchor on the invoice so a legacy invoice without a recorded session
+    // cannot be mistaken for a fresh key. All three reads share one snapshot.
+    auto rows = co_await (*conn)->execute(cnetmod::mysql::with_params(
+        "SELECT i.invoice_id,i.tenant_id,i.idempotency_key,i.subscription_id,i.plan_id,i.status,"
+        "i.amount_minor,i.currency,i.captured_minor,i.refunded_minor,i.pending_refund_minor,"
+        "i.rail_name,i.external_payment_id,s.status,s.current_period_start_ms,s.current_period_end_ms,"
+        "s.cancel_at_period_end,a.return_url,a.checkout_url,a.qr_code_url "
+        "FROM billing_invoice i LEFT JOIN billing_subscription s ON s.subscription_id=i.subscription_id "
+        "AND s.tenant_id=i.tenant_id AND s.plan_id=i.plan_id AND s.rail_name=i.rail_name "
+        "LEFT JOIN billing_checkout_attempt a ON a.invoice_id=i.invoice_id AND a.tenant_id=i.tenant_id "
+        "AND a.idempotency_key=i.idempotency_key WHERE i.tenant_id={} AND i.idempotency_key={}",
+        {pv::from_string(std::string{tenant}), pv::from_string(std::string{key})}));
+    if (!rows.ok()) co_return std::unexpected{error_code::upstream_unavailable};
+    if (rows.rows.empty()) co_return std::optional<checkout_result>{};
+    const auto& r = rows.rows.front();
+    if (r[5].get_string() != "open" || r[13].is_null() || r[17].is_null() ||
+        r[17].get_string() != return_url || r[18].is_null())
+        co_return std::unexpected{error_code::request_idempotency_conflict};
+    auto text = [&](std::size_t n) { return std::string{r[n].get_string()}; };
+    checkout_result out;
+    out.invoice = invoice_record{
+        .invoice_id = text(0), .tenant_id = text(1), .subscription_id = text(3),
+        .plan_id = text(4), .status = invoice_status::open,
+        .amount = {.minor = r[6].get_int64(), .currency = text(7)},
+        .captured_minor = r[8].get_int64(), .refunded_minor = r[9].get_int64(),
+        .pending_refund_minor = r[10].get_int64(), .rail_name = text(11),
+        .external_payment_id = text(12), .idempotency_key = text(2)};
+    out.subscription = subscription_record{
+        .subscription_id = text(3), .tenant_id = text(1), .plan_id = text(4),
+        .status = parse_subscription_status(r[13].get_string()), .rail_name = text(11),
+        .current_period_start_ms = r[14].get_int64(), .current_period_end_ms = r[15].get_int64(),
+        .cancel_at_period_end = r[16].get_int64() != 0};
+    out.session = checkout_session{.rail_name = text(11), .external_payment_id = text(12),
+        .checkout_url = text(18), .qr_code_url = text(19)};
+    co_return std::optional{std::move(out)};
+}
+
+auto billing_mapper::begin_checkout(cnetmod::application::mysql_service& mysql,
+    const invoice_record& inv, std::string_view return_url, bool replay)
+    -> cnetmod::task<std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>
+{
+    using cnetboot::framework::error::error_code;
+    using pv = cnetmod::mysql::param_value;
+    auto conn = co_await mysql.acquire();
+    if (!conn) co_return std::unexpected{error_code::upstream_unavailable};
+    if (replay)
+    {
+        auto row = co_await (*conn)->execute(cnetmod::mysql::with_params(
+            "SELECT a.return_url,a.checkout_url,a.qr_code_url FROM billing_checkout_attempt a "
+            "JOIN billing_invoice i ON a.invoice_id=i.invoice_id WHERE a.invoice_id={} "
+            "AND a.tenant_id={} AND i.status='open' AND a.checkout_url IS NOT NULL",
+            {pv::from_string(inv.invoice_id), pv::from_string(inv.tenant_id)}));
+        if (!row.ok()) co_return std::unexpected{error_code::upstream_unavailable};
+        if (row.rows.empty() || row.rows.front()[0].get_string() != return_url)
+            co_return std::unexpected{error_code::request_idempotency_conflict};
+        co_return std::optional{checkout_session{
+            .rail_name = inv.rail_name, .external_payment_id = inv.external_payment_id,
+            .checkout_url = std::string{row.rows.front()[1].get_string()},
+            .qr_code_url = std::string{row.rows.front()[2].get_string()}}};
+    }
+    auto claimed = co_await (*conn)->execute(cnetmod::mysql::with_params(
+        "INSERT INTO billing_checkout_attempt (tenant_id,idempotency_key,invoice_id,return_url,created_at_ms) "
+        "VALUES ({},{},{},{},{})",
+        {pv::from_string(inv.tenant_id), pv::from_string(inv.idempotency_key),
+         pv::from_string(inv.invoice_id), pv::from_string(std::string{return_url}), pv::from_int(now_ms())}));
+    if (!claimed.ok()) co_return std::unexpected{claimed.error_code == 1062
+        ? error_code::request_idempotency_conflict : error_code::upstream_unavailable};
+    co_return std::optional<checkout_session>{};
+}
+
+auto billing_mapper::commit_checkout_tx(cnetmod::application::mysql_service& mysql,
+    const invoice_record& inv, const subscription_record& sub, const checkout_session& session)
+    -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
+{
+    namespace tx = cnetboot::framework::transaction;
+    using cnetboot::framework::error::error_code;
+    using pv = cnetmod::mysql::param_value;
+    tx::mysql_transaction_backend backend{mysql};
+    tx::unit_of_work uow{backend};
+    bool duplicate = false;
+    tx::transaction_report report;
+    auto saved = co_await uow.execute<void>(
+        [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            auto* conn = backend.connection();
+            if (!conn) co_return std::unexpected{std::string{"missing checkout connection"}};
+            const auto now = now_ms();
+            // Strict inserts. A concurrent owner of the same tenant/key must
+            // roll back this subscription instead of updating the winner.
+            {
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_subscription "
+                    "(subscription_id, tenant_id, plan_id, status, rail_name, "
+                    "current_period_start_ms, current_period_end_ms, cancel_at_period_end, updated_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}) ",
+                    {pv::from_string(sub.subscription_id),
+                     pv::from_string(sub.tenant_id),
+                     pv::from_string(sub.plan_id),
+                     pv::from_string(std::string{to_string(sub.status)}),
+                     pv::from_string(sub.rail_name),
+                     pv::from_int(sub.current_period_start_ms),
+                     pv::from_int(sub.current_period_end_ms),
+                     pv::from_int(sub.cancel_at_period_end ? 1 : 0),
+                     pv::from_int(now)}));
+                duplicate = r.error_code == 1062;
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+            {
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_invoice "
+                    "(invoice_id, tenant_id, subscription_id, plan_id, status, amount_minor, "
+                    "captured_minor, refunded_minor, pending_refund_minor, currency, rail_name, "
+                    "external_payment_id, idempotency_key, created_at_ms, paid_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}) ",
+                    {pv::from_string(inv.invoice_id),
+                     pv::from_string(inv.tenant_id),
+                     pv::from_string(inv.subscription_id),
+                     pv::from_string(inv.plan_id),
+                     pv::from_string(std::string{to_string(inv.status)}),
+                     pv::from_int(inv.amount.minor),
+                     pv::from_int(inv.captured_minor),
+                     pv::from_int(inv.refunded_minor),
+                     pv::from_int(inv.pending_refund_minor),
+                     pv::from_string(inv.amount.currency),
+                     pv::from_string(inv.rail_name),
+                     pv::from_string(inv.external_payment_id),
+                     pv::from_string(inv.idempotency_key),
+                     pv::from_int(now),
+                     pv::from_int(inv.status == invoice_status::paid ? now : 0)}));
+                duplicate = r.error_code == 1062;
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+            auto recorded = co_await conn->execute(cnetmod::mysql::with_params(
+                "UPDATE billing_checkout_attempt SET checkout_url={}, qr_code_url={} "
+                "WHERE invoice_id={} AND tenant_id={} AND idempotency_key={} AND checkout_url IS NULL",
+                {pv::from_string(session.checkout_url), pv::from_string(session.qr_code_url),
+                 pv::from_string(inv.invoice_id), pv::from_string(inv.tenant_id), pv::from_string(inv.idempotency_key)}));
+            if (!recorded.ok() || recorded.affected_rows != 1)
+                co_return std::unexpected{std::string{"missing checkout reservation"}};
+            co_return {};
+        }, &report);
+    if (report.state == tx::transaction_state::commit_unknown)
+        co_return std::unexpected{error_code::system_commit_unknown};
+    if (duplicate) co_return std::unexpected{error_code::request_idempotency_conflict};
+    if (!saved) co_return std::unexpected{error_code::upstream_unavailable};
+    co_return {};
+}
+
+auto billing_mapper::refund_by_key(std::string_view tenant, std::string_view key)
+    -> cnetmod::task<std::expected<std::optional<refund_record>, std::string>>
+{
+    cnetmod::orm::query_wrapper<billing_refund_record> q;
+    q.eq(&billing_refund_record::tenant_id, std::string{tenant})
+        .eq(&billing_refund_record::idempotency_key, std::string{key}).limit(1);
+    auto rows = co_await refunds_.list(q);
+    if (!rows.ok()) co_return std::unexpected{rows.error_msg};
+    if (rows.data.empty()) co_return std::optional<refund_record>{};
+    co_return std::optional{to_refund(rows.data.front())};
+}
+
+auto billing_mapper::attach_receipt(cnetmod::application::mysql_service& mysql, const refund_record& ref)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    using pv = cnetmod::mysql::param_value;
+    auto conn = co_await mysql.acquire();
+    if (!conn) co_return std::unexpected{conn.error().message()};
+    auto saved = co_await (*conn)->execute(cnetmod::mysql::with_params(
+        "UPDATE billing_refund SET external_refund_id={} WHERE refund_id={} AND tenant_id={}",
+        {pv::from_string(ref.external_refund_id), pv::from_string(ref.refund_id), pv::from_string(ref.tenant_id)}));
+    if (!saved.ok()) co_return std::unexpected{saved.error_msg};
+    co_return {};
+}
+
+auto billing_mapper::reserve_refund(cnetmod::application::mysql_service& mysql,
+    const refund_record& ref, const invoice_record& inv)
+    -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
+{
+    namespace tx = cnetboot::framework::transaction;
+    using cnetboot::framework::error::error_code;
+    using pv = cnetmod::mysql::param_value;
+    tx::mysql_transaction_backend backend{mysql};
+    tx::unit_of_work uow{backend};
+    tx::transaction_report report;
+    bool conflict = false;
+    auto saved = co_await uow.execute<void>(
+        [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            auto* conn = backend.connection();
+            if (!conn) co_return std::unexpected{std::string{"missing refund connection"}};
+            // Serialize refunds per invoice. A stale node must refresh before
+            // it may settle another partial refund using its local snapshot.
+            auto held = co_await conn->execute(cnetmod::mysql::with_params(
+                "UPDATE billing_invoice SET pending_refund_minor={} WHERE invoice_id={} AND tenant_id={} "
+                "AND status IN ('paid','partially_refunded') AND pending_refund_minor=0 "
+                "AND refunded_minor={} AND captured_minor={} AND captured_minor-refunded_minor >= {}",
+                {pv::from_int(ref.amount.minor), pv::from_string(ref.invoice_id), pv::from_string(ref.tenant_id),
+                 pv::from_int(inv.refunded_minor), pv::from_int(inv.captured_minor), pv::from_int(ref.amount.minor)}));
+            if (!held.ok()) co_return std::unexpected{held.error_msg};
+            if (held.affected_rows != 1)
+            {
+                conflict = true;
+                co_return std::unexpected{std::string{"refund balance changed"}};
+            }
+            const auto now = now_ms();
+            {
+                const auto r = co_await conn->execute(cnetmod::mysql::with_params(
+                    "INSERT INTO billing_refund "
+                    "(refund_id, invoice_id, tenant_id, status, amount_minor, currency, rail_name, "
+                    "external_refund_id, reason, clawback_policy, idempotency_key, created_at_ms, settled_at_ms) "
+                    "VALUES ({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}) ",
+                    {pv::from_string(ref.refund_id),
+                     pv::from_string(ref.invoice_id),
+                     pv::from_string(ref.tenant_id),
+                     pv::from_string(std::string{to_string(ref.status)}),
+                     pv::from_int(ref.amount.minor),
+                     pv::from_string(ref.amount.currency),
+                     pv::from_string(ref.rail_name),
+                     pv::from_string(ref.external_refund_id),
+                     pv::from_string(ref.reason),
+                     pv::from_string(std::string{clawback_policy_name(ref.clawback)}),
+                     pv::from_string(ref.idempotency_key),
+                     pv::from_int(now),
+                     pv::from_int(ref.status == refund_status::succeeded ? now : 0)}));
+                conflict = r.error_code == 1062;
+                if (!r.ok())
+                    co_return std::unexpected{r.error_msg};
+            }
+            co_return {};
+        }, &report);
+    if (report.state == tx::transaction_state::commit_unknown)
+        co_return std::unexpected{error_code::system_commit_unknown};
+    if (conflict) co_return std::unexpected{error_code::request_idempotency_conflict};
+    if (!saved) co_return std::unexpected{error_code::upstream_unavailable};
+    co_return {};
+}
+
 auto billing_mapper::commit_settlement_tx(
     cnetmod::application::mysql_service& mysql,
     const settlement_commit_bundle& bundle)
@@ -251,6 +514,43 @@ auto billing_mapper::commit_settlement_tx(
 
             if (!bundle.applied)
                 co_return true;
+
+            // Lock the authoritative state before applying a local plan. A
+            // delayed webhook must not reset a newer refund or payment.
+            if (bundle.invoice)
+            {
+                const auto& inv = *bundle.invoice;
+                const auto row = co_await conn->execute(cnetmod::mysql::with_params(
+                    "SELECT status,refunded_minor,pending_refund_minor,captured_minor FROM billing_invoice "
+                    "WHERE invoice_id={} AND tenant_id={} FOR UPDATE",
+                    {pv::from_string(inv.invoice_id), pv::from_string(inv.tenant_id)}));
+                if (!row.ok() || row.rows.empty())
+                    co_return std::unexpected{std::string{"missing settlement invoice"}};
+                const auto& previous = row.rows.front();
+                if (bundle.fact.kind == payment_fact_kind::refund_succeeded ||
+                    bundle.fact.kind == payment_fact_kind::refund_failed)
+                {
+                    const auto amount = bundle.refund ? bundle.refund->amount.minor : bundle.fact.amount.minor;
+                    const auto delta = bundle.fact.kind == payment_fact_kind::refund_succeeded ? amount : 0;
+                    if ((previous[0].get_string() != "paid" && previous[0].get_string() != "partially_refunded") ||
+                        previous[3].get_int64() != inv.captured_minor ||
+                        previous[1].get_int64() != inv.refunded_minor - delta ||
+                        previous[2].get_int64() != (bundle.refund ? amount : 0))
+                        co_return std::unexpected{std::string{"stale refund balance"}};
+                    if (bundle.refund)
+                    {
+                        const auto held = co_await conn->execute(cnetmod::mysql::with_params(
+                            "SELECT refund_id FROM billing_refund WHERE invoice_id={} AND refund_id={} "
+                            "AND status='pending' AND amount_minor={} FOR UPDATE",
+                            {pv::from_string(inv.invoice_id), pv::from_string(bundle.refund->refund_id),
+                             pv::from_int(amount)}));
+                        if (!held.ok() || held.rows.empty())
+                            co_return std::unexpected{std::string{"refund no longer pending"}};
+                    }
+                }
+                else if (previous[0].get_string() != "open")
+                    co_return std::unexpected{std::string{"invoice already settled"}};
+            }
 
             // 2. Invoice upsert inside the same transaction.
             if (bundle.invoice)
@@ -385,7 +685,7 @@ auto billing_mapper::commit_settlement_tx(
             }
 
             co_return true;
-        });
+        }, bundle.outcome.get());
 }
 
 auto billing_mapper::load_snapshot()
@@ -455,20 +755,7 @@ auto billing_mapper::load_snapshot()
         co_return std::unexpected{refs.error_msg};
     snap.refunds.reserve(refs.data.size());
     for (const auto& r : refs.data)
-    {
-        snap.refunds.push_back(refund_record{
-            .refund_id = r.refund_id,
-            .invoice_id = r.invoice_id,
-            .tenant_id = r.tenant_id,
-            .status = parse_refund_status(r.status),
-            .amount = {.minor = r.amount_minor, .currency = r.currency},
-            .rail_name = r.rail_name,
-            .external_refund_id = r.external_refund_id,
-            .reason = r.reason,
-            .clawback = parse_clawback_policy(r.clawback_policy),
-            .idempotency_key = r.idempotency_key,
-        });
-    }
+        snap.refunds.push_back(to_refund(r));
 
     // Bounded recent hot L1 dedup cache (DB primary key remains authoritative for all history).
     cnetmod::orm::query_wrapper<billing_payment_fact_record> fact_q;
@@ -481,6 +768,18 @@ auto billing_mapper::load_snapshot()
         snap.processed_facts.emplace_back(r.rail_name, r.provider_event_id);
 
     co_return snap;
+}
+
+auto billing_mapper::checkout_invoice_id(std::string_view tenant, std::string_view key)
+    -> cnetmod::task<std::expected<std::optional<std::string>, std::string>>
+{
+    cnetmod::orm::query_wrapper<billing_invoice_record> q;
+    q.eq(&billing_invoice_record::tenant_id, std::string{tenant})
+        .eq(&billing_invoice_record::idempotency_key, std::string{key}).limit(1);
+    const auto rows = co_await invoices_.list(q);
+    if (!rows.ok()) co_return std::unexpected{rows.error_msg};
+    if (rows.data.empty()) co_return std::optional<std::string>{};
+    co_return std::optional<std::string>{rows.data.front().invoice_id};
 }
 
 auto billing_mapper::find_invoice(std::string_view invoice_id)
@@ -543,19 +842,7 @@ auto billing_mapper::find_refund(std::string_view refund_id)
         co_return std::unexpected{res.error_msg};
     if (res.data.empty())
         co_return std::optional<refund_record>{std::nullopt};
-    const auto& r = res.data.front();
-    co_return std::optional<refund_record>{refund_record{
-        .refund_id = r.refund_id,
-        .invoice_id = r.invoice_id,
-        .tenant_id = r.tenant_id,
-        .status = parse_refund_status(r.status),
-        .amount = {.minor = r.amount_minor, .currency = r.currency},
-        .rail_name = r.rail_name,
-        .external_refund_id = r.external_refund_id,
-        .reason = r.reason,
-        .clawback = parse_clawback_policy(r.clawback_policy),
-        .idempotency_key = r.idempotency_key,
-    }};
+    co_return std::optional{to_refund(res.data.front())};
 }
 
 } // namespace cnetboot::billing

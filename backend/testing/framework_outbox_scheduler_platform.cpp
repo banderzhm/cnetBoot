@@ -1,5 +1,5 @@
 import std;
-import cnetmod.coro.task;
+import cnetmod.coro;
 import cnetmod.core.socket;
 import cnetmod.io.io_context;
 import cnetmod.protocol.http;
@@ -25,6 +25,7 @@ class mock_tx_backend final : public tx::transaction_backend
 {
 public:
     int begins{0};
+    bool throw_commit{};
     int commits{0};
     int rollbacks{0};
 
@@ -35,6 +36,7 @@ public:
     }
     auto commit() -> cnetmod::task<std::expected<void, std::string>> override
     {
+        if (throw_commit) throw std::runtime_error("lost reply");
         ++commits;
         co_return {};
     }
@@ -61,6 +63,35 @@ auto main() -> int
 
     // 1. Unit of Work commit + after_commit hook + rollback on failure.
     mock_tx_backend backend;
+    auto shared = std::make_shared<mock_tx_backend>();
+    auto factory = [shared] { return shared; };
+    auto inner = tx::transactional<int>(factory, [](auto&, int n) -> cnetmod::task<std::expected<int, std::string>> {
+        if (n < 0) co_return std::unexpected(std::string{"negative"});
+        co_return n;
+    });
+    auto outer = tx::transactional<int>(factory, [&](auto& ctx, int n) -> cnetmod::task<std::expected<int, std::string>> {
+        (void)co_await inner(n, &ctx);
+        co_return n;
+    });
+    check(cnetmod::sync_wait(outer(3)).value_or(0) == 3 && shared->commits == 1, "one shared commit");
+    check(!cnetmod::sync_wait(outer(-1)) && shared->rollbacks == 1, "nested failure marks rollback-only");
+    mock_tx_backend probe;
+    tx::unit_of_work work{probe};
+    tx::transaction_report outcome;
+    int later = 0;
+    auto operation = [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<int,std::string>> {
+        scope.after_commit([]() -> cnetmod::task<void> { throw std::runtime_error("hook"); co_return; });
+        scope.after_commit([&]() -> cnetmod::task<void> { ++later; co_return; });
+        co_return 7;
+    };
+    probe.throw_commit = true;
+    auto uncertain = cnetmod::sync_wait(work.execute<int>(operation, &outcome));
+    check(!uncertain && outcome.state == tx::transaction_state::commit_unknown &&
+        probe.rollbacks == 1 && later == 0, "commit exception triggers cleanup and reports uncertainty");
+    probe.throw_commit = false;
+    auto success = cnetmod::sync_wait(work.execute<int>(operation, &outcome));
+    check(success.value_or(0) == 7 && outcome.state == tx::transaction_state::committed &&
+        outcome.failed_hooks == 1 && later == 1 && probe.rollbacks == 1, "committed hooks isolated");
     tx::unit_of_work uow{backend};
     bool hook_ran = false;
     const auto ok_tx = cnetmod::sync_wait(uow.execute<int>(
@@ -148,6 +179,48 @@ auto main() -> int
         "scheduled job skips cleanly when another instance holds the lock");
     if (external_lease && *external_lease)
         (void)cnetmod::sync_wait((*external_lease)->release());
+
+    {
+        using namespace std::chrono_literals;
+        auto loop = cnetmod::make_io_context();
+        int invoked = 0;
+        auto slow = [&]() -> cnetmod::task<std::expected<void, std::string>> {
+            ++invoked;
+            co_await cnetmod::async_sleep(*loop, 520ms);
+            co_return {};
+        };
+        check(scheduler.register_job({.name = "slow", .interval = 1s, .lock_ttl = 240ms,
+            .handler = slow}).has_value(), "register slow job");
+        auto test = [&]() -> cnetmod::task<void> {
+            auto contender = [&]() -> cnetmod::task<int> {
+                co_await cnetmod::async_sleep(*loop, 350ms);
+                auto r = co_await scheduler.run_once("slow");
+                co_return r && *r == sched::job_run_outcome::skipped_locked;
+            };
+            auto owner = [&]() -> cnetmod::task<int> {
+                auto r = co_await scheduler.run_once("slow");
+                co_return r && *r == sched::job_run_outcome::executed;
+            };
+            auto [ran, skipped] = co_await cnetmod::when_all(owner(), contender());
+            check(ran && skipped && invoked == 1, "renew job lock past original TTL");
+            auto queue = std::make_shared<ob::in_memory_outbox_store>();
+            ob::outbox_relay a{queue, {.lease_ttl = 240ms}}, b{queue};
+            auto id = co_await queue->append({.event_type = "test"});
+            int calls = 0;
+            a.register_handler("*", [&](const ob::outbox_event&) -> cnetmod::task<std::expected<void, std::string>> {
+                ++calls;
+                co_await cnetmod::async_sleep(*loop, 360ms);
+                auto other = co_await b.poll_once(360);
+                check(other && other->fetched == 0, "slow event remains owned beyond original TTL");
+                co_return {};
+            });
+            auto done = co_await a.poll_once(0);
+            check(id && done && done->dispatched == 1 && calls == 1, "one confirmed delivery");
+            loop->stop();
+        };
+        cnetmod::spawn(*loop, test());
+        loop->run();
+    }
 
     // 4. Tenant middleware + scoped cache key.
     check(ten::scoped_cache_key("acme", "user:1") == "t:acme:user:1",

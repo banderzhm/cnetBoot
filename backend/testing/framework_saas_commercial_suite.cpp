@@ -1,6 +1,8 @@
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.coro.spawn;
+import cnetmod.io;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.tenant.service.api_key_webhook;
@@ -108,6 +110,21 @@ void check_api_keys_and_webhooks(checklist& expect)
     expect.check(!tenant_mod::verify_webhook_signature("whsec_wrong",
             deliveries[0].timestamp_sec, deliveries[0].payload, deliveries[0].signature),
         "wrong secret fails HMAC-SHA256 verification");
+
+    tenant_mod::webhook_dispatcher partial{
+        [](const tenant_mod::webhook_delivery& delivery) -> cnetmod::task<bool>
+        {
+            co_return delivery.subscription_id == "ok";
+        }};
+    const auto none = cnetmod::sync_wait(partial.dispatch_report(acme, "event", "{}"));
+    expect.check(none.complete() && none.matched == 0, "no subscription requires no retry");
+    for (const auto id : {"ok", "failed"})
+        partial.register_subscription(acme, tenant_mod::webhook_subscription{
+            .subscription_id = id, .endpoint_url = "https://example.org/hook",
+            .signing_secret = "test", .events = {"*"}});
+    const auto report = cnetmod::sync_wait(partial.dispatch_report(acme, "event", "{}"));
+    expect.check(!report.complete() && report.matched == 2 && report.delivered == 1,
+        "partial webhook delivery requires a retry");
 }
 
 void check_tenant_object_storage(checklist& expect)
@@ -166,6 +183,69 @@ void check_tiered_cache_and_graceful_drain(checklist& expect)
     expect.check(first == "value-1" && second == "value-1" && other_tenant == "value-1" &&
             loads == 2,
         "tiered_cache isolates tenants and serves L1 hits without reloading");
+
+    auto read = l1.cached(std::chrono::seconds{10}, [&](const auto&, const auto&) { return loader(); });
+    l1.invalidate(acme, "profile");
+    expect.check(cnetmod::sync_wait(read(acme, "profile")) == "value-1" &&
+        cnetmod::sync_wait(read(acme, "profile")) == "value-1" && loads == 3, "cached loader and invalidation");
+    auto fail = []() -> cnetmod::task<std::optional<std::string>> {
+        throw std::runtime_error("loader failed");
+        co_return std::nullopt;
+    };
+    bool thrown = false;
+    try { (void)cnetmod::sync_wait(l1.get_or_load(acme, "fail", std::chrono::seconds{10}, fail)); }
+    catch (...) { thrown = true; }
+    expect.check(thrown && cnetmod::sync_wait(read(acme, "fail")) == "value-1", "retry after loader failure");
+
+    std::latch entered{1};
+    std::atomic_int calls{};
+    auto slow = [&]() -> cnetmod::task<std::optional<std::string>> {
+        ++calls;
+        entered.count_down();
+        std::this_thread::sleep_for(std::chrono::milliseconds{100});
+        co_return "same";
+    };
+    auto fetch = [&]() -> cnetmod::task<bool> {
+        auto thread = std::this_thread::get_id();
+        auto value = co_await l1.get_or_load(acme, "shared", std::chrono::seconds{10}, slow);
+        co_return value == "same" && thread == std::this_thread::get_id();
+    };
+    std::jthread leader([&] { (void)cnetmod::sync_wait(fetch()); });
+    entered.wait();
+    expect.check(cnetmod::sync_wait(fetch()) && calls == 1, "cache continuation affinity and singleflight");
+    leader.join();
+
+    // An event-loop follower must yield while waiting, then resume on
+    // that same loop. The leader is released by a queued loop callback.
+    auto io = cnetmod::make_io_context();
+    std::latch loading{1};
+    std::atomic_bool release{false};
+    std::atomic_int reads{};
+    auto blocking = [&]() -> cnetmod::task<std::optional<std::string>> {
+        ++reads;
+        loading.count_down();
+        auto until = std::chrono::steady_clock::now() + std::chrono::seconds{3};
+        while (!release && std::chrono::steady_clock::now() < until)
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        co_return "ready";
+    };
+    std::jthread worker([&] {
+        (void)cnetmod::sync_wait(l1.get_or_load(acme, "loop", std::chrono::seconds{10}, blocking));
+    });
+    loading.wait();
+    bool affinity = false;
+    auto follower = [&]() -> cnetmod::task<void> {
+        auto origin = std::this_thread::get_id();
+        io->post([](void* p) { static_cast<std::atomic_bool*>(p)->store(true); }, &release);
+        auto result = co_await l1.get_or_load(acme, "loop", std::chrono::seconds{10}, blocking);
+        affinity = release && reads == 1 && result == "ready" &&
+            std::this_thread::get_id() == origin && io->running_in_this_thread();
+        io->stop();
+    };
+    cnetmod::spawn(*io, follower());
+    io->run();
+    worker.join();
+    expect.check(affinity, "cache follower yields and resumes on its origin loop");
 
     // LRU eviction with capacity=2.
     l1.put(acme, "k2", "v2", std::chrono::seconds{30});

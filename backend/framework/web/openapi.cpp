@@ -26,6 +26,23 @@ openapi_builder::openapi_builder(openapi_info info)
 
 auto openapi_builder::add_operation(openapi_operation op) -> openapi_builder&
 {
+    // OpenAPI requires a declaration for each templated path segment.
+    for (auto start = op.path.find('{'); start != std::string::npos; )
+    {
+        const auto end = op.path.find('}', start + 1);
+        if (end == std::string::npos)
+            break;
+        const auto name = op.path.substr(start + 1, end - start - 1);
+        auto existing = std::ranges::find_if(op.parameters, [&](const auto& param)
+        {
+            return param.in == "path" && param.name == name;
+        });
+        if (existing == op.parameters.end())
+            op.parameters.push_back({.name = name, .in = "path", .required = true, .description = {}});
+        else
+            existing->required = true;
+        start = op.path.find('{', end + 1);
+    }
     operations_.push_back(std::move(op));
     return *this;
 }
@@ -69,6 +86,22 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
                 })},
             });
         }
+        if (!op.rpc_path.empty())
+            success_resp["content"]["application/x-protobuf"] = cnetmod::json::object();
+        if (op.binary_response || op.event_stream)
+        {
+            auto content = cnetmod::json::object();
+            if (op.binary_response)
+                content["application/octet-stream"] = cnetmod::json::object();
+            if (op.event_stream)
+            {
+                content["application/json"] = cnetmod::json::object();
+                content["text/event-stream"] = cnetmod::json::object();
+            }
+            success_resp["content"] = std::move(content);
+            if (op.binary_response)
+                responses["206"] = success_resp;
+        }
         responses[std::to_string(op.success_status)] = std::move(success_resp);
 
         auto op_obj = cnetmod::json::object({
@@ -77,16 +110,31 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
             {"tags", std::move(tags)},
             {"responses", std::move(responses)},
         });
-        if (op.request_schema)
+        if (op.binary_request)
         {
             op_obj["requestBody"] = cnetmod::json::object({
                 {"required", true},
+                {"content", cnetmod::json::object({
+                    {"application/octet-stream", cnetmod::json::object()},
+                })},
+            });
+        }
+        else if (op.request_schema)
+        {
+            op_obj["requestBody"] = cnetmod::json::object({
+                {"required", !op.optional_body},
                 {"content", cnetmod::json::object({
                     {"application/json", cnetmod::json::object({
                         {"schema", *op.request_schema},
                     })},
                 })},
             });
+        }
+        if (!op.rpc_path.empty())
+        {
+            if (op.request_schema)
+                op_obj["requestBody"]["content"]["application/x-protobuf"] = cnetmod::json::object();
+            op_obj["x-grpc-path"] = op.rpc_path;
         }
         if (!params.get_array().empty())
             op_obj["parameters"] = std::move(params);

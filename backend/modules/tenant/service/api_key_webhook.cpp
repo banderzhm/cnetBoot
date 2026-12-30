@@ -167,6 +167,13 @@ void webhook_dispatcher::hydrate(webhook_subscription subscription)
 auto webhook_dispatcher::dispatch(const tenant_scope& scope,
     std::string_view event_type, std::string payload) -> cnetmod::task<std::size_t>
 {
+    auto result = co_await dispatch_report(scope, event_type, std::move(payload));
+    co_return result.delivered;
+}
+
+auto webhook_dispatcher::dispatch_report(const tenant_scope& scope,
+    std::string_view event_type, std::string payload, std::int64_t outbox_id) -> cnetmod::task<webhook_dispatch_result>
+{
     std::vector<webhook_subscription> matched;
     {
         std::shared_lock lock{mutex_};
@@ -183,7 +190,9 @@ auto webhook_dispatcher::dispatch(const tenant_scope& scope,
     for (const auto& sub : matched)
     {
         webhook_delivery delivery{
-            .delivery_id = std::format("wh-{}-{}", scope.tenant_id(),
+            .delivery_id = outbox_id > 0
+                ? std::format("wh-{}-{}", outbox_id, cnetboot::framework::crypto::sha256_hex(sub.subscription_id))
+                : std::format("wh-{}-{}", scope.tenant_id(),
                 sequence_.fetch_add(1, std::memory_order_relaxed) + 1),
             .subscription_id = sub.subscription_id,
             .tenant_id = sub.tenant_id,
@@ -196,7 +205,7 @@ auto webhook_dispatcher::dispatch(const tenant_scope& scope,
         if (transport_ && co_await transport_(delivery))
             ++delivered;
     }
-    co_return delivered;
+    co_return webhook_dispatch_result{matched.size(), delivered};
 }
 
 auto make_webhook_reactor(webhook_dispatcher& dispatcher,
@@ -211,9 +220,10 @@ auto make_webhook_reactor(webhook_dispatcher& dispatcher,
             const auto scope = cnetboot::framework::saas::tenant_scope_issuer::issue_from_store(
                 capsules, event.tenant_id);
             if (!scope)
-                co_return true;
-            (void)co_await dispatcher.dispatch(*scope, event.event_type, event.payload_json);
-            co_return true;
+                co_return false;
+            const auto result = co_await dispatcher.dispatch_report(
+                *scope, event.event_type, event.payload_json);
+            co_return result.complete();
         },
     };
 }

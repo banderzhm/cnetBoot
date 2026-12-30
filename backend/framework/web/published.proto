@@ -1,0 +1,575 @@
+syntax = "proto3";
+package cnetboot.v1;
+
+message AbortMultipartFileUploadRequest {
+  optional string uploadId = 1;
+}
+
+message AdminPermission {
+  int64 id = 389575346;
+  int64 parent_id = 445563409;
+  string name = 221892979;
+  string type = 287833352;
+  string code = 422677564;
+  string route_path = 224840513;
+  string component = 519928475;
+  string icon = 104871224;
+  int32 sort = 69979322;
+  int32 visible = 351970652;
+  string status = 441159525;
+}
+
+message AdminPermissionTree {
+  int64 id = 389575346;
+  int64 parent_id = 445563409;
+  string name = 221892979;
+  string type = 287833352;
+  string code = 422677564;
+  string route_path = 224840513;
+  string component = 519928475;
+  string icon = 104871224;
+  int32 sort = 69979322;
+  int32 visible = 351970652;
+  string status = 441159525;
+  repeated AdminPermissionTree children = 128571766;
+}
+
+message AdminRoleItem {
+  int64 id = 389575346;
+  string name = 221892979;
+  string code = 422677564;
+  int32 sort = 69979322;
+  string status = 441159525;
+}
+
+message AdminRolePage {
+  repeated AdminRoleItem items = 444152673;
+  int64 total = 80778982;
+  int32 page = 22941187;
+  int32 page_size = 495953038;
+}
+
+message AsyncJobResponse {
+  string jobId = 333395513;
+  string kind = 420740514;
+  string status = 441159525;
+  int32 progressPercent = 56171514;
+  string resultObjectKey = 352742039;
+  string errorMessage = 136878293;
+}
+
+message AuditPageResponse {
+  repeated AuditRecordItem items = 444152673;
+  int64 total = 80778982;
+  int32 page = 22941187;
+  int32 page_size = 495953038;
+}
+
+message AuditRecordItem {
+  int64 id = 389575346;
+  int64 actor_user_id = 241998192;
+  string actor_username = 380653003;
+  string action_name = 285842695;
+  string resource_name = 489907781;
+  int32 status_code = 39927515;
+  string client_ip = 224218082;
+  string user_agent = 123053284;
+  string request_id = 11456249;
+  string method = 189140646;
+  string path = 75980995;
+  string detail = 3434552;
+  string created_at = 389583604;
+}
+
+message AuthorizationDto {
+  int64 user_id = 279404739;
+  repeated RoleDto roles = 415002731;
+  repeated string permissions = 440342663;
+  repeated MenuDto menus = 206073208;
+}
+
+message ChatMessageResponse {
+  uint64 id = 389575346;
+  uint64 sessionId = 505789136;
+  string role = 268383746;
+  string content = 280942415;
+  string model = 277577168;
+  string createdAt = 370723959;
+  optional int64 tokensIn = 240855401;
+  optional int64 tokensOut = 253298921;
+}
+
+message ChatPageResponseChatMessageResponse {
+  repeated ChatMessageResponse items = 444152673;
+  int64 total = 80778982;
+  int32 page = 22941187;
+  int32 pageSize = 355164598;
+}
+
+message ChatPageResponseChatSessionResponse {
+  repeated ChatSessionResponse items = 444152673;
+  int64 total = 80778982;
+  int32 page = 22941187;
+  int32 pageSize = 355164598;
+}
+
+message ChatSessionRequest {
+  optional string category = 254762448;
+  optional string title = 409323670;
+  optional string systemPrompt = 130361395;
+  optional string model = 277577168;
+  optional double temperature = 166905981;
+}
+
+message ChatSessionResponse {
+  uint64 id = 389575346;
+  string title = 409323670;
+  string category = 254762448;
+  string systemPrompt = 130361395;
+  string model = 277577168;
+  double temperature = 166905981;
+  int64 messageCount = 113293462;
+  optional string lastMessageAt = 41716432;
+  string createdAt = 370723959;
+  string updatedAt = 35147005;
+}
+
+message CheckoutRequest {
+  optional string planId = 340526563;
+  optional string rail = 195284102;
+  optional string idempotencyKey = 349858188;
+  optional string returnUrl = 228782794;
+}
+
+message CheckoutResponse {
+  string invoiceId = 273612968;
+  string subscriptionId = 400966365;
+  string rail = 195284102;
+  string externalPaymentId = 497843350;
+  string checkoutUrl = 160408370;
+  string qrCodeUrl = 94782728;
+}
+
+message CreateApiKeyRequest {
+  optional string name = 221892979;
+  optional ListOfString scopes = 362649488;
+  optional int64 ttlMs = 191424725;
+}
+
+message CreateApiKeyResponse {
+  string keyId = 479915283;
+  string prefix = 474378513;
+  string plaintext = 166384836;
+  int64 expiresAtMs = 179811505;
+}
+
+message CreateInviteRequest {
+  optional string email = 176645972;
+  optional string role = 268383746;
+  optional uint64 deptId = 517795917;
+  optional int64 ttlMs = 191424725;
+}
+
+message CreateInviteResponse {
+  string token = 343539135;
+  string tenantId = 120260164;
+  string role = 268383746;
+  int64 expiresAtMs = 179811505;
+}
+
+message CreateWebhookRequest {
+  optional string endpointUrl = 515250731;
+  optional string signingSecret = 8480641;
+  optional ListOfString events = 316204909;
+}
+
+message CreateWebhookResponse {
+  string subscriptionId = 400966365;
+  bool enabled = 49526663;
+}
+
+message DeleteChatSessionRequest {
+  optional string id = 1;
+}
+
+message DeleteTenantFileRequest {
+  optional string key = 1;
+}
+
+message EmailReply {
+  string email = 1;
+  bool email_verified = 2;
+}
+
+message EmailRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message Empty {
+}
+
+message FileDeleteResponse {
+  string key = 135649296;
+  bool deleted = 80832503;
+}
+
+message GetBillingInvoiceRequest {
+  optional string id = 1;
+}
+
+message GetChatSessionRequest {
+  optional string id = 1;
+}
+
+message GetSystemSessionHistoryRequest {
+  optional string user_id = 1;
+}
+
+message GetTenantAsyncJobRequest {
+  optional string id = 1;
+}
+
+message GetUserAuthorizationRequest {
+  optional string id = 1;
+}
+
+message InvoiceResponse {
+  string invoiceId = 273612968;
+  string subscriptionId = 400966365;
+  string status = 441159525;
+  int64 amountMinor = 36372710;
+  int64 capturedMinor = 533661341;
+  int64 refundedMinor = 210074130;
+  int64 refundableMinor = 515695394;
+  string currency = 502440341;
+  string rail = 195284102;
+}
+
+message ListChatMessagesRequest {
+  optional int64 page = 2;
+  optional int64 page_size = 3;
+  optional string id = 1;
+}
+
+message ListChatSessionsRequest {
+  optional int64 page = 2;
+  optional int64 page_size = 3;
+  optional string category = 1;
+}
+
+message ListOfAdminPermission {
+  repeated AdminPermission items = 444152673;
+}
+
+message ListOfAdminPermissionTree {
+  repeated AdminPermissionTree items = 444152673;
+}
+
+message ListOfLoginHistoryItem {
+  repeated LoginHistoryItem items = 444152673;
+}
+
+message ListOfOnlineSessionItem {
+  repeated OnlineSessionItem items = 444152673;
+}
+
+message ListOfRuntimeSettingItem {
+  repeated RuntimeSettingItem items = 444152673;
+}
+
+message ListOfString {
+  repeated string items = 444152673;
+}
+
+message ListSystemAuditLogsRequest {
+  optional int64 page = 2;
+  optional int64 page_size = 3;
+  optional int64 user_id = 5;
+  optional string action = 1;
+  optional string resource = 4;
+}
+
+message ListSystemRolesRequest {
+  optional int64 page = 2;
+  optional int64 page_size = 3;
+  optional string keyword = 1;
+}
+
+message ListSystemUsersRequest {
+  optional int64 page = 1;
+  optional int64 page_size = 2;
+  optional string userName = 3;
+}
+
+message LlmCatalogResponse {
+  bool configured = 139972979;
+  string default_provider = 461702726;
+  repeated LlmProviderDto providers = 325561030;
+}
+
+message LlmKeyDto {
+  string name = 221892979;
+  bool configured = 139972979;
+}
+
+message LlmModelCapabilityDto {
+  string model = 277577168;
+  bool thinking = 422192737;
+  bool thinking_always_on = 314428179;
+  string thinking_protocol = 48267636;
+  bool supports_reasoning_effort = 33956133;
+  bool supports_thinking_budget = 477453990;
+  bool supports_temperature = 520085531;
+  bool supports_fast_mode = 212618604;
+  repeated string supported_efforts = 106824025;
+  int32 default_thinking_budget = 345608222;
+}
+
+message LlmProviderDto {
+  string name = 221892979;
+  string type = 287833352;
+  bool is_default = 190974764;
+  repeated string models = 343004788;
+  repeated LlmModelCapabilityDto model_capabilities = 11645646;
+  repeated LlmKeyDto keys = 424290325;
+}
+
+message LoginHistoryItem {
+  int64 id = 389575346;
+  int64 user_id = 279404739;
+  string username = 246358388;
+  string ip = 188257815;
+  string location_text = 36753131;
+  string isp = 134860684;
+  string user_agent = 123053284;
+  string lookup_status = 217801080;
+  string login_at = 121993707;
+}
+
+message LoginRequest {
+  string username = 1;
+  string password = 2;
+}
+
+message LogoutReply {
+  bool revoked = 1;
+}
+
+message MenuDto {
+  int64 id = 389575346;
+  int64 parent_id = 445563409;
+  string name = 221892979;
+  string path = 75980995;
+  string component = 519928475;
+  string permission = 198882516;
+  string type = 287833352;
+  string icon = 104871224;
+  int32 order = 321658939;
+  repeated MenuDto children = 128571766;
+}
+
+message MultipartAbortResponse {
+  string uploadId = 5550147;
+  bool aborted = 381491782;
+}
+
+message MultipartInitRequest {
+  optional string key = 135649296;
+  optional string contentType = 281771665;
+}
+
+message MultipartInitResponse {
+  string uploadId = 5550147;
+  string tenantId = 120260164;
+  string key = 135649296;
+  string contentType = 281771665;
+}
+
+message OidcAuthorizeRequest {
+  optional string provider = 1;
+}
+
+message OidcAuthorizeResponse {
+  string provider = 398512946;
+  string state = 405881498;
+  string authorizeUrl = 94497596;
+}
+
+message OidcCallbackRequest {
+  optional string code = 422677564;
+  optional string state = 405881498;
+  optional string provider = 1;
+}
+
+message OidcCallbackResponse {
+  uint64 userId = 301558728;
+  string provider = 398512946;
+  string email = 176645972;
+  repeated WorkspaceMembershipItem workspaces = 160459016;
+}
+
+message OnlineSessionItem {
+  string session_id = 125142222;
+  int64 user_id = 279404739;
+  string username = 246358388;
+  string ip = 188257815;
+  string user_agent = 123053284;
+  string location = 200650127;
+  string isp = 134860684;
+  string login_at = 121993707;
+  string last_seen = 152905863;
+}
+
+message RefreshRequest {
+  string refresh_token = 1;
+}
+
+message RefundRequest {
+  optional string invoiceId = 273612968;
+  optional int64 amountMinor = 36372710;
+  optional string reason = 413367649;
+  optional string idempotencyKey = 349858188;
+}
+
+message RefundResponse {
+  string refundId = 310603117;
+  string invoiceId = 273612968;
+  int64 amountMinor = 36372710;
+  string currency = 502440341;
+  string externalRefundId = 9203585;
+}
+
+message RevocationCount {
+  int64 revoked = 350690923;
+}
+
+message RevokeApiKeyResponse {
+  bool revoked = 350690923;
+}
+
+message RevokeSystemSessionsRequest {
+  optional string user_id = 1;
+}
+
+message RevokeTenantApiKeyRequest {
+  optional string id = 1;
+}
+
+message RoleDto {
+  int64 id = 389575346;
+  string name = 221892979;
+  string key = 135649296;
+}
+
+message RuntimeSettingItem {
+  string key = 135649296;
+  string value = 39772037;
+}
+
+message TenantActionRequest {
+  optional string reason = 413367649;
+}
+
+message TenantExportResponse {
+  string tenantId = 120260164;
+  uint64 recordCount = 352598304;
+  string objectKey = 95503093;
+  uint64 sizeBytes = 244238005;
+}
+
+message TenantSuspendResponse {
+  string tenantId = 120260164;
+  bool suspended = 205404299;
+}
+
+message TokenReply {
+  string access_token = 1;
+  string token_type = 2;
+  string refresh_token = 3;
+  int64 expires_in = 4;
+}
+
+message UpdateChatSessionRequest {
+  optional string category = 254762448;
+  optional string title = 409323670;
+  optional string systemPrompt = 130361395;
+  optional string model = 277577168;
+  optional double temperature = 166905981;
+  optional string id = 1;
+}
+
+message UserDto {
+  int64 id = 389575346;
+  int64 department_id = 246286996;
+  string department_name = 305849080;
+  string username = 246358388;
+  string nickname = 355815094;
+  string email = 176645972;
+  bool enabled = 49526663;
+}
+
+message UserPageResponse {
+  repeated UserDto rows = 171424618;
+  int64 total = 80778982;
+  int32 page = 22941187;
+  int32 pageSize = 355164598;
+}
+
+message WorkspaceMembershipItem {
+  string tenantId = 120260164;
+  string role = 268383746;
+  uint64 deptId = 517795917;
+}
+
+service AiService {
+  rpc ListLlmProviders(Empty) returns (LlmCatalogResponse);
+}
+service AuthService {
+  rpc ClaimGuest(EmailRequest) returns (EmailReply);
+  rpc Login(LoginRequest) returns (TokenReply);
+  rpc Logout(Empty) returns (LogoutReply);
+  rpc OidcAuthorize(OidcAuthorizeRequest) returns (OidcAuthorizeResponse);
+  rpc OidcCallback(OidcCallbackRequest) returns (OidcCallbackResponse);
+  rpc Refresh(RefreshRequest) returns (TokenReply);
+  rpc Register(EmailRequest) returns (EmailReply);
+}
+service BillingService {
+  rpc CreateBillingCheckout(CheckoutRequest) returns (CheckoutResponse);
+  rpc CreateBillingRefund(RefundRequest) returns (RefundResponse);
+  rpc GetBillingInvoice(GetBillingInvoiceRequest) returns (InvoiceResponse);
+}
+service ChatService {
+  rpc CreateChatSession(ChatSessionRequest) returns (ChatSessionResponse);
+  rpc DeleteChatSession(DeleteChatSessionRequest) returns (Empty);
+  rpc GetChatSession(GetChatSessionRequest) returns (ChatSessionResponse);
+  rpc ListChatMessages(ListChatMessagesRequest) returns (ChatPageResponseChatMessageResponse);
+  rpc ListChatSessions(ListChatSessionsRequest) returns (ChatPageResponseChatSessionResponse);
+  rpc UpdateChatSession(UpdateChatSessionRequest) returns (ChatSessionResponse);
+}
+service FilesService {
+  rpc AbortMultipartFileUpload(AbortMultipartFileUploadRequest) returns (MultipartAbortResponse);
+  rpc DeleteTenantFile(DeleteTenantFileRequest) returns (FileDeleteResponse);
+  rpc InitMultipartFileUpload(MultipartInitRequest) returns (MultipartInitResponse);
+}
+service SaasService {
+  rpc CreateTenantApiKey(CreateApiKeyRequest) returns (CreateApiKeyResponse);
+  rpc CreateTenantWebhook(CreateWebhookRequest) returns (CreateWebhookResponse);
+  rpc CreateWorkspaceInvite(CreateInviteRequest) returns (CreateInviteResponse);
+  rpc ExportTenantArchive(TenantActionRequest) returns (TenantExportResponse);
+  rpc GetTenantAsyncJob(GetTenantAsyncJobRequest) returns (AsyncJobResponse);
+  rpc RevokeTenantApiKey(RevokeTenantApiKeyRequest) returns (RevokeApiKeyResponse);
+  rpc SuspendTenant(TenantActionRequest) returns (TenantSuspendResponse);
+}
+service SystemService {
+  rpc GetSystemPermissionTree(Empty) returns (ListOfAdminPermissionTree);
+  rpc GetSystemSessionHistory(GetSystemSessionHistoryRequest) returns (ListOfLoginHistoryItem);
+  rpc GetUserAuthorization(GetUserAuthorizationRequest) returns (AuthorizationDto);
+  rpc ListSystemAuditLogs(ListSystemAuditLogsRequest) returns (AuditPageResponse);
+  rpc ListSystemPermissions(Empty) returns (ListOfAdminPermission);
+  rpc ListSystemRoles(ListSystemRolesRequest) returns (AdminRolePage);
+  rpc ListSystemSessions(Empty) returns (ListOfOnlineSessionItem);
+  rpc ListSystemSettings(Empty) returns (ListOfRuntimeSettingItem);
+  rpc ListSystemUsers(ListSystemUsersRequest) returns (UserPageResponse);
+  rpc RevokeSystemSessions(RevokeSystemSessionsRequest) returns (RevocationCount);
+}

@@ -217,3 +217,11 @@ errors:
     retryable: false
     exposable: false
     deprecated: false
+  - code: SYSTEM.COMMIT_UNKNOWN
+    httpStatus: 500
+    defaultMessage: Commit outcome unknown. Reconcile before retrying
+    owner: platform
+    category: system
+    retryable: false
+    exposable: true
+    deprecated: false

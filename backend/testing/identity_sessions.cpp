@@ -1,5 +1,9 @@
 
 import std;
+import cnetmod.core.socket;
+import cnetmod.protocol.http;
+import cnetboot.framework.web.redis_stores;
+import cnetboot.framework.web.idempotency;
 import cnetmod.coro;
 import cnetmod.io;
 import cnetmod.protocol.redis;
@@ -246,6 +250,43 @@ auto exercise_redis_stream_mq(
         });
     expect.check(c3.has_value() && *c3 == 0,
         "redis_stream returns 0 after all messages are ACKed (no duplicates)");
+
+    const auto retry_id = co_await node1.publish({
+        .topic = "events", .tenant_id = "acme", .event_type = "retry", .payload_json = "{}"});
+    const auto failed = co_await node1.consume_batch("events", 1,
+        [](const mq::mq_message&) -> cnetmod::task<std::expected<void, std::string>> {
+            co_return std::unexpected{"delivery failed"};
+        });
+    expect.check(retry_id && failed && *failed == 0, "failed handler leaves entry pending");
+    if (!retry_id)
+        co_return;
+    const auto stream = prefix + ":mq:events";
+    auto age = store->pipeline();
+    const std::vector<std::string> age_cmd{
+        "XCLAIM", stream, "workers", "node-1", "0", *retry_id, "IDLE", "120000", "JUSTID"};
+    age.raw_command(age_cmd);
+    (void)co_await store->execute(age);
+    std::string recovered;
+    const auto claimed = co_await node2.consume_batch("events", 1,
+        [&recovered](const mq::mq_message& msg) -> cnetmod::task<std::expected<void, std::string>> {
+            recovered = msg.id;
+            co_return {};
+        });
+    expect.check(claimed && *claimed == 1 && recovered == *retry_id,
+        "a second consumer reclaims and acknowledges the original pending ID");
+
+    const auto race_id = co_await node1.publish({
+        .topic = "events", .tenant_id = "acme", .event_type = "race", .payload_json = "{}"});
+    const auto raced = co_await node1.consume_batch("events", 1,
+        [&](const mq::mq_message& msg) -> cnetmod::task<std::expected<void, std::string>> {
+            auto ack = store->pipeline();
+            const std::vector<std::string> cmd{"XACK", stream, "workers", msg.id};
+            ack.raw_command(cmd);
+            (void)co_await store->execute(ack);
+            co_return {};
+        });
+    expect.check(race_id && !raced && raced.error().contains("XACK"),
+        "zero XACK count is not reported as successful delivery");
 }
 
 } // namespace
@@ -271,6 +312,55 @@ auto main() -> int
             auto store = std::make_shared<cnetmod::redis::redis_template>(
                 cnetmod::redis::redis_template{pool, {.ns = {.prefix = unique_prefix()}},
                     {}, {}, io.get()});
+            namespace web = cnetboot::framework::web;
+            using namespace std::chrono_literals;
+            web::redis_idempotency_store a{*store}, b{*store};
+            auto first = co_await a.claim("lease", 1s);
+            co_await cnetmod::async_sleep(*io, 1200ms);
+            auto second = co_await b.claim("lease", 60s);
+            expect.check(first && second && !first->owner.empty() && !second->owner.empty() &&
+                first->owner != second->owner, "expired owner is replaced");
+            if (!first || !second) co_return;
+            expect.check(!(co_await a.renew("lease", first->owner, 10s)) &&
+                (co_await b.renew("lease", second->owner, 10s)), "only the new owner can renew");
+            const web::cached_idempotent_response marker{.status_code = 500, .content_type = "internal/commit-unknown"};
+            expect.check((co_await b.complete("lease", second->owner, marker, 0s)).has_value(),
+                "commit-unknown marker saved");
+            co_await a.abandon("lease", first->owner);
+            const web::cached_idempotent_response late{};
+            auto overwritten = co_await a.complete("lease", first->owner, late, 60s);
+            auto replay = co_await b.claim("lease", 10s);
+            expect.check(!overwritten && replay && replay->replay && replay->replay->status_code == 500,
+                "late abandon and completion preserve the new owner's marker");
+            auto middleware = web::idempotency_middleware(
+                std::make_shared<web::redis_idempotency_store>(*store), {.in_progress_ttl_seconds = 1});
+            int runs = 0;
+            auto request = [&]() -> cnetmod::task<int> {
+                cnetmod::socket peer;
+                cnetmod::http::response response;
+                cnetmod::http::endpoint ep;
+                ep.pattern = "/slow";
+                ep.metadata = web::with_idempotency({}, 60, true);
+                cnetmod::http::route_params params;
+                params.matched = &ep;
+                cnetmod::http::header_map headers{{"Idempotency-Key", "slow"}};
+                cnetmod::http::request_context req{*io, peer, "POST", "/slow", headers, {}, response, std::move(params)};
+                auto handler = [&]() -> cnetmod::task<void> {
+                    ++runs;
+                    co_await cnetmod::async_sleep(*io, 1450ms);
+                    response.set_status(201).set_body(std::string_view{"ok"});
+                };
+                co_await middleware(req, handler);
+                co_return response.status_code();
+            };
+            auto duplicate = [&]() -> cnetmod::task<int> {
+                co_await cnetmod::async_sleep(*io, 1150ms);
+                co_return co_await request();
+            };
+            auto [created, conflict] = co_await cnetmod::when_all(request(), duplicate());
+            auto status = co_await request();
+            expect.check(runs == 1 && created == 201 && conflict == 409 && status == 201,
+                "long handler renews its one-second lease and publishes a replay");
             co_await exercise_guard(store, expect);
             co_await exercise_sessions(store, expect);
             co_await exercise_redis_stream_mq(store, expect);

@@ -5,6 +5,7 @@
 export module cnetboot.billing.mapper;
 
 import std;
+import cnetboot.framework.error;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.billing.domain.money_ledger;
@@ -23,6 +24,28 @@ public:
         cnetmod::application::managed_repository<billing_refund_record> refunds,
         cnetmod::application::managed_repository<billing_journal_record> journals,
         cnetmod::application::managed_repository<billing_payment_fact_record> payment_facts) noexcept;
+
+    [[nodiscard]] auto lookup_checkout(cnetmod::application::mysql_service& mysql,
+        std::string_view tenant, std::string_view key, std::string_view return_url)
+        -> cnetmod::task<std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>;
+
+    [[nodiscard]] auto begin_checkout(cnetmod::application::mysql_service& mysql,
+        const invoice_record& inv, std::string_view return_url, bool replay)
+        -> cnetmod::task<std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>;
+
+    [[nodiscard]] auto reserve_refund(cnetmod::application::mysql_service& mysql,
+        const refund_record& ref, const invoice_record& inv)
+        -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
+
+    [[nodiscard]] auto attach_receipt(cnetmod::application::mysql_service& mysql, const refund_record& ref)
+        -> cnetmod::task<std::expected<void, std::string>>;
+
+    [[nodiscard]] auto refund_by_key(std::string_view tenant, std::string_view key)
+        -> cnetmod::task<std::expected<std::optional<refund_record>, std::string>>;
+
+    [[nodiscard]] auto commit_checkout_tx(cnetmod::application::mysql_service& mysql,
+        const invoice_record& inv, const subscription_record& sub, const checkout_session& session)
+        -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto save_invoice(const invoice_record& inv)
         -> cnetmod::task<std::expected<void, std::string>>;
@@ -55,6 +78,9 @@ public:
         -> cnetmod::task<std::expected<billing_snapshot, std::string>>;
 
     /// Cache-aside point lookups for historical records outside the bounded startup snapshot.
+    [[nodiscard]] auto checkout_invoice_id(std::string_view tenant, std::string_view key)
+        -> cnetmod::task<std::expected<std::optional<std::string>, std::string>>;
+
     [[nodiscard]] auto find_invoice(std::string_view invoice_id)
         -> cnetmod::task<std::expected<std::optional<invoice_record>, std::string>>;
 

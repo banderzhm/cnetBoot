@@ -48,6 +48,13 @@ auto billing_ledger::account_balance(std::string_view account,
     return it != balances_.end() ? it->second : 0;
 }
 
+void billing_ledger::trim_history(std::size_t limit)
+{
+    std::unique_lock lock{mutex_};
+    if (entries_.size() > limit)
+        entries_.erase(entries_.begin(), entries_.end() - static_cast<std::ptrdiff_t>(limit));
+}
+
 auto billing_ledger::entries() const -> std::vector<journal_entry>
 {
     std::shared_lock lock{mutex_};

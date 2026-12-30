@@ -1385,6 +1385,14 @@ void check_commercial_loop_e2e(checklist& expect)
     int persisted_journals = 0;
     int persisted_capsules = 0;
     engine.set_persistence_sink({
+        .commit_checkout = [&](const billing::invoice_record& inv, const billing::subscription_record& sub, const auto&)
+            -> cnetmod::task<std::expected<void, error_code>> {
+            if (inv.subscription_id != sub.subscription_id)
+                co_return std::unexpected{error_code::request_invalid_argument};
+            ++persisted_invoices;
+            ++persisted_subs;
+            co_return {};
+        },
         .save_invoice = [&](const billing::invoice_record&)
             -> cnetmod::task<std::expected<void, std::string>> { ++persisted_invoices; co_return {}; },
         .save_subscription = [&](const billing::subscription_record&)

@@ -112,6 +112,7 @@ auto tenant_module::register_components(app::registration_context& context)
             .name = "outbox-durable-sink",
             .topic_pattern = "*",
             .handler = [store](const saas::tenant_event& ev) -> cnetmod::task<bool> {
+                if (ev.outbox_committed) co_return true;
                 const auto saved = co_await store->append(outbox::outbox_event{
                     .tenant_id = ev.tenant_id,
                     .aggregate_type = ev.aggregate_type,
@@ -316,6 +317,7 @@ auto tenant_module::compose(app::composition_context& context)
                         .tenant_id = ev.tenant_id,
                         .event_type = ev.event_type,
                         .payload_json = ev.payload_json,
+                        .outbox_id = ev.id,
                     });
                     if (!pub)
                         co_return std::unexpected{pub.error()};
@@ -324,8 +326,10 @@ auto tenant_module::compose(app::composition_context& context)
                 const auto scope = saas::tenant_scope_issuer::issue_from_store(
                     *capsules, ev.tenant_id);
                 if (!scope)
-                    co_return {};
-                (void)co_await webhooks->dispatch(*scope, ev.event_type, ev.payload_json);
+                    co_return std::unexpected{"webhook tenant scope unavailable"};
+                const auto delivery = co_await webhooks->dispatch_report(*scope, ev.event_type, ev.payload_json, ev.id);
+                if (!delivery.complete())
+                    co_return std::unexpected{"webhook delivery incomplete"};
                 co_return {};
             });
     }
@@ -561,9 +565,11 @@ auto tenant_module::on_started(app::application_runtime& runtime)
                             const auto scope = saas::tenant_scope_issuer::issue_from_store(
                                 *capsules, msg.tenant_id);
                             if (!scope)
-                                co_return {};
-                            (void)co_await webhooks->dispatch(
-                                *scope, msg.event_type, msg.payload_json);
+                                co_return std::unexpected{"webhook tenant scope unavailable"};
+                            const auto delivery = co_await webhooks->dispatch_report(
+                                *scope, msg.event_type, msg.payload_json, msg.outbox_id);
+                            if (!delivery.complete())
+                                co_return std::unexpected{"webhook delivery incomplete"};
                             co_return {};
                         });
                     if (!consumed)

@@ -9,6 +9,9 @@ import cnetboot.framework.error;
 
 export namespace cnetboot::framework::web {
 
+// Survives HTTP-to-gRPC response translation within the request.
+struct commit_unknown_marker {};
+
 struct error_response
 {
     std::string code;

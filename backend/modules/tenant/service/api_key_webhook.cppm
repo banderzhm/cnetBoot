@@ -98,6 +98,14 @@ using webhook_transport = std::function<cnetmod::task<bool>(const webhook_delive
     std::string_view signature) noexcept -> bool;
 
 
+struct webhook_dispatch_result
+{
+    std::size_t matched{};
+    std::size_t delivered{};
+
+    [[nodiscard]] auto complete() const noexcept -> bool { return matched == delivered; }
+};
+
 class webhook_dispatcher
 {
 public:
@@ -107,6 +115,10 @@ public:
         webhook_subscription subscription);
 
     void hydrate(webhook_subscription subscription);
+
+    [[nodiscard]] auto dispatch_report(const tenant_scope& scope,
+        std::string_view event_type, std::string payload, std::int64_t outbox_id = 0)
+        -> cnetmod::task<webhook_dispatch_result>;
 
     [[nodiscard]] auto dispatch(const tenant_scope& scope,
         std::string_view event_type, std::string payload)

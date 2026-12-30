@@ -23,11 +23,14 @@ public:
 
     [[nodiscard]] auto complete(
         std::string_view key,
-        const cached_idempotent_response& response,
+        std::string_view owner, const cached_idempotent_response& response,
         std::chrono::seconds completed_ttl)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
-    [[nodiscard]] auto abandon(std::string_view key)
+    [[nodiscard]] auto renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
+        -> cnetmod::task<bool> override;
+
+    [[nodiscard]] auto abandon(std::string_view key, std::string_view owner)
         -> cnetmod::task<void> override;
 
 private:

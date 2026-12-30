@@ -41,6 +41,7 @@ public:
     [[nodiscard]] auto account_balance(std::string_view account,
         std::string_view currency) const -> std::int64_t;
 
+    void trim_history(std::size_t limit);
     [[nodiscard]] auto entries() const -> std::vector<journal_entry>;
 
     /// Verifies sum(all account balances) == 0 for the given currency.

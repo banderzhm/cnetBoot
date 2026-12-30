@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!backend/
+!backend/**
+backend/build*
+!script/
+!script/wsl_clang*.sh
+!3rdparty/
+!3rdparty/cnetmod/
+!3rdparty/cnetmod/**
+**/.git
+**/build-*
+**/.env*
+**/*.log
