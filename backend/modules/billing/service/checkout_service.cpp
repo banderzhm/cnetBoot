@@ -100,7 +100,7 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         co_return std::unexpected{error_code::system_commit_unknown};
     if (known_id)
     {
-        auto loaded = co_await ensure_loaded(*known_id, {});
+        auto loaded = co_await hydrate_invoice(*known_id);
         if (!loaded) co_return std::unexpected{loaded.error()};
     }
     {

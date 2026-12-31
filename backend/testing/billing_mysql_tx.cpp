@@ -1,4 +1,5 @@
 import std;
+import cnetmod.core.net_init;
 import cnetmod.application;
 import cnetmod.application.mysql_orm;
 import cnetmod.coro;
@@ -167,6 +168,7 @@ auto count_rows(cnetmod::mysql::client& conn, std::string_view sql)
 
 auto main(int argc, char** argv) -> int
 {
+    cnetmod::net_init network;
     const auto host = env_or("CNETBOOT_MYSQL_HOST", "CNETBOOT_TEST_MYSQL_HOST", "127.0.0.1");
     const auto port = static_cast<std::uint16_t>(
         std::stoi(env_or("CNETBOOT_MYSQL_PORT", "CNETBOOT_TEST_MYSQL_PORT", "3306")));

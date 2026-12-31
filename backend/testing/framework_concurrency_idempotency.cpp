@@ -1,4 +1,5 @@
 import std;
+import cnetboot.framework.error;
 import cnetmod.coro.task;
 import cnetmod.core.socket;
 import cnetmod.io.io_context;
@@ -110,6 +111,25 @@ auto main() -> int
     check(released.has_value() && *released, "owner fencing token releases lock");
     auto third = cnetmod::sync_wait(locks.try_lock("order:42"));
     check(third.has_value() && third->has_value(), "lock can be re-acquired after release");
+
+    using code = cnetboot::framework::error::error_code;
+    auto failing = [](std::stop_token) -> cnetmod::task<std::expected<int, code>> {
+        throw std::runtime_error{"callback failure"};
+        co_return 0;
+    };
+    auto failed = cnetmod::sync_wait(locks.execute<int>("order:43", failing));
+    auto ok = [](std::stop_token) -> cnetmod::task<std::expected<int, code>> { co_return 42; };
+    auto retry = cnetmod::sync_wait(locks.execute<int>("order:43", ok));
+    check(!failed && failed.error() == code::system_commit_unknown && retry && *retry == 42,
+        "exceptions release the lease and preserve typed retry results");
+    auto expire = [](std::stop_token) -> cnetmod::task<std::expected<int, code>> {
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        co_return 1;
+    };
+    auto expired = cnetmod::sync_wait(locks.execute<int>("order:44", expire,
+        {.ttl = std::chrono::milliseconds{1}}));
+    check(!expired && expired.error() == code::system_commit_unknown,
+        "an expired owner cannot acknowledge a successful mutation");
 
     // 2. Idempotency middleware: execute once, replay on duplicate, abandon on 500.
     auto idem_store = std::make_shared<web::in_memory_idempotency_store>();

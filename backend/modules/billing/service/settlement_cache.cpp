@@ -104,11 +104,10 @@ void billing_engine::hydrate(const billing_snapshot& snapshot)
         processed_facts_.insert(fact_key);
 }
 
-auto billing_engine::ensure_loaded(std::string_view invoice_id, std::string_view refund_id)
+auto billing_engine::hydrate_invoice(std::string_view invoice_id)
     -> cnetmod::task<std::expected<void, error_code>>
 {
     bool need_invoice = false;
-    bool need_refund = false;
     std::string sub_id;
 
     {
@@ -120,8 +119,6 @@ auto billing_engine::ensure_loaded(std::string_view invoice_id, std::string_view
             else
                 sub_id = it->second.subscription_id;
         }
-        if (!refund_id.empty() && !refunds_.contains(refund_id))
-            need_refund = true;
     }
 
     if (need_invoice && sink_.load_invoice)
@@ -159,24 +156,6 @@ auto billing_engine::ensure_loaded(std::string_view invoice_id, std::string_view
             {
                 std::unique_lock lock{mutex_};
                 subscriptions_.try_emplace((*loaded)->subscription_id, **loaded);
-            }
-        }
-    }
-
-    if (need_refund && sink_.load_refund)
-    {
-        const auto loaded = co_await sink_.load_refund(refund_id);
-        if (!loaded)
-            co_return std::unexpected{error_code::upstream_unavailable};
-        if (loaded->has_value())
-        {
-            const auto& ref = **loaded;
-            std::unique_lock lock{mutex_};
-            if (!refunds_.contains(ref.refund_id))
-            {
-                if (!ref.idempotency_key.empty())
-                    refund_idem_.emplace(std::pair{ref.tenant_id, ref.idempotency_key}, ref.refund_id);
-                refunds_.emplace(ref.refund_id, ref);
             }
         }
     }

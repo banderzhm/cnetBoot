@@ -1,6 +1,9 @@
 module cnetboot.framework.concurrency.distributed_lock;
 
 import std;
+import cnetmod.io.io_context;
+import cnetmod.coro;
+import cnetmod.security.jwt;
 import cnetmod.coro.task;
 import cnetmod.protocol.redis;
 
@@ -42,8 +45,9 @@ auto in_memory_lock_store::release(std::string_view key, std::string_view token)
     const auto it = entries_.find(std::string{key});
     if (it == entries_.end() || it->second.token != token)
         co_return false;
+    const bool owned = it->second.expires_at > std::chrono::steady_clock::now();
     entries_.erase(it);
-    co_return true;
+    co_return owned;
 }
 
 auto in_memory_lock_store::extend(
@@ -159,14 +163,19 @@ auto distributed_lock_manager::try_lock(
 {
     if (!store_)
         co_return std::unexpected{"distributed lock store is not configured"};
-    const auto now_ns = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto seq = sequence_.fetch_add(1U, std::memory_order_relaxed);
-    const auto token = std::format("{:x}-{:x}", static_cast<std::uint64_t>(now_ns), seq);
+    if (options.ttl.count() <= 0) co_return std::unexpected{"invalid lock ttl"};
+    const auto token = cnetmod::security::generate_secure_token(16);
     const auto key = std::format("cnetboot:lock:{}", resource_key);
 
     const auto attempts = std::max<std::size_t>(1U, options.max_attempts);
     for (std::size_t attempt = 0; attempt < attempts; ++attempt)
     {
+        if (attempt && options.retry_interval.count() > 0)
+        {
+            auto* io = cnetmod::io_context::current();
+            if (!io) break;
+            co_await cnetmod::async_sleep(*io, options.retry_interval);
+        }
         const auto acquired = co_await store_->try_acquire(key, token, options.ttl);
         if (!acquired)
             co_return std::unexpected{acquired.error()};

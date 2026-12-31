@@ -1,5 +1,7 @@
 
 import std;
+import cnetmod.core.net_init;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.core.socket;
 import cnetmod.protocol.http;
 import cnetboot.framework.web.redis_stores;
@@ -293,6 +295,7 @@ auto exercise_redis_stream_mq(
 
 auto main() -> int
 {
+    cnetmod::net_init network;
     const auto host = environment_or("CNETBOOT_TEST_REDIS_HOST", "127.0.0.1");
     const auto port = static_cast<std::uint16_t>(
         std::stoi(environment_or("CNETBOOT_TEST_REDIS_PORT", "6379")));
@@ -314,6 +317,34 @@ auto main() -> int
                     {}, {}, io.get()});
             namespace web = cnetboot::framework::web;
             using namespace std::chrono_literals;
+            namespace conc = cnetboot::framework::concurrency;
+            conc::distributed_lock_manager owner{std::make_shared<conc::redis_lock_store>(*store)};
+            conc::distributed_lock_manager peer{std::make_shared<conc::redis_lock_store>(*store)};
+            const auto key = unique_prefix() + "invoice";
+            auto slow = [&](std::stop_token stop) -> cnetmod::task<std::expected<int, error_code>> {
+                co_await cnetmod::async_sleep(*io, 750ms);
+                auto blocked = co_await peer.try_lock(key);
+                if (!blocked || *blocked || stop.stop_requested())
+                    co_return std::unexpected{error_code::upstream_unavailable};
+                co_return 7;
+            };
+            auto renewed = co_await owner.execute<int>(key, slow, {.ttl = 450ms});
+            auto next = co_await peer.try_lock(key);
+            expect.check(renewed && *renewed == 7 && next && *next,
+                "Redis renews an active callback beyond TTL and releases it for the next owner");
+            if (next && *next) (void)co_await (**next).release();
+            bool canceled = false;
+            auto lose = [&](std::stop_token stop) -> cnetmod::task<std::expected<int, error_code>> {
+                const std::array<std::string, 1> keys{"cnetboot:lock:" + key};
+                const std::array<std::string, 0> args{};
+                (void)co_await store->eval_integer("return redis.call('DEL',KEYS[1])", keys, args);
+                co_await cnetmod::async_sleep(*io, 350ms);
+                canceled = stop.stop_requested();
+                co_return 1;
+            };
+            auto lost = co_await owner.execute<int>(key, lose, {.ttl = 450ms});
+            expect.check(canceled && !lost && lost.error() == error_code::system_commit_unknown,
+                "losing Redis ownership signals cancellation and suppresses success");
             web::redis_idempotency_store a{*store}, b{*store};
             auto first = co_await a.claim("lease", 1s);
             co_await cnetmod::async_sleep(*io, 1200ms);

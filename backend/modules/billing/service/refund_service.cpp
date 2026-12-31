@@ -1,6 +1,7 @@
 module cnetboot.billing.service.settlement_engine;
 
 import std;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.security.jwt;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
@@ -27,6 +28,18 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
     if (amount_minor <= 0 || idempotency_key.empty())
         co_return std::unexpected{error_code::request_invalid_argument};
 
+    auto work = [&](std::stop_token stop) {
+        return refund_locked(scope, invoice_id, amount_minor, std::move(reason),
+            clawback, std::move(idempotency_key), stop);
+    };
+    co_return co_await locks_->execute<refund_record>("billing:invoice:" + std::string{invoice_id}, work);
+}
+
+auto billing_engine::refund_locked(const saas::tenant_scope& scope,
+    std::string_view invoice_id, std::int64_t amount_minor, std::string reason,
+    clawback_policy clawback, std::string idempotency_key, std::stop_token stop)
+    -> cnetmod::task<std::expected<refund_record, error_code>>
+{
     invoice_pin pending_pin{*this, invoice_id};
     refund_record refund;
     invoice_record updated_invoice;
@@ -58,23 +71,28 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         if (!*row) co_return std::unexpected{error_code::request_not_found};
         current = std::move(*row);
     }
-    else if (const auto loaded = co_await ensure_loaded(invoice_id, {}); !loaded)
+    else if (const auto loaded = co_await hydrate_invoice(invoice_id); !loaded)
         co_return std::unexpected{loaded.error()};
+    if (stop.stop_requested()) co_return std::unexpected{error_code::upstream_unavailable};
     {
-        std::unique_lock lock{mutex_};
+        std::unique_lock lock{mutex_, std::defer_lock};
+        if (!current || !sink_.refund_by_key) lock.lock();
         if (!sink_.refund_by_key)
         {
             if (const auto it = refund_idem_.find(idem_key); it != refund_idem_.end())
                 co_return replay(refunds_.at(it->second));
         }
 
-        const auto inv_it = invoices_.find(invoice_id);
-        if (!current && inv_it == invoices_.end())
-            co_return std::unexpected{error_code::request_not_found};
+        if (!current)
+        {
+            auto it = invoices_.find(invoice_id);
+            if (it == invoices_.end()) co_return std::unexpected{error_code::request_not_found};
+            current = it->second;
+        }
 
         // The durable path uses one fresh snapshot without warming unrelated
         // cache entries. Publish only after the reservation commits.
-        auto inv = current ? std::move(*current) : inv_it->second;
+        auto inv = std::move(*current);
         if (!scope.is_system_admin() && inv.tenant_id != scope.tenant_id())
             co_return std::unexpected{error_code::request_not_found};
         if (inv.status != invoice_status::paid &&
@@ -106,7 +124,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         rail_name = inv.rail_name;
         if (!sink_.reserve_refund)
         {
-            inv_it->second = updated_invoice;
+            invoices_.at(inv.invoice_id) = updated_invoice;
             refunds_.emplace(refund.refund_id, refund);
             refund_idem_.emplace(idem_key, refund.refund_id);
         }
@@ -125,6 +143,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         refunds_.emplace(refund.refund_id, refund);
         refund_idem_.emplace(idem_key, refund.refund_id);
     }
+    if (stop.stop_requested()) co_return std::unexpected{error_code::system_commit_unknown};
     auto receipt = co_await rail->create_refund(refund_command{
         .refund_id = refund.refund_id,
         .invoice_id = refund.invoice_id,
@@ -134,6 +153,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
         .idempotency_key = refund.idempotency_key,
     });
 
+    if (stop.stop_requested()) co_return std::unexpected{error_code::system_commit_unknown};
     if (!receipt)
     {
         // A gateway transport error cannot prove that the transfer failed.
@@ -171,7 +191,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
 
     if (receipt->settled_immediately)
     {
-        const auto settled = co_await ingest_fact(payment_fact{
+        const auto settled = co_await settle_locked(payment_fact{
             .rail_name = refund.rail_name,
             .provider_event_id = std::format("sync_refund_{}", refund.refund_id),
             .kind = payment_fact_kind::refund_succeeded,
@@ -180,7 +200,7 @@ auto billing_engine::request_refund(const saas::tenant_scope& scope,
             .external_refund_id = receipt->external_refund_id,
             .amount = refund.amount,
             .occurred_at_ms = now_ms(),
-        });
+        }, stop, true);
         if (!settled)
             co_return std::unexpected{settled.error()};
         std::shared_lock lock{mutex_};

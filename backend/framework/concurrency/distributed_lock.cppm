@@ -1,9 +1,11 @@
 /**
- * @brief Distributed lock with fencing tokens and CAS lease release/renewal.
+ * @brief Distributed lock with owner tokens and CAS lease release/renewal.
  */
 export module cnetboot.framework.concurrency.distributed_lock;
 
 import std;
+import cnetboot.framework.error;
+import cnetboot.framework.concurrency.lease_renewal;
 import cnetmod.coro.task;
 import cnetmod.protocol.redis;
 
@@ -117,9 +119,46 @@ public:
     [[nodiscard]] auto try_lock(std::string_view resource_key, lock_options options = {})
         -> cnetmod::task<std::expected<std::optional<lock_lease>, std::string>>;
 
+    // The callback must observe cancellation before irreversible operations.
+    // A lost lease cannot roll back work already sent to an external store.
+    template<class T, class Work>
+    auto execute(std::string key, Work work, lock_options options = {})
+        -> cnetmod::task<std::expected<T, error::error_code>>
+    {
+        using code = error::error_code;
+        std::stop_source stop;
+        auto acquired = co_await try_lock(key, options);
+        if (!acquired) co_return std::unexpected{code::upstream_unavailable};
+        if (!*acquired) co_return std::unexpected{code::request_idempotency_conflict};
+        auto& lease = **acquired;
+        bool lost = false;
+        std::expected<T, code> result = std::unexpected{code::system_commit_unknown};
+        auto run = [&]() -> cnetmod::task<std::expected<void, std::string>> {
+            result = co_await work(stop.get_token());
+            co_return {};
+        };
+        auto renew = [&]() -> cnetmod::task<bool> {
+            auto ok = co_await lease.extend(options.ttl);
+            co_return ok && *ok;
+        };
+        try
+        {
+            auto done = co_await with_renewal(options.ttl, run, renew, lost, &stop);
+            if (!done) lost = true;
+        }
+        catch (...) { lost = true; }
+        try
+        {
+            auto released = co_await lease.release();
+            if (!released || !*released) lost = true;
+        }
+        catch (...) { lost = true; }
+        if (lost) co_return std::unexpected{code::system_commit_unknown};
+        co_return std::move(result);
+    }
+
 private:
     std::shared_ptr<lock_store> store_;
-    std::atomic<std::uint64_t> sequence_{1};
 };
 
 } // namespace cnetboot::framework::concurrency

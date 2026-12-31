@@ -1,6 +1,7 @@
 module cnetboot.bootstrap.billing;
 
 import std;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.application;
 import cnetmod.core.log;
 import cnetmod.coro.cancel;
@@ -161,7 +162,8 @@ auto billing_module::register_components(app::registration_context& context)
         auto& events = r.get<saas::event_spine>();
 
         auto engine = std::make_shared<billing_mod::billing_engine>(
-            rails, &capsules, billing_mod::gas_credit_fn{}, &events);
+            rails, &capsules, billing_mod::gas_credit_fn{}, &events,
+            r.shared<cnetboot::framework::concurrency::distributed_lock_manager>());
         register_default_plans(*engine);
 
         engine->set_persistence_sink({

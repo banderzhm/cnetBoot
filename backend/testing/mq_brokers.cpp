@@ -1,6 +1,7 @@
 #include <cnetmod/config.hpp>
 
 import std;
+import cnetmod.core.net_init;
 import cnetmod.coro;
 import cnetmod.io;
 import cnetboot.framework.config.saas_settings;
@@ -202,6 +203,7 @@ auto main() -> int
         return k_skipped;
     }
 
+    cnetmod::net_init network;
     int checks = 0;
     int failures = 0;
 

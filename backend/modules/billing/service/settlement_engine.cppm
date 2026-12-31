@@ -2,6 +2,7 @@
 export module cnetboot.billing.service.settlement_engine;
 
 import std;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.outbox;
@@ -275,7 +276,8 @@ public:
     billing_engine(payment_rail_registry& rails,
         cnetboot::framework::saas::tenant_capsule_store* capsules = nullptr,
         gas_credit_fn gas_creditor = {},
-        cnetboot::framework::saas::event_spine* events = nullptr) noexcept;
+        cnetboot::framework::saas::event_spine* events = nullptr,
+        std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks = {});
 
     void set_persistence_sink(settlement_persistence_sink sink);
     void set_gas_clawback(gas_credit_fn clawback) noexcept;
@@ -328,10 +330,16 @@ public:
     [[nodiscard]] auto ledger() const noexcept -> const billing_ledger& { return ledger_; }
 
 private:
-    /// Cache-aside hydration: loads missing invoice / subscription / refund from DB on cache miss.
-    [[nodiscard]] auto ensure_loaded(std::string_view invoice_id, std::string_view refund_id)
+    /// Load a missing invoice and subscription for checkout replay or local refunds.
+    [[nodiscard]] auto hydrate_invoice(std::string_view invoice_id)
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
 
+    std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;
+    auto settle_locked(const payment_fact&, std::stop_token, bool local_receipt = false)
+        -> cnetmod::task<std::expected<settlement_outcome, cnetboot::framework::error::error_code>>;
+    auto refund_locked(const cnetboot::framework::saas::tenant_scope&, std::string_view,
+        std::int64_t, std::string, clawback_policy, std::string, std::stop_token)
+        -> cnetmod::task<std::expected<refund_record, cnetboot::framework::error::error_code>>;
     payment_rail_registry* rails_;
     cnetboot::framework::saas::tenant_capsule_store* capsules_{nullptr};
     gas_credit_fn gas_creditor_;

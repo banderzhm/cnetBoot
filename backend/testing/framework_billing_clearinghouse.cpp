@@ -5,6 +5,7 @@
 #include <openssl/rsa.h>
 
 import std;
+import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
@@ -164,6 +165,10 @@ void check_all_three_rails_and_settlement(checklist& expect)
     });
 
     bool callback_read_cache = false;
+    namespace locks = cnetboot::framework::concurrency;
+    auto shared_store = std::make_shared<locks::in_memory_lock_store>();
+    auto manager = std::make_shared<locks::distributed_lock_manager>(shared_store);
+    locks::distributed_lock_manager peer{shared_store};
     std::shared_ptr<billing::billing_engine> engine;
     engine = std::make_shared<billing::billing_engine>(
         *rails, capsules.get(),
@@ -172,7 +177,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
             callback_read_cache = !engine->cache_metrics().empty();
             gas_bank.credit(tenant, amount);
         },
-        &spine);
+        &spine, manager);
 
     engine->register_plan({
         .plan_id = "pro_cny",
@@ -229,6 +234,13 @@ void check_all_three_rails_and_settlement(checklist& expect)
         forecast->invoice->status == billing::invoice_status::paid &&
         forecast->journal->created_at_ms == 123 && ali_co->invoice.status == billing::invoice_status::open,
         "settlement planning is deterministic and leaves the input invoice unchanged");
+    const auto resource = "billing:invoice:" + ali_co->invoice.invoice_id;
+    auto held = cnetmod::sync_wait(peer.try_lock(resource));
+    const auto blocked_payment = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
+    expect.check(held && *held && !blocked_payment && blocked_payment.error() == error_code::request_idempotency_conflict &&
+        engine->find_invoice(acme, ali_co->invoice.invoice_id)->status == billing::invoice_status::open,
+        "a competing instance blocks settlement before local changes");
+    if (held && *held) (void)cnetmod::sync_wait((**held).release());
     const auto settled1 = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
     const auto settled_dup = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
     expect.check(settled1.has_value() && settled1->applied &&
@@ -240,6 +252,15 @@ void check_all_three_rails_and_settlement(checklist& expect)
         "paid invoice upgrades tenant_capsule and credits gas_bank");
 
     // Partial refund 6000 fen + attempted concurrent 5000 fen (must be rejected: 6000+5000 > 9900!).
+    auto reserved = cnetmod::sync_wait(peer.try_lock(resource));
+    const auto blocked_refund = cnetmod::sync_wait(engine->request_refund(
+        acme, ali_co->invoice.invoice_id, 6000, "partial",
+        billing::clawback_policy::immediate_downgrade, "ref-idem-1"));
+    expect.check(reserved && *reserved && !blocked_refund &&
+        blocked_refund.error() == error_code::request_idempotency_conflict &&
+        engine->find_invoice(acme, ali_co->invoice.invoice_id)->pending_refund_minor == 0,
+        "refunds share the webhook lease and contention leaves no reservation");
+    if (reserved && *reserved) (void)cnetmod::sync_wait((**reserved).release());
     const auto ref1 = cnetmod::sync_wait(engine->request_refund(
         acme, ali_co->invoice.invoice_id, 6000, "partial",
         billing::clawback_policy::immediate_downgrade, "ref-idem-1"));
@@ -577,6 +598,24 @@ void check_all_three_rails_and_settlement(checklist& expect)
             co_return std::optional<billing::subscription_record>{std::nullopt};
         },
     });
+    auto stale = historical_paid;
+    stale.status = billing::invoice_status::open;
+    billing::billing_engine remote{*rails, nullptr, {}, nullptr, manager};
+    remote.hydrate({.invoices = {stale}});
+    remote.set_persistence_sink({
+        .load_invoice = [&](std::string_view)
+            -> cnetmod::task<std::expected<std::optional<billing::invoice_record>, std::string>> {
+            co_return std::optional{historical_paid};
+        },
+    });
+    auto delayed = *ali_fact;
+    delayed.invoice_id = stale.invoice_id;
+    delayed.provider_event_id = "delayed-after-other-instance";
+    auto ignored = cnetmod::sync_wait(remote.ingest_fact(delayed));
+    const auto refreshed = remote.find_invoice(acme, stale.invoice_id);
+    expect.check(ignored && !ignored->applied && refreshed && refreshed->status == billing::invoice_status::paid,
+        "a stale open invoice cannot be settled after another instance captured it");
+
     // Confirm the paid invoice is NOT in memory before request_refund.
     expect.check(!cache_aside_engine->find_invoice(acme, "inv-hist-paid-1").has_value(),
         "historical paid invoice is absent from bounded in-memory snapshot after restart");
