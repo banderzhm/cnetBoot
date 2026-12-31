@@ -162,7 +162,7 @@ struct signup_request
 
 ### 3. Composable declarative CRUD (`cnetboot.framework.web.resource_engine`)
 
-For standard or evolving multi-tenant CRUD entities, define a ~15-line compile-time policy `Spec` using `web::fields<&entity::...>` and compose via `web::resource<Spec>(api, store)`:
+For standard or evolving multi-tenant CRUD entities, define a ~15-line compile-time policy `Spec` using `web::fields<&entity::...>` and compose via `web::service_api{api, store}.crud<Spec>()`:
 
 ```cpp
 struct flag_spec
@@ -178,12 +178,12 @@ struct flag_spec
     static constexpr auto filterable = web::fields<&entity::key, &entity::enabled>;
 };
 
-web::resource<flag_spec>(api, store)
-    .override_list(my_xml_mapper_search)              // Optional: swap list to XML mapper
-    .override_delete(my_soft_delete_with_outbox)      // Optional: swap delete to soft-delete
-    .member_action<approve_req>("POST", "/:id/approve", "approve", handle_approve)
-    .collection_action("GET", "/stats", "read", handle_stats)
-    .mount();
+web::service_api{api, store}.crud<flag_spec>([&](auto& resource) {
+    resource.override_list(my_xml_mapper_search)
+        .override_delete(my_soft_delete_with_outbox)
+        .template member_action<approve_req>("POST", "/:id/approve", "approve", handle_approve)
+        .collection_action("GET", "/stats", "read", handle_stats);
+});
 ```
 
 - Compile-time `static_assert` forbids placing `tenant_field` or `id_field` in `writable`.

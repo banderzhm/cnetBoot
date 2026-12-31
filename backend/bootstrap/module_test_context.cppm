@@ -30,7 +30,7 @@ public:
         container_ = std::move(*built);
         auto service = container_->shared<Service>();
         if (!service) throw std::runtime_error("Module service missing");
-        service_routes<Service> routes{{routes_, schema_,
+        cnetboot::framework::web::service_api<Service> routes{{routes_, schema_,
             container_->shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(service)};
         Module::bind(routes);
     }

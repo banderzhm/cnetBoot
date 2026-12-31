@@ -38,7 +38,7 @@ struct extension final : boot::service_module<extension, service>
     static constexpr std::string_view module_name{"@NAME@"};
     using dependencies = boot::requires_modules<boot::platform_module>;
 
-    static void bind(boot::service_routes<service>& routes)
+    static void bind(web::service_api<service>& routes)
     {
         routes.post({.path = "/@NAME@/echo", .operation_id = "Echo@TYPE@",
             .tag = "@NAME@", .is_anonymous = true}, &service::echo);

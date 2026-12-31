@@ -12,7 +12,6 @@ import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.time;
-import cnetboot.framework.web.resource_firewall;
 import cnetboot.tenant.domain.records;
 import cnetboot.tenant.mapper;
 
@@ -27,7 +26,7 @@ public:
     }
 
     [[nodiscard]] auto list(std::string_view tenant_id,
-        const cnetboot::framework::web::resource_query& q)
+        const cnetboot::framework::pagination::resource_query& q)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<saas_webhook_record>,
             cnetboot::framework::error::error_code>>
@@ -36,7 +35,7 @@ public:
             .page = q.page.page,
             .page_size = q.page.page_size,
         };
-        const auto offset = static_cast<std::int64_t>(page.page - 1) * page.page_size;
+        const auto offset = q.page.offset();
         std::shared_lock lock{mutex_};
         for (const auto& [_, row] : rows_)
         {
@@ -48,8 +47,9 @@ public:
                 if (row.enabled != want)
                     continue;
             }
-            if (page.total++ >= offset && page.items.size() < static_cast<std::size_t>(page.page_size))
+            if (page.total >= offset && page.items.size() < static_cast<std::size_t>(page.page_size))
                 page.items.push_back(row);
+            ++page.total;
         }
         co_return page;
     }
@@ -138,7 +138,7 @@ public:
         std::shared_ptr<webhook_dispatcher> dispatcher)
         : store_{std::move(store)}, dispatcher_{std::move(dispatcher)} {}
 
-    auto list(std::string_view tenant, const cnetboot::framework::web::resource_query& query)
+    auto list(std::string_view tenant, const cnetboot::framework::pagination::resource_query& query)
     {
         return store_->list(tenant, query);
     }

@@ -453,7 +453,7 @@ class in_memory_flag_store
 {
 public:
     using resource_spec = demo_flag_spec;
-    auto list(std::string_view tenant_id, const web::resource_query& q)
+    auto list(std::string_view tenant_id, const cnetboot::framework::pagination::resource_query& q)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<demo_flag_record>, error_code>>
     {
@@ -512,38 +512,38 @@ void check_composable_resource_engine(checklist& expect)
     web::api_router api{routes, openapi, capsules};
 
     cnetmod::http::router offline;
-    web::service_api<in_memory_flag_store>{{offline}, {}, true}.crud();
+    web::service_api<in_memory_flag_store>::offline(offline).crud();
     cnetmod::http::router live;
     web::service_api{web::api_router{live, {}, capsules}, store}.crud();
     expect.check(!live.endpoints().empty() && offline.endpoints().size() == live.endpoints().size() &&
         web::wire::export_proto(offline) == web::wire::export_proto(live),
         "service_api infers the policy and exports identical live and offline contracts");
 
-    web::resource<demo_flag_spec>(api, store)
-        .override_list(
-            [](const saas::tenant_scope&, cnetmod::http::request_context&)
-                -> cnetmod::task<web::api_result>
-            {
-                co_return cnetmod::json::object({{"items", cnetmod::json::array()}, {"total", 0}});
-            })
-        .member_action<demo_approve_req>(
-            "POST", "/:id/approve", "approve",
-            [](const saas::tenant_scope&, const demo_flag_record& entity,
-               const demo_approve_req&)
-                -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
-            {
-                co_return demo_approve_resp{.id = entity.id, .approved = true};
-            },
-            "Approve feature flag rollout")
-        .collection_action(
-            "GET", "/stats", "read",
-            [](const saas::tenant_scope&, cnetmod::http::request_context&)
-                -> cnetmod::task<web::typed_api_result<demo_stats_resp>>
-            {
-                co_return demo_stats_resp{.total_flags = 5, .enabled_flags = 3};
-            },
-            "Aggregate feature flag statistics")
-        .mount();
+    web::service_api{api, store}.crud<demo_flag_spec>([](auto& resource) {
+        resource.override_list(
+                [](const saas::tenant_scope&, cnetmod::http::request_context&)
+                    -> cnetmod::task<web::api_result>
+                {
+                    co_return cnetmod::json::object({{"items", cnetmod::json::array()}, {"total", 0}});
+                })
+            .template member_action<demo_approve_req>(
+                "POST", "/:id/approve", "approve",
+                [](const saas::tenant_scope&, const demo_flag_record& entity,
+                   const demo_approve_req&)
+                    -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
+                {
+                    co_return demo_approve_resp{.id = entity.id, .approved = true};
+                },
+                "Approve feature flag rollout")
+            .collection_action(
+                "GET", "/stats", "read",
+                [](const saas::tenant_scope&, cnetmod::http::request_context&)
+                    -> cnetmod::task<web::typed_api_result<demo_stats_resp>>
+                {
+                    co_return demo_stats_resp{.total_flags = 5, .enabled_flags = 3};
+                },
+                "Aggregate feature flag statistics");
+    });
 
     auto has_perm = [&](cnetmod::http::http_method method, std::string_view pattern,
                         std::string_view expected_perm) -> bool
@@ -681,18 +681,18 @@ void check_in_process_e2e_pipeline(checklist& expect)
             co_return cnetmod::json::object({{"email", req.email}, {"seats", req.seats}});
         });
 
-    web::resource<demo_flag_spec>(api, store)
-        .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
-        .strict_pagination(true)
-        .member_action<demo_approve_req>(
-            "POST", "/:id/approve", "approve",
-            [](const saas::tenant_scope&, const demo_flag_record& entity,
-               const demo_approve_req&)
-                -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
-            {
-                co_return demo_approve_resp{.id = entity.id, .approved = true};
-            })
-        .mount();
+    web::service_api{api, store}.crud<demo_flag_spec>([](auto& resource) {
+        resource.page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
+            .strict_pagination(true)
+            .template member_action<demo_approve_req>(
+                "POST", "/:id/approve", "approve",
+                [](const saas::tenant_scope&, const demo_flag_record& entity,
+                   const demo_approve_req&)
+                    -> cnetmod::task<web::typed_api_result<demo_approve_resp>>
+                {
+                    co_return demo_approve_resp{.id = entity.id, .approved = true};
+                });
+    });
 
     cnetboot::framework::tenant::tenant_options tenant_opts{
         .enabled = true,
@@ -952,7 +952,7 @@ class in_memory_order_store
 public:
     void seed(test_models::pyramid_order_record row) { rows_[row.id] = std::move(row); }
 
-    auto list(std::string_view, const web::resource_query& q)
+    auto list(std::string_view, const cnetboot::framework::pagination::resource_query& q)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<test_models::pyramid_order_record>,
             error_code>>
@@ -1091,7 +1091,7 @@ void check_dual_axis_pyramid_rls(checklist& expect)
     order_store->seed({.id = 1, .tenant_id = 2, .dept_id = 11, .owner_id = 501, .status = "open"});
 
     web::api_router api{routes, {}, capsules};
-    web::resource<pyramid_order_spec>(api, order_store).mount();
+    web::service_api{api, order_store}.crud<pyramid_order_spec>();
 
     const auto other_scope = dir.resolve({
         .user_id = 900, .tenant_id = 99, .data_scope = saas::hierarchy_data_scope::all});

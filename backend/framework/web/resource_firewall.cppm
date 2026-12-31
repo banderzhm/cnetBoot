@@ -66,17 +66,10 @@ enum class crud_op : std::uint8_t
     return static_cast<std::uint8_t>(mask & flag) != 0;
 }
 
-/// Sanitized pagination + whitelisted filter parameters passed to a resource_store.
-struct resource_query
-{
-    cnetboot::framework::pagination::page_request page{};
-    std::map<std::string, std::string, std::less<>> filters{};
-};
-
 /// Storage backend concept decoupling resource_engine from ORM vs. XML Mapper vs. hybrid stores.
 template <typename Store, typename Entity, typename IdT>
 concept resource_store = requires(Store& s, std::string_view tenant_id,
-    const resource_query& query, const IdT& id, Entity entity, bool is_create)
+    const cnetboot::framework::pagination::resource_query& query, const IdT& id, Entity entity, bool is_create)
 {
     { s.list(tenant_id, query) } -> std::same_as<cnetmod::task<
         std::expected<cnetboot::framework::pagination::page_result<Entity>,

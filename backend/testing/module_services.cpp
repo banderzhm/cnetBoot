@@ -35,7 +35,7 @@ struct service
 struct module_under_test : boot::service_module<module_under_test, service, repository>
 {
     static constexpr std::string_view module_name{"values"};
-    static void bind(boot::service_routes<service>& routes)
+    static void bind(web::service_api<service>& routes)
     {
         routes.get({.path="/value", .operation_id="ReadValue", .tag="values"}, &service::read);
         routes.post({.path="/value", .operation_id="CreateValue", .tag="values"}, &service::write);

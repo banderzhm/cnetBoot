@@ -28,6 +28,13 @@ struct page_request
     }
 };
 
+/// Sanitized pagination + whitelisted filter parameters passed to a resource_store.
+struct resource_query
+{
+    page_request page{};
+    std::map<std::string, std::string, std::less<>> filters{};
+};
+
 template <typename T> struct page_result
 {
     std::vector<T> items;

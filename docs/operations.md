@@ -76,7 +76,7 @@ policy selection, or pass the policy explicitly. The policy supplies the entity,
 tenant key, field allowlists, base path, tag and permission prefix.
 
 ```cpp
-static void bind(boot::service_routes<FlagService>& routes)
+static void bind(web::service_api<FlagService>& routes)
 {
     routes.crud().post({.path = "/flags/import", .operation_id = "ImportFlags",
                         .tag = "flags"}, &FlagService::import_flags);
@@ -95,7 +95,7 @@ routes.crud<flag_spec>([](auto& resource) {
          .permission = "flags:create"}, &FlagService::register_flag);
 ```
 
-The original `web::resource<Spec>(api, store).mount()` uses the same implementation.
+For standalone registration use `web::service_api{api, store}.crud<Spec>();`.
 Use a distinct `Spec::resource_name` when several resources share one service tag.
 HTTP and gRPC share tenant resolution, permissions, field selection and pagination.
 Protobuf mutations use optional fields so omitted values survive PATCH. Collection fields
@@ -104,8 +104,8 @@ use JSON or gRPC JSON. Binary page replies carry projected rows plus total, page
 
 Custom actions derive their operation name from the path suffix independently of permission.
 For overrides use `web::route_parameter(req, "id")` and `web::route_query(req)`. Create and
-update overrides may take a third argument of type `const cnetmod::json::document&` for
-the decoded body. Legacy two-argument handlers still receive the original request context.
+update overrides take a third argument of type `const cnetmod::json::document&` for
+the decoded body. Use `framework::pagination::resource_query` in the store so it has no HTTP dependency.
 Overrides own their business checks and output projection. Their dynamic document replies
 use the standard JsonValue envelope on binary RPC. The tenant Webhook controller demonstrates
 a typed create route alongside generated list, read, update and delete routes.

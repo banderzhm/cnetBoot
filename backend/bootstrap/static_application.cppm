@@ -31,11 +31,6 @@ auto module_types(type_list<Types...>) -> std::vector<std::type_index>
     return {std::type_index{typeid(Types)}...};
 }
 
-using cnetboot::framework::web::service_api;
-
-template<class Service>
-using service_routes = service_api<Service>;
-
 template<class Derived, class Service, class... Dependencies>
 class service_module : public cnetboot_module
 {
@@ -68,7 +63,7 @@ public:
     {
         auto instance = ctx.components.shared<Service>();
         if (!instance) return std::unexpected{std::format("Missing service in {}", name())};
-        service_routes<Service> routes{{ctx.routes,
+        cnetboot::framework::web::service_api<Service> routes{{ctx.routes,
             ctx.components.shared<cnetboot::framework::web::openapi_builder>(),
             ctx.components.shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(instance)};
         Derived::bind(routes);
@@ -77,7 +72,7 @@ public:
 
     void declare_offline_contract(const offline_contract_context& ctx) const override
     {
-        service_routes<Service> routes{{ctx.routes, ctx.openapi}, {}, true};
+        auto routes = cnetboot::framework::web::service_api<Service>::offline(ctx.routes, ctx.openapi);
         Derived::bind(routes);
     }
 };
