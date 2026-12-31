@@ -11,12 +11,12 @@ namespace cnetboot::tenant {
 void bind_job(cnetboot::framework::web::service_api<job_service> api)
 {
     api.get<&job_service::status>({
-            .path = "/api/v1/saas/jobs/:id",
-            .summary = "Query tenant async job status and progress",
-            .operation_id = "getTenantAsyncJob",
-            .tag = "saas",
-            .permission = "saas:job:read",
-        });
+        .path = "/api/v1/saas/jobs/:id",
+        .summary = "Query tenant async job status and progress",
+        .operation_id = "getTenantAsyncJob",
+        .tag = "saas",
+        .permission = "saas:job:read",
+    });
 }
 
 } // namespace cnetboot::tenant

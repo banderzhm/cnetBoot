@@ -25,7 +25,10 @@ struct repeat_submit_policy
     std::int64_t window_seconds{5};
 };
 
-struct idempotency_actor { std::int64_t id; };
+struct idempotency_actor
+{
+    std::int64_t id;
+};
 
 struct deferred_idempotency
 {
@@ -68,15 +71,14 @@ class idempotency_store
 public:
     virtual ~idempotency_store() = default;
 
-    [[nodiscard]] virtual auto claim(
-        std::string_view key, std::chrono::seconds in_progress_ttl)
+    [[nodiscard]] virtual auto claim(std::string_view key, std::chrono::seconds in_progress_ttl)
         -> cnetmod::task<std::expected<idempotency_claim_result, std::string>> = 0;
 
     [[nodiscard]] virtual auto complete(
         std::string_view key,
-        std::string_view owner, const cached_idempotent_response& response,
-        std::chrono::seconds completed_ttl)
-        -> cnetmod::task<std::expected<void, std::string>> = 0;
+        std::string_view owner,
+        const cached_idempotent_response& response,
+        std::chrono::seconds completed_ttl) -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
         -> cnetmod::task<bool> = 0;
@@ -88,15 +90,14 @@ public:
 class in_memory_idempotency_store final : public idempotency_store
 {
 public:
-    [[nodiscard]] auto claim(
-        std::string_view key, std::chrono::seconds in_progress_ttl)
+    [[nodiscard]] auto claim(std::string_view key, std::chrono::seconds in_progress_ttl)
         -> cnetmod::task<std::expected<idempotency_claim_result, std::string>> override;
 
     [[nodiscard]] auto complete(
         std::string_view key,
-        std::string_view owner, const cached_idempotent_response& response,
-        std::chrono::seconds completed_ttl)
-        -> cnetmod::task<std::expected<void, std::string>> override;
+        std::string_view owner,
+        const cached_idempotent_response& response,
+        std::chrono::seconds completed_ttl) -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
         -> cnetmod::task<bool> override;

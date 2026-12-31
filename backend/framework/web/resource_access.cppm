@@ -9,13 +9,14 @@ import cnetboot.framework.web.resource_firewall;
 
 export namespace cnetboot::framework::web::detail {
 
-template<class Spec>
+template <class Spec>
 class resource_access
 {
     using entity_type = typename Spec::entity;
     using error_code = cnetboot::framework::error::error_code;
 
-    [[nodiscard]] static auto extract_row_tenant_id(const entity_type& row,
+    [[nodiscard]] static auto extract_row_tenant_id(
+        const entity_type& row,
         const cnetboot::framework::saas::hierarchy_scope& hscope) noexcept -> std::int64_t
     {
         using TenantT = std::remove_cvref_t<detail::member_value_t<Spec::tenant_field>>;
@@ -25,8 +26,7 @@ class resource_access
             return (row.*Spec::tenant_field == hscope.tenant_key()) ? hscope.tenant_id() : -1;
     }
 
-    [[nodiscard]] static auto extract_row_dept_id(const entity_type& row) noexcept
-        -> std::int64_t
+    [[nodiscard]] static auto extract_row_dept_id(const entity_type& row) noexcept -> std::int64_t
     {
         if constexpr (requires { Spec::dept_field; })
             return static_cast<std::int64_t>(row.*Spec::dept_field);
@@ -34,8 +34,7 @@ class resource_access
             return 0;
     }
 
-    [[nodiscard]] static auto extract_row_owner_id(const entity_type& row) noexcept
-        -> std::int64_t
+    [[nodiscard]] static auto extract_row_owner_id(const entity_type& row) noexcept -> std::int64_t
     {
         if constexpr (requires { Spec::owner_field; })
             return static_cast<std::int64_t>(row.*Spec::owner_field);
@@ -49,8 +48,8 @@ public:
     /// - readable but non-writable row -> 403 auth_forbidden (e.g. HQ auditor writing subsidiary)
     [[nodiscard]] static auto check_hierarchy_access(
         const cnetmod::http::request_context& req,
-        const entity_type& row, bool require_write) noexcept
-        -> std::optional<cnetboot::framework::error::error_code>
+        const entity_type& row,
+        bool require_write) noexcept -> std::optional<cnetboot::framework::error::error_code>
     {
         const auto* hscope = req.scope().find<cnetboot::framework::saas::hierarchy_scope>();
         if (hscope == nullptr)
@@ -65,7 +64,8 @@ public:
         return std::nullopt;
     }
 
-    static void stamp_hierarchy_fields(entity_type& entity,
+    static void stamp_hierarchy_fields(
+        entity_type& entity,
         const cnetmod::http::request_context& req,
         const cnetboot::framework::saas::tenant_scope& scope)
     {

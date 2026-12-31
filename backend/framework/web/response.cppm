@@ -7,17 +7,17 @@ import cnetmod.protocol.http;
 
 export namespace cnetboot::framework::web {
 
+void respond_document(
+    cnetmod::http::request_context& context,
+    const cnetmod::json::document& body,
+    int status = cnetmod::http::status::ok);
 
-void respond_document(cnetmod::http::request_context& context,
-    const cnetmod::json::document& body, int status = cnetmod::http::status::ok);
-
-
-void respond_serialization_failure(cnetmod::http::request_context& context,
-    std::string_view reason);
-
+void respond_serialization_failure(cnetmod::http::request_context& context, std::string_view reason);
 
 template <class T>
-void respond_json(cnetmod::http::request_context& context, const T& body,
+void respond_json(
+    cnetmod::http::request_context& context,
+    const T& body,
     int status = cnetmod::http::status::ok)
 {
     const auto encoded = cnetmod::json::write(body);

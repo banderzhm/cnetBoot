@@ -26,8 +26,7 @@ public:
         -> cnetmod::task<std::expected<audit_page_response, framework::error::error_code>>;
 
 private:
-    auto load_menus()
-        -> cnetmod::task<std::expected<std::vector<sys_menu>, framework::error::error_code>>;
+    auto load_menus() -> cnetmod::task<std::expected<std::vector<sys_menu>, framework::error::error_code>>;
 
     cnetmod::application::managed_repository<sys_menu> menus_;
     cnetmod::application::managed_repository<cnetboot::framework::audit_log_record> audit_logs_;

@@ -16,11 +16,9 @@ namespace {
 
 [[nodiscard]] auto private_address(std::string_view ip) -> bool
 {
-    constexpr std::array non_geolocatable{
-        std::string_view{"::1"}, std::string_view{"0.0.0.0"}};
-    if (ip.empty() || std::ranges::contains(non_geolocatable, ip) ||
-        ip.starts_with("127.") || ip.starts_with("10.") ||
-        ip.starts_with("192.168.") || ip.starts_with("169.254.") ||
+    constexpr std::array non_geolocatable{std::string_view{"::1"}, std::string_view{"0.0.0.0"}};
+    if (ip.empty() || std::ranges::contains(non_geolocatable, ip) || ip.starts_with("127.") ||
+        ip.starts_with("10.") || ip.starts_with("192.168.") || ip.starts_with("169.254.") ||
         ip.starts_with("fc") || ip.starts_with("fd") || ip.starts_with("fe80:"))
         return true;
     if (!ip.starts_with("172."))
@@ -30,12 +28,10 @@ namespace {
         return false;
     int second{};
     const auto parsed = std::from_chars(ip.data() + 4, ip.data() + second_end, second);
-    return parsed.ec == std::errc{} && parsed.ptr == ip.data() + second_end &&
-        second >= 16 && second <= 31;
+    return parsed.ec == std::errc{} && parsed.ptr == ip.data() + second_end && second >= 16 && second <= 31;
 }
 
-[[nodiscard]] auto text(const cnetmod::json::document& source, std::string_view name)
-    -> std::string
+[[nodiscard]] auto text(const cnetmod::json::document& source, std::string_view name) -> std::string
 {
     const auto key = std::string{name};
     if (!source.is_object() || !source.contains(key) || source.at(key).is_null())
@@ -106,9 +102,8 @@ auto resolve_ip_geolocation(
     if (!response || response->status_code() < 200 || response->status_code() >= 300)
     {
         result.status = "unavailable";
-        result.message = response
-            ? std::format("HTTP {}", response->status_code())
-            : response.error().message();
+        result.message = response ? std::format("HTTP {}", response->status_code())
+                                  : response.error().message();
         co_return result;
     }
     auto parsed = cnetmod::json::parse_document(response->body());

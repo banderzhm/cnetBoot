@@ -35,7 +35,8 @@ void bind_billing(web::service_api<billing_service> billing)
     bind_checkout(billing);
     bind_refund(billing);
     bind_invoice(billing);
-    api.raw_post<void, dto::webhook_ack_response>({
+    api.raw_post<void, dto::webhook_ack_response>(
+        {
             .path = "/api/v1/billing/webhooks/:rail",
             .summary = "Receive signed provider webhook (alipay, wechat_pay, stripe)",
             .operation_id = "ingestPaymentWebhook",
@@ -43,9 +44,7 @@ void bind_billing(web::service_api<billing_service> billing)
             .is_anonymous = true,
             .external_callback = true,
         },
-        [service = billing.instance()](
-            cnetmod::http::request_context& req) -> cnetmod::task<void>
-        {
+        [service = billing.instance()](cnetmod::http::request_context& req) -> cnetmod::task<void> {
             header_table headers;
             for (const auto key : webhook_headers::accepted)
             {
@@ -55,8 +54,14 @@ void bind_billing(web::service_api<billing_service> billing)
 
             const auto body = co_await req.read_full_body();
             const auto settled = co_await service->webhook(
-                web::route_parameter(req, "rail"), headers, body);
-            if (!settled) { web::respond_error(req, settled.error()); co_return; }
+                web::route_parameter(req, "rail"),
+                headers,
+                body);
+            if (!settled)
+            {
+                web::respond_error(req, settled.error());
+                co_return;
+            }
 
             web::respond_json(req, *settled);
         });

@@ -32,20 +32,25 @@ auto billing_mapper::attach_receipt(cnetmod::application::mysql_service& mysql, 
     -> cnetmod::task<std::expected<void, std::string>>
 {
     auto conn = co_await mysql.acquire();
-    if (!conn) co_return std::unexpected{conn.error().message()};
+    if (!conn)
+        co_return std::unexpected{conn.error().message()};
     cnetmod::orm::param_context link_provider_args;
     link_provider_args.set("externalRefundId", ref.external_refund_id);
     link_provider_args.set("refundId", ref.refund_id);
     link_provider_args.set("tenantId", ref.tenant_id);
     auto saved = co_await refund_sql().execute(
-        conn->get(), "RefundMapper.linkProvider", std::move(link_provider_args));
-    if (!saved.ok()) co_return std::unexpected{saved.error_msg};
+        conn->get(),
+        "RefundMapper.linkProvider",
+        std::move(link_provider_args));
+    if (!saved.ok())
+        co_return std::unexpected{saved.error_msg};
     co_return {};
 }
 
-auto billing_mapper::reserve_refund(cnetmod::application::mysql_service& mysql,
-    const refund_record& ref, const invoice_record& inv)
-    -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
+auto billing_mapper::reserve_refund(
+    cnetmod::application::mysql_service& mysql,
+    const refund_record& ref,
+    const invoice_record& inv) -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
 {
     namespace tx = cnetboot::framework::transaction;
     using cnetboot::framework::error::error_code;
@@ -54,10 +59,10 @@ auto billing_mapper::reserve_refund(cnetmod::application::mysql_service& mysql,
     tx::transaction_report report;
     bool conflict = false;
     auto saved = co_await uow.execute<void>(
-        [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
-        {
+        [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>> {
             auto* conn = backend.connection();
-            if (!conn) co_return std::unexpected{std::string{"missing refund connection"}};
+            if (!conn)
+                co_return std::unexpected{std::string{"missing refund connection"}};
             // Serialize refunds per invoice. A stale node must refresh before
             // it may settle another partial refund using its local snapshot.
             cnetmod::orm::param_context reserve_args;
@@ -67,8 +72,11 @@ auto billing_mapper::reserve_refund(cnetmod::application::mysql_service& mysql,
             reserve_args.set("refundedMinor", inv.refunded_minor);
             reserve_args.set("capturedMinor", inv.captured_minor);
             auto held = co_await refund_sql().execute(
-                *conn, "RefundMapper.reserve", std::move(reserve_args));
-            if (!held.ok()) co_return std::unexpected{held.error_msg};
+                *conn,
+                "RefundMapper.reserve",
+                std::move(reserve_args));
+            if (!held.ok())
+                co_return std::unexpected{held.error_msg};
             if (held.affected_rows != 1)
             {
                 conflict = true;
@@ -77,17 +85,22 @@ auto billing_mapper::reserve_refund(cnetmod::application::mysql_service& mysql,
             const auto now = now_ms();
             {
                 const auto r = co_await refund_sql().execute(
-                    *conn, "RefundMapper.insertRefund", transaction_parameters(ref, now));
+                    *conn,
+                    "RefundMapper.insertRefund",
+                    transaction_parameters(ref, now));
                 conflict = r.error_code == 1062;
                 if (!r.ok())
                     co_return std::unexpected{r.error_msg};
             }
             co_return {};
-        }, &report);
+        },
+        &report);
     if (report.state == tx::transaction_state::commit_unknown)
         co_return std::unexpected{error_code::system_commit_unknown};
-    if (conflict) co_return std::unexpected{error_code::request_idempotency_conflict};
-    if (!saved) co_return std::unexpected{error_code::upstream_unavailable};
+    if (conflict)
+        co_return std::unexpected{error_code::request_idempotency_conflict};
+    if (!saved)
+        co_return std::unexpected{error_code::upstream_unavailable};
     co_return {};
 }
 

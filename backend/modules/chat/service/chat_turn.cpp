@@ -18,7 +18,9 @@ namespace {
 using error_code = cnetboot::framework::error::error_code;
 } // namespace
 
-auto chat_service::prepare_turn(std::uint64_t session_id, const validated_message& message,
+auto chat_service::prepare_turn(
+    std::uint64_t session_id,
+    const validated_message& message,
     const cnetboot::framework::audit_actor& actor,
     std::optional<cnetboot::chat::chat_session> preloaded_session)
     -> cnetmod::task<std::expected<turn_plan, error_code>>
@@ -63,14 +65,21 @@ auto chat_service::prepare_turn(std::uint64_t session_id, const validated_messag
         co_return std::unexpected{appended.error()};
     plan.user_message = *appended;
     if (audit_ != nullptr)
-        (void)co_await audit_->record(actor, cnetboot::framework::audit_action_create,
-            "chat_message", 200, std::to_string(session_id));
+        (void)co_await audit_->record(
+            actor,
+            cnetboot::framework::audit_action_create,
+            "chat_message",
+            200,
+            std::to_string(session_id));
     co_return plan;
 }
 
-auto chat_service::finish_turn(const turn_plan& plan, std::string content,
-    std::string reasoning_content, int tokens_in, int tokens_out)
-    -> cnetmod::task<std::expected<chat_turn, error_code>>
+auto chat_service::finish_turn(
+    const turn_plan& plan,
+    std::string content,
+    std::string reasoning_content,
+    int tokens_in,
+    int tokens_out) -> cnetmod::task<std::expected<chat_turn, error_code>>
 {
     cnetboot::chat::chat_message assistant;
     assistant.session_id = plan.session.id;
@@ -91,9 +100,10 @@ auto chat_service::finish_turn(const turn_plan& plan, std::string content,
     co_return turn;
 }
 
-auto chat_service::send_message(std::uint64_t session_id, const validated_message& request,
-    const cnetboot::framework::audit_actor& actor)
-    -> cnetmod::task<std::expected<chat_turn, error_code>>
+auto chat_service::send_message(
+    std::uint64_t session_id,
+    const validated_message& request,
+    const cnetboot::framework::audit_actor& actor) -> cnetmod::task<std::expected<chat_turn, error_code>>
 {
     auto plan = co_await prepare_turn(session_id, request, actor);
     if (!plan)
@@ -103,17 +113,26 @@ auto chat_service::send_message(std::uint64_t session_id, const validated_messag
     if (!completion)
     {
 
-        logger::warn{"chat completion failed: session={} error={}", session_id,
-            static_cast<int>(completion.error())};
+        logger::warn{
+            "chat completion failed: session={} error={}",
+            session_id,
+            static_cast<int>(completion.error())
+        };
         co_return std::unexpected{completion.error()};
     }
-    co_return co_await finish_turn(*plan, completion->content, completion->reasoning_content,
-        completion->tokens_in, completion->tokens_out);
+    co_return co_await finish_turn(
+        *plan,
+        completion->content,
+        completion->reasoning_content,
+        completion->tokens_in,
+        completion->tokens_out);
 }
 
-auto chat_service::stream_message(std::uint64_t session_id, const validated_message& request,
-    const cnetboot::framework::audit_actor& actor, const chat_delta_sink& sink)
-    -> cnetmod::task<std::expected<chat_turn, error_code>>
+auto chat_service::stream_message(
+    std::uint64_t session_id,
+    const validated_message& request,
+    const cnetboot::framework::audit_actor& actor,
+    const chat_delta_sink& sink) -> cnetmod::task<std::expected<chat_turn, error_code>>
 {
     auto plan = co_await prepare_turn(session_id, request, actor);
     if (!plan)
@@ -122,15 +141,24 @@ auto chat_service::stream_message(std::uint64_t session_id, const validated_mess
     const auto completion = co_await llm_->stream(plan->request, sink);
     if (!completion)
     {
-        logger::warn{"chat stream failed: session={} error={}", session_id,
-            static_cast<int>(completion.error())};
+        logger::warn{
+            "chat stream failed: session={} error={}",
+            session_id,
+            static_cast<int>(completion.error())
+        };
         co_return std::unexpected{completion.error()};
     }
-    co_return co_await finish_turn(*plan, completion->content, completion->reasoning_content,
-        completion->tokens_in, completion->tokens_out);
+    co_return co_await finish_turn(
+        *plan,
+        completion->content,
+        completion->reasoning_content,
+        completion->tokens_in,
+        completion->tokens_out);
 }
 
-auto chat_service::stream_events(std::uint64_t session_id, validated_message request,
+auto chat_service::stream_events(
+    std::uint64_t session_id,
+    validated_message request,
     cnetboot::framework::audit_actor actor,
     std::optional<cnetboot::chat::chat_session> preloaded_session)
     -> cnetmod::async_generator<chat_stream_event>
@@ -155,8 +183,12 @@ auto chat_service::stream_events(std::uint64_t session_id, validated_message req
         }
         else if (auto* done = std::get_if<cnetboot::ai::llm_completion>(&*event))
         {
-            auto turn = co_await finish_turn(*plan, std::move(done->content),
-                std::move(done->reasoning_content), done->tokens_in, done->tokens_out);
+            auto turn = co_await finish_turn(
+                *plan,
+                std::move(done->content),
+                std::move(done->reasoning_content),
+                done->tokens_in,
+                done->tokens_out);
             if (turn)
                 co_yield std::move(*turn);
             else
@@ -165,8 +197,11 @@ auto chat_service::stream_events(std::uint64_t session_id, validated_message req
         }
         else if (const auto* err = std::get_if<cnetboot::ai::stream_error>(&*event))
         {
-            logger::warn{"chat stream failed: session={} error={}", session_id,
-                static_cast<int>(err->code)};
+            logger::warn{
+                "chat stream failed: session={} error={}",
+                session_id,
+                static_cast<int>(err->code)
+            };
             co_yield *err;
             co_return;
         }

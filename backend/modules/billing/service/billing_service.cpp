@@ -17,16 +17,21 @@ namespace cnetboot::billing {
 billing_service::billing_service(std::shared_ptr<billing_engine> engine)
     : engine_{std::move(engine)}
 {
-    if (!engine_) throw std::invalid_argument{"Billing engine required"};
+    if (!engine_)
+        throw std::invalid_argument{"Billing engine required"};
 }
 
-auto billing_service::checkout(const framework::saas::tenant_scope& scope, const dto::checkout_request& body)
-    -> result<dto::checkout_response>
+auto billing_service::checkout(
+    const framework::saas::tenant_scope& scope,
+    const dto::checkout_request& body) -> result<dto::checkout_response>
 {
     if (!body.planId || !body.rail || !body.idempotencyKey)
         co_return std::unexpected{error::request_invalid_argument};
     const auto checkout = co_await engine_->create_subscription_checkout(
-        scope, *body.planId, *body.rail, *body.idempotencyKey,
+        scope,
+        *body.planId,
+        *body.rail,
+        *body.idempotencyKey,
         body.returnUrl.value_or(""));
     if (!checkout)
         co_return std::unexpected{checkout.error()};
@@ -47,7 +52,9 @@ auto billing_service::refund(const framework::saas::tenant_scope& scope, const d
     if (!body.invoiceId || !body.amountMinor || !body.idempotencyKey)
         co_return std::unexpected{error::request_invalid_argument};
     const auto refund = co_await engine_->request_refund(
-        scope, *body.invoiceId, *body.amountMinor,
+        scope,
+        *body.invoiceId,
+        *body.amountMinor,
         body.reason.value_or("customer_requested"),
         clawback_policy::immediate_downgrade,
         *body.idempotencyKey);
@@ -87,7 +94,8 @@ auto billing_service::webhook(std::string_view rail, const header_table& headers
     -> result<dto::webhook_ack_response>
 {
     const auto settled = co_await engine_->ingest_webhook(rail, headers, body);
-    if (!settled) co_return std::unexpected{settled.error()};
+    if (!settled)
+        co_return std::unexpected{settled.error()};
     co_return dto::webhook_ack_response{.accepted = true, .deduplicated = settled->deduplicated};
 }
 

@@ -41,8 +41,7 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
     // Phase 2: Durable transactional write FIRST (DB is authoritative; zero swallowed errors).
     bool db_deduplicated = false;
     auto durable = std::make_shared<tx::transaction_report>();
-    auto run_durable_writes = [&]() -> cnetmod::task<std::expected<void, std::string>>
-    {
+    auto run_durable_writes = [&]() -> cnetmod::task<std::expected<void, std::string>> {
         if (sink_.commit_atomic)
         {
             settlement_commit_bundle bundle{
@@ -55,7 +54,8 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
                 .capsule = plan.capsule,
                 .outcome = durable,
             };
-            if (plan.event) bundle.outbox = make_outbox();
+            if (plan.event)
+                bundle.outbox = make_outbox();
             const auto atomic_res = co_await sink_.commit_atomic(bundle);
             if (!atomic_res)
                 co_return std::unexpected{atomic_res.error()};
@@ -117,8 +117,7 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
         co_return {};
     };
 
-    auto commit_in_memory = [&]() -> cnetmod::task<void>
-    {
+    auto commit_in_memory = [&]() -> cnetmod::task<void> {
         {
             co_await state_.lock();
             cache_write access{*this};
@@ -133,8 +132,12 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
                 refunds_.insert_or_assign(plan.refund->refund_id, *plan.refund);
             if (plan.journal)
             {
-                (void)ledger_.post(plan.journal->tenant_id, plan.journal->debit_account,
-                    plan.journal->credit_account, plan.journal->amount, plan.journal->reference);
+                (void)ledger_.post(
+                    plan.journal->tenant_id,
+                    plan.journal->debit_account,
+                    plan.journal->credit_account,
+                    plan.journal->amount,
+                    plan.journal->reference);
             }
         }
         if (plan.capsule && capsules_ != nullptr)
@@ -145,8 +148,7 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
             gas_clawback_(plan.tenant_id, plan.gas_clawback);
     };
 
-    auto publish_event = [&]() -> cnetmod::task<void>
-    {
+    auto publish_event = [&]() -> cnetmod::task<void> {
         if (plan.event && events_ != nullptr && capsules_ != nullptr)
         {
             plan.event->outbox_committed = sink_.commit_atomic || sink_.append_outbox;
@@ -160,21 +162,20 @@ auto billing_engine::commit_transition(const payment_fact& fact, planned_transit
         tx::unit_of_work uow{*sink_.transaction};
         tx::transaction_report outer;
         const auto tx_res = co_await uow.execute<void>(
-            [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<void, std::string>>
-            {
+            [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<void, std::string>> {
                 const auto wrote = co_await run_durable_writes();
                 if (!wrote)
                     co_return std::unexpected{wrote.error()};
                 if (!db_deduplicated)
                 {
-                    scope.after_commit([&]() -> cnetmod::task<void>
-                    {
+                    scope.after_commit([&]() -> cnetmod::task<void> {
                         co_await commit_in_memory();
                         co_await publish_event();
                     });
                 }
                 co_return {};
-            }, &outer);
+            },
+            &outer);
         if (outer.state == tx::transaction_state::commit_unknown ||
             durable->state == tx::transaction_state::commit_unknown)
             co_return std::unexpected{error_code::system_commit_unknown};

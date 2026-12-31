@@ -20,15 +20,15 @@ class mysql_transaction_backend final : public transaction_backend
 public:
     explicit mysql_transaction_backend(cnetmod::application::mysql_service& mysql) noexcept;
 
-    [[nodiscard]] auto begin()
-        -> cnetmod::task<std::expected<void, std::string>> override;
+    [[nodiscard]] auto begin() -> cnetmod::task<std::expected<void, std::string>> override;
 
-    [[nodiscard]] auto commit()
-        -> cnetmod::task<std::expected<void, std::string>> override;
+    [[nodiscard]] auto commit() -> cnetmod::task<std::expected<void, std::string>> override;
 
-    [[nodiscard]] auto ambiguous_commit() const noexcept -> bool override { return ambiguous_; }
-    [[nodiscard]] auto rollback()
-        -> cnetmod::task<void> override;
+    [[nodiscard]] auto ambiguous_commit() const noexcept -> bool override
+    {
+        return ambiguous_;
+    }
+    [[nodiscard]] auto rollback() -> cnetmod::task<void> override;
 
     /// Returns the pinned MySQL client for executing statements inside the active transaction.
     [[nodiscard]] auto connection() noexcept -> cnetmod::mysql::client*;

@@ -19,16 +19,17 @@ export namespace cnetboot::framework {
     return out;
 }
 
-[[nodiscard]] inline auto from_hex(std::string_view hex)
-    -> std::optional<std::vector<std::uint8_t>>
+[[nodiscard]] inline auto from_hex(std::string_view hex) -> std::optional<std::vector<std::uint8_t>>
 {
     if (hex.size() % 2 != 0)
         return std::nullopt;
-    auto nibble = [](char ch) noexcept -> int
-    {
-        if (ch >= '0' && ch <= '9') return ch - '0';
-        if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-        if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    auto nibble = [](char ch) noexcept -> int {
+        if (ch >= '0' && ch <= '9')
+            return ch - '0';
+        if (ch >= 'a' && ch <= 'f')
+            return ch - 'a' + 10;
+        if (ch >= 'A' && ch <= 'F')
+            return ch - 'A' + 10;
         return -1;
     };
     std::vector<std::uint8_t> out(hex.size() / 2);
@@ -43,8 +44,7 @@ export namespace cnetboot::framework {
     return out;
 }
 
-[[nodiscard]] inline auto constant_time_equal(std::string_view a,
-    std::string_view b) noexcept -> bool
+[[nodiscard]] inline auto constant_time_equal(std::string_view a, std::string_view b) noexcept -> bool
 {
     if (a.size() != b.size())
         return false;

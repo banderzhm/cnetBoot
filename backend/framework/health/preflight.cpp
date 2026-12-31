@@ -12,33 +12,31 @@ constexpr std::size_t min_prod_jwt_secret_bytes = 32;
 
 [[nodiscard]] auto is_placeholder_secret(std::string_view secret) noexcept -> bool
 {
-    return secret.empty() ||
-        secret.contains("${") ||
-        secret == "changeme" ||
-        secret == "secret" ||
+    return secret.empty() || secret.contains("${") || secret == "changeme" || secret == "secret" ||
         secret == "dev-secret";
 }
 
 } // namespace
 
-auto parse_runtime_profile(std::string_view text)
-    -> std::expected<runtime_profile, std::string>
+auto parse_runtime_profile(std::string_view text) -> std::expected<runtime_profile, std::string>
 {
     if (text == "dev_memory" || text == "dev")
         return runtime_profile::dev_memory;
     if (text == "prod_durable" || text == "prod")
         return runtime_profile::prod_durable;
     return std::unexpected{
-        std::format("unknown runtime_profile '{}' (expected 'dev_memory' or 'prod_durable')",
-            text)};
+        std::format("unknown runtime_profile '{}' (expected 'dev_memory' or 'prod_durable')", text)
+    };
 }
 
 auto to_string(runtime_profile profile) noexcept -> std::string_view
 {
     switch (profile)
     {
-    case runtime_profile::dev_memory:   return "dev_memory";
-    case runtime_profile::prod_durable: return "prod_durable";
+        case runtime_profile::dev_memory:
+            return "dev_memory";
+        case runtime_profile::prod_durable:
+            return "prod_durable";
     }
     return "prod_durable";
 }
@@ -68,11 +66,11 @@ auto preflight_report::to_text() const -> std::string
 {
     std::string out = std::format(
         "cnetBoot Preflight Report (profile={}, status={})\n",
-        to_string(profile), ok() ? "PASS" : "FAIL");
+        to_string(profile),
+        ok() ? "PASS" : "FAIL");
     for (const auto& item : items)
     {
-        const std::string_view tag =
-            item.passed ? "PASS" : (item.fatal ? "FAIL" : "WARN");
+        const std::string_view tag = item.passed ? "PASS" : (item.fatal ? "FAIL" : "WARN");
         out += std::format("  [{}] {}: {}\n", tag, item.name, item.detail);
         if (!item.passed && !item.remediation.empty())
             out += std::format("         fix: {}\n", item.remediation);
@@ -85,13 +83,14 @@ auto preflight_report::to_json() const -> cnetmod::json::document
     auto checks = cnetmod::json::array();
     for (const auto& item : items)
     {
-        checks.get_array().push_back(cnetmod::json::object({
-            {"name", item.name},
-            {"passed", item.passed},
-            {"fatal", item.fatal},
-            {"detail", item.detail},
-            {"remediation", item.remediation},
-        }));
+        checks.get_array().push_back(
+            cnetmod::json::object({
+                {"name", item.name},
+                {"passed", item.passed},
+                {"fatal", item.fatal},
+                {"detail", item.detail},
+                {"remediation", item.remediation},
+            }));
     }
     return cnetmod::json::object({
         {"profile", std::string{to_string(profile)}},
@@ -116,9 +115,12 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
                 .name = "route_security_audit",
                 .passed = true,
                 .fatal = true,
-                .detail = std::format("total={} rbac={} anonymous={} auth_only={}",
-                    audit.total_routes, audit.rbac_routes,
-                    audit.anonymous_routes, audit.authenticated_only_routes),
+                .detail = std::format(
+                    "total={} rbac={} anonymous={} auth_only={}",
+                    audit.total_routes,
+                    audit.rbac_routes,
+                    audit.anonymous_routes,
+                    audit.authenticated_only_routes),
             });
         }
         else
@@ -127,8 +129,10 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
                 .name = "route_security_audit",
                 .passed = false,
                 .fatal = true,
-                .detail = std::format("{} duplicate route(s) detected (first: {})",
-                    audit.duplicate_routes.size(), audit.duplicate_routes.front()),
+                .detail = std::format(
+                    "{} duplicate route(s) detected (first: {})",
+                    audit.duplicate_routes.size(),
+                    audit.duplicate_routes.front()),
                 .remediation = "Remove duplicate HTTP method + path registrations across modules.",
             });
         }
@@ -141,13 +145,13 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
         .name = "jwt_secret_strength",
         .passed = jwt_ok,
         .fatal = is_prod,
-        .detail = jwt_ok
-            ? std::format("configured ({} bytes)", input.jwt_secret.size())
-            : std::format("weak or unresolved JWT secret ({} bytes; minimum {} in prod_durable)",
-                input.jwt_secret.size(), min_prod_jwt_secret_bytes),
-        .remediation = jwt_ok
-            ? ""
-            : "Set CNETBOOT_JWT_SECRET to a high-entropy secret of at least 32 bytes.",
+        .detail = jwt_ok ? std::format("configured ({} bytes)", input.jwt_secret.size())
+                         : std::format(
+                               "weak or unresolved JWT secret ({} bytes; minimum {} in prod_durable)",
+                               input.jwt_secret.size(),
+                               min_prod_jwt_secret_bytes),
+        .remediation = jwt_ok ? ""
+                              : "Set CNETBOOT_JWT_SECRET to a high-entropy secret of at least 32 bytes.",
     });
 
     // 3. CORS origin policy check (forbid wildcard '*' in production)
@@ -165,11 +169,9 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
         .name = "cors_origin_policy",
         .passed = cors_ok,
         .fatal = is_prod,
-        .detail = cors_ok
-            ? std::format("{} explicit origin rule(s)", input.cors_allow_origins.size())
-            : (has_wildcard
-                ? "wildcard '*' origin is forbidden under prod_durable"
-                : "cors_allow_origins is empty"),
+        .detail = cors_ok ? std::format("{} explicit origin rule(s)", input.cors_allow_origins.size())
+                          : (has_wildcard ? "wildcard '*' origin is forbidden under prod_durable"
+                                          : "cors_allow_origins is empty"),
         .remediation = cors_ok
             ? ""
             : "Set platform.cors_allow_origins in application.yaml to explicit HTTPS origins.",
@@ -190,16 +192,16 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
     std::string missing_list;
     for (std::size_t i = 0; i < missing_durable.size(); ++i)
     {
-        if (i > 0) missing_list += ", ";
+        if (i > 0)
+            missing_list += ", ";
         missing_list += missing_durable[i];
     }
     report.items.push_back({
         .name = "durable_persistence_contract",
         .passed = durable_ok,
         .fatal = is_prod,
-        .detail = durable_ok
-            ? "durable database, gas and object storage configured"
-            : std::format("persistence not confirmed for: {}", missing_list),
+        .detail = durable_ok ? "durable database, gas and object storage configured"
+                             : std::format("persistence not confirmed for: {}", missing_list),
         .remediation = durable_ok
             ? ""
             : "Configure MySQL, Redis and S3 or an explicitly persistent local volume.",

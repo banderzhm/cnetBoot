@@ -48,8 +48,7 @@ void copy_location(sys_login_history& target, const sys_login_history& source)
     target.lookup_message = source.lookup_message;
 }
 
-void apply_location(sys_login_history& row,
-    const cnetboot::framework::integration::ip_geolocation& value)
+void apply_location(sys_login_history& row, const cnetboot::framework::integration::ip_geolocation& value)
 {
     row.ip_type = value.ip_type;
     row.continent = value.continent;
@@ -85,12 +84,13 @@ login_history_service::login_history_service(
     : lookup_{std::move(lookup)},
       history_{std::move(history)},
       geolocation_endpoint_{std::move(geolocation_endpoint)}
-{
-}
+{}
 
-auto login_history_service::record(std::int64_t user_id, std::string username,
-    std::string ip, std::string user_agent)
-    -> cnetmod::task<std::expected<sys_login_history, error_code>>
+auto login_history_service::record(
+    std::int64_t user_id,
+    std::string username,
+    std::string ip,
+    std::string user_agent) -> cnetmod::task<std::expected<sys_login_history, error_code>>
 {
     sys_login_history row{
         .user_id = user_id,
@@ -125,8 +125,7 @@ auto login_history_service::record(std::int64_t user_id, std::string username,
     if (rows.ok())
     {
         for (std::size_t index = retained_login_count; index < rows.data.size(); ++index)
-            (void)co_await history_->remove_by_id(
-                cnetmod::orm::param_value::from_int(rows.data[index].id));
+            (void)co_await history_->remove_by_id(cnetmod::orm::param_value::from_int(rows.data[index].id));
     }
     co_return row;
 }

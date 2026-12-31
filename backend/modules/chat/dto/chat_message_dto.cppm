@@ -53,8 +53,7 @@ struct chat_turn_response
     std::optional<std::string> reasoning;
 };
 
-[[nodiscard]] auto project(const cnetboot::chat::chat_message& value)
-    -> chat_message_response;
+[[nodiscard]] auto project(const cnetboot::chat::chat_message& value) -> chat_message_response;
 
 [[nodiscard]] auto to_command(const chat_message_request& body)
     -> std::expected<cnetboot::chat::validated_message, std::string>;

@@ -13,8 +13,7 @@ import cnetboot.framework.config.llm_settings;
 
 namespace cnetboot::ai {
 
-auto llm_catalog(const cnetboot::framework::config::llm_directory& directory)
-    -> llm_catalog_snapshot
+auto llm_catalog(const cnetboot::framework::config::llm_directory& directory) -> llm_catalog_snapshot
 {
     return llm_catalog_snapshot{
         .configured = directory.usable(),
@@ -65,12 +64,10 @@ auto llm_catalog_dto(const cnetboot::framework::config::llm_directory& directory
     return resp;
 }
 
-auto llm_catalog_document(
-    const cnetboot::framework::config::llm_directory& directory)
+auto llm_catalog_document(const cnetboot::framework::config::llm_directory& directory)
     -> cnetmod::json::document
 {
-    return cnetmod::json::to_document(llm_catalog_dto(directory))
-        .value_or(cnetmod::json::document{});
+    return cnetmod::json::to_document(llm_catalog_dto(directory)).value_or(cnetmod::json::document{});
 }
 
 } // namespace cnetboot::ai

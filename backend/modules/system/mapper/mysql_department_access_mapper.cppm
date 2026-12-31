@@ -19,7 +19,8 @@ public:
         std::shared_ptr<system_mapper_registry> registry);
     [[nodiscard]] auto assigned_departments(const std::vector<std::int64_t>& role_ids)
         -> cnetmod::task<std::expected<std::vector<std::int64_t>, std::string>> override;
-    [[nodiscard]] auto visible_departments(const std::vector<std::int64_t>& roots,
+    [[nodiscard]] auto visible_departments(
+        const std::vector<std::int64_t>& roots,
         department_selection selection)
         -> cnetmod::task<std::expected<std::vector<std::int64_t>, std::string>> override;
 

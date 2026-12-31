@@ -37,13 +37,13 @@ inline constexpr field_list<MemberPtrs...> fields{};
 /// Bitmask of standard CRUD operations for selective pruning via `.only()` / `.without()`.
 enum class crud_op : std::uint8_t
 {
-    none   = 0,
+    none = 0,
     create = 1u << 0,
-    list   = 1u << 1,
-    read   = 1u << 2,
+    list = 1u << 1,
+    read = 1u << 2,
     update = 1u << 3,
-    del    = 1u << 4,
-    all    = create | list | read | update | del,
+    del = 1u << 4,
+    all = create | list | read | update | del,
 };
 
 [[nodiscard]] constexpr auto operator|(crud_op a, crud_op b) noexcept -> crud_op
@@ -68,17 +68,23 @@ enum class crud_op : std::uint8_t
 
 /// Storage backend concept decoupling resource_engine from ORM vs. XML Mapper vs. hybrid stores.
 template <typename Store, typename Entity, typename IdT>
-concept resource_store = requires(Store& s, std::string_view tenant_id,
-    const cnetboot::framework::pagination::resource_query& query, const IdT& id)
-{
-    { s.list(tenant_id, query) } -> std::same_as<cnetmod::task<
-        std::expected<cnetboot::framework::pagination::page_result<Entity>,
-            cnetboot::framework::error::error_code>>>;
-    { s.find(tenant_id, id) } -> std::same_as<cnetmod::task<
-        std::expected<std::optional<Entity>,
-            cnetboot::framework::error::error_code>>>;
-    { s.remove(tenant_id, id) } -> std::same_as<cnetmod::task<
-        std::expected<bool, cnetboot::framework::error::error_code>>>;
+concept resource_store = requires(
+    Store& s,
+    std::string_view tenant_id,
+    const cnetboot::framework::pagination::resource_query& query,
+    const IdT& id) {
+    {
+        s.list(tenant_id, query)
+    } -> std::same_as<cnetmod::task<std::expected<
+        cnetboot::framework::pagination::page_result<Entity>,
+        cnetboot::framework::error::error_code>>>;
+    {
+        s.find(tenant_id, id)
+    } -> std::same_as<
+        cnetmod::task<std::expected<std::optional<Entity>, cnetboot::framework::error::error_code>>>;
+    {
+        s.remove(tenant_id, id)
+    } -> std::same_as<cnetmod::task<std::expected<bool, cnetboot::framework::error::error_code>>>;
 };
 
 namespace detail {
@@ -105,15 +111,16 @@ consteval auto same_member_ptr() noexcept -> bool
 }
 
 template <typename FieldList, auto TargetPtr>
-struct contains_field : std::false_type {};
+struct contains_field : std::false_type
+{};
 
 template <auto... Ptrs, auto TargetPtr>
 struct contains_field<field_list<Ptrs...>, TargetPtr>
-    : std::bool_constant<(same_member_ptr<Ptrs, TargetPtr>() || ...)> {};
+    : std::bool_constant<(same_member_ptr<Ptrs, TargetPtr>() || ...)>
+{};
 
 template <typename FieldList, auto TargetPtr>
-inline constexpr bool contains_field_v =
-    contains_field<std::remove_cvref_t<FieldList>, TargetPtr>::value;
+inline constexpr bool contains_field_v = contains_field<std::remove_cvref_t<FieldList>, TargetPtr>::value;
 
 /// Maps any compile-time member pointer on an aggregate Entity to its exact C++ field name via PFR.
 template <typename Entity, auto MemberPtr>
@@ -122,14 +129,13 @@ template <typename Entity, auto MemberPtr>
     static const Entity prototype{};
     const void* target = static_cast<const void*>(&(prototype.*MemberPtr));
     std::string_view matched;
-    [&]<std::size_t... Is>(std::index_sequence<Is...>)
-    {
-        (([&]
-        {
+    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+        (([&] {
             const void* current = static_cast<const void*>(&boost::pfr::get<Is>(prototype));
             if (current == target)
                 matched = boost::pfr::get_name<Is, Entity>();
-        }()), ...);
+        }()),
+            ...);
     }(std::make_index_sequence<boost::pfr::tuple_size_v<Entity>>{});
     return matched;
 }
@@ -151,8 +157,7 @@ template <typename FieldT>
 }
 
 template <typename FieldT>
-[[nodiscard]] auto assign_field_from_document(FieldT& target,
-    const cnetmod::json::document& node) -> bool
+[[nodiscard]] auto assign_field_from_document(FieldT& target, const cnetmod::json::document& node) -> bool
 {
     using Clean = std::remove_cvref_t<FieldT>;
     if constexpr (is_optional_v<Clean>)
@@ -180,44 +185,44 @@ template <typename FieldT>
 }
 
 template <typename Entity, auto... Ptrs>
-[[nodiscard]] auto project_fields(const Entity& row, field_list<Ptrs...>)
-    -> cnetmod::json::document
+[[nodiscard]] auto project_fields(const Entity& row, field_list<Ptrs...>) -> cnetmod::json::document
 {
     auto obj = cnetmod::json::object();
-    ((obj[std::string{field_name_of<Entity, Ptrs>()}] =
-          field_to_document(row.*Ptrs)), ...);
+    ((obj[std::string{field_name_of<Entity, Ptrs>()}] = field_to_document(row.*Ptrs)), ...);
     return obj;
 }
 
 template <typename Entity, auto... Ptrs>
-[[nodiscard]] auto apply_writable_fields(Entity& row,
-    const cnetmod::json::document& body, field_list<Ptrs...>) -> bool
+[[nodiscard]] auto apply_writable_fields(
+    Entity& row,
+    const cnetmod::json::document& body,
+    field_list<Ptrs...>) -> bool
 {
     if (!body.is_object())
         return false;
     bool ok = true;
-    (([&]
-    {
+    (([&] {
         if (!ok)
             return;
         const std::string key{field_name_of<Entity, Ptrs>()};
         if (body.contains(key))
             ok = assign_field_from_document(row.*Ptrs, body[key]);
-    }()), ...);
+    }()),
+        ...);
     return ok;
 }
 
 template <typename Entity, auto... Ptrs>
-[[nodiscard]] auto extract_whitelisted_filters(std::string_view raw_query,
-    field_list<Ptrs...>) -> std::map<std::string, std::string, std::less<>>
+[[nodiscard]] auto extract_whitelisted_filters(std::string_view raw_query, field_list<Ptrs...>)
+    -> std::map<std::string, std::string, std::less<>>
 {
     std::map<std::string, std::string, std::less<>> out;
-    (([&]
-    {
+    (([&] {
         const auto name = field_name_of<Entity, Ptrs>();
         if (const auto val = query::value(raw_query, name); val && !val->empty())
             out.emplace(std::string{name}, *val);
-    }()), ...);
+    }()),
+        ...);
     return out;
 }
 
@@ -227,14 +232,14 @@ template <typename Entity, auto... Ptrs>
 {
     auto properties = cnetmod::json::object();
     auto required = cnetmod::json::array();
-    (([&]
-    {
+    (([&] {
         using FieldT = std::remove_cvref_t<member_value_t<Ptrs>>;
         const std::string name{field_name_of<Entity, Ptrs>()};
         properties[name] = json_schema_for<FieldT>();
         if (!all_optional && !is_optional_v<FieldT>)
             required.get_array().emplace_back(name);
-    }()), ...);
+    }()),
+        ...);
 
     auto schema = cnetmod::json::object({
         {"type", "object"},
@@ -246,15 +251,13 @@ template <typename Entity, auto... Ptrs>
 }
 
 template <typename Entity, auto... Ptrs>
-[[nodiscard]] auto query_params_for_fields(field_list<Ptrs...>)
-    -> std::vector<openapi_parameter>
+[[nodiscard]] auto query_params_for_fields(field_list<Ptrs...>) -> std::vector<openapi_parameter>
 {
     std::vector<openapi_parameter> params{
         {.name = "page", .in = "query", .schema_type = "integer", .required = false},
         {.name = "pageSize", .in = "query", .schema_type = "integer", .required = false},
     };
-    (([&]
-    {
+    (([&] {
         using FieldT = std::remove_cvref_t<member_value_t<Ptrs>>;
         std::string stype = "string";
         if constexpr (std::same_as<FieldT, bool>)
@@ -269,7 +272,8 @@ template <typename Entity, auto... Ptrs>
             .schema_type = std::move(stype),
             .required = false,
         });
-    }()), ...);
+    }()),
+        ...);
     return params;
 }
 
@@ -297,38 +301,42 @@ template <typename IdT>
     }
 }
 
-template<class Spec>
+template <class Spec>
 constexpr auto resource_name() -> std::string_view
 {
-    if constexpr (requires { Spec::resource_name; }) return Spec::resource_name;
-    else return Spec::tag;
+    if constexpr (requires { Spec::resource_name; })
+        return Spec::resource_name;
+    else
+        return Spec::tag;
 }
 
 // Derive the binary contract from the same allowlists as JSON and OpenAPI.
 // Every write field has presence, so PATCH can distinguish false/zero from omission.
-template<class Spec, bool Write>
+template <class Spec, bool Write>
 struct resource_message
 {
     using entity = typename Spec::entity;
 
     // Keep a collection as one JSON value so an explicit empty array survives PATCH.
-    template<class T>
-    using value_type = std::conditional_t<wire::codec::traits<T>::repeated,
-        cnetmod::json::document, wire::codec::base<T>>;
+    template <class T>
+    using value_type =
+        std::conditional_t<wire::codec::traits<T>::repeated, cnetmod::json::document, wire::codec::base<T>>;
 
     static auto name() -> std::string
     {
         return wire::identifier(resource_name<Spec>()) + (Write ? "Mutation" : "Resource");
     }
 
-    template<class Fn>
+    template <class Fn>
     static void visit(Fn fn)
     {
         auto apply = [&]<auto... P>(field_list<P...>) {
             (fn.template operator()<P>(), ...);
         };
-        if constexpr (Write) apply(Spec::writable);
-        else apply(Spec::readable);
+        if constexpr (Write)
+            apply(Spec::writable);
+        else
+            apply(Spec::readable);
     }
 
     static auto fields() -> const std::vector<wire::field>&
@@ -337,8 +345,8 @@ struct resource_message
             std::vector<wire::field> out;
             visit([&]<auto P> {
                 using V = value_type<member_value_t<P>>;
-                out.push_back({0, std::string(field_name_of<entity, P>()),
-                    "optional " + wire::codec::name<V>()});
+                out.push_back(
+                    {0, std::string(field_name_of<entity, P>()), "optional " + wire::codec::name<V>()});
             });
             if constexpr (Write)
             {
@@ -358,7 +366,8 @@ struct resource_message
         wire::declare_definition(catalog, name(), wire::definition(name(), fields()));
         visit([&]<auto P> {
             using V = value_type<member_value_t<P>>;
-            if constexpr (wire::codec::nested<V>) wire::message<V>::declare(catalog);
+            if constexpr (wire::codec::nested<V>)
+                wire::message<V>::declare(catalog);
         });
         return name();
     }
@@ -367,19 +376,24 @@ struct resource_message
     {
         auto result = cnetmod::json::object();
         auto data = wire::decode(fields(), bytes);
-        if (!data) return std::nullopt;
+        if (!data)
+            return std::nullopt;
         std::size_t i = 0;
         bool valid = true;
         visit([&]<auto P> {
             const auto& field = fields()[i++];
             auto [first, end] = data->equal_range(field.number);
-            if (first == end) return;
+            if (first == end)
+                return;
             using V = value_type<member_value_t<P>>;
             auto value = wire::codec::read<V>(std::prev(end)->second, 0);
-            if (!value) valid = false;
-            else result[field.name] = field_to_document(*value);
+            if (!value)
+                valid = false;
+            else
+                result[field.name] = field_to_document(*value);
         });
-        if (!valid) return std::nullopt;
+        if (!valid)
+            return std::nullopt;
         return result;
     }
 
@@ -389,17 +403,19 @@ struct resource_message
         std::size_t i = 0;
         visit([&]<auto P> {
             const auto& field = fields()[i++];
-            if (!doc.contains(field.name) || doc[field.name].is_null()) return;
+            if (!doc.contains(field.name) || doc[field.name].is_null())
+                return;
             using V = value_type<member_value_t<P>>;
             auto value = cnetmod::json::from_document<V>(doc[field.name]);
-            if (!value) throw std::logic_error("Invalid resource field " + field.name);
+            if (!value)
+                throw std::logic_error("Invalid resource field " + field.name);
             data.emplace(field.number, wire::codec::write(*value, 0));
         });
         return wire::encode(data);
     }
 };
 
-template<class Spec>
+template <class Spec>
 struct resource_page
 {
     using row = resource_message<Spec, false>;
@@ -407,8 +423,11 @@ struct resource_page
     {
         auto name = row::declare(catalog) + "Page";
         const std::vector<wire::field> layout{
-            {1, "items", "repeated " + row::name()}, {2, "total", "int64"},
-            {3, "page", "int64"}, {4, "pageSize", "int64"}};
+            {1, "items", "repeated " + row::name()},
+            {2, "total", "int64"},
+            {3, "page", "int64"},
+            {4, "pageSize", "int64"}
+        };
         wire::declare_definition(catalog, name, wire::definition(name, layout));
         return name;
     }

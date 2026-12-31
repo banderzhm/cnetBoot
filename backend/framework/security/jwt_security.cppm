@@ -18,8 +18,7 @@ struct authenticated_context
 };
 
 using principal_loader = std::function<cnetmod::task<
-    std::expected<authenticated_context, cnetboot::framework::error::error_code>>(
-    std::int64_t)>;
+    std::expected<authenticated_context, cnetboot::framework::error::error_code>>(std::int64_t)>;
 
 /**
  * @brief Collaborators of the JWT middleware, resolved by the composition root.
@@ -45,7 +44,6 @@ struct jwt_security_options
  * presented but invalid token is rejected with 401 instead of silently
  * degrading to anonymous access. Failures answer with registered AUTH.* codes.
  */
-[[nodiscard]] auto jwt_security(jwt_security_options options)
-    -> cnetmod::http::middleware_fn;
+[[nodiscard]] auto jwt_security(jwt_security_options options) -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::security

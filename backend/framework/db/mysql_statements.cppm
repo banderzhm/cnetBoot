@@ -19,7 +19,8 @@ class mysql_statements
     {
         namespace orm = cnetmod::orm;
         const auto* node = registry_.find_statement(id);
-        if (!node) return std::unexpected{std::format("Unknown mapper statement {}", id)};
+        if (!node)
+            return std::unexpected{std::format("Unknown mapper statement {}", id)};
         const auto* fragments = registry_.get_fragments(registry_.get_namespace(id));
         static const orm::fragment_map empty;
         orm::dynamic_sql_processor processor{orm::format_options{}};
@@ -43,7 +44,9 @@ public:
             throw std::invalid_argument{loaded.error()};
     }
 
-    auto execute(cnetmod::mysql::client& connection, std::string_view id,
+    auto execute(
+        cnetmod::mysql::client& connection,
+        std::string_view id,
         cnetmod::orm::param_context parameters = {}) const -> cnetmod::task<cnetmod::orm::query_result>
     {
         auto query = bind(id, parameters);
@@ -56,25 +59,31 @@ public:
         auto finish = observe_sql(*query);
         cnetmod::orm::mysql_database_session session{connection};
         auto result = co_await session.execute(std::move(*query));
-        if (finish) finish();
+        if (finish)
+            finish();
         co_return result;
     }
 
     /// Map by alias and reject incomplete results before publishing a snapshot.
-    template<cnetmod::orm::Projection T>
-    auto select(cnetmod::mysql::client& connection, std::string_view id,
+    template <cnetmod::orm::Projection T>
+    auto select(
+        cnetmod::mysql::client& connection,
+        std::string_view id,
         cnetmod::orm::param_context parameters = {}) const
         -> cnetmod::task<std::expected<std::vector<T>, std::string>>
     {
         auto result = co_await execute(connection, id, std::move(parameters));
-        if (!result.ok()) co_return std::unexpected{std::move(result.error_msg)};
+        if (!result.ok())
+            co_return std::unexpected{std::move(result.error_msg)};
         const auto fields = cnetmod::orm::result_fields<T>();
         if (result.columns.size() != fields.size() ||
-            !std::ranges::all_of(fields, [&](const auto& field) {
-                return std::ranges::count_if(result.columns, [&](const auto& column) {
-                    return column.name == field.col.column_name;
-                }) == 1;
-            }) ||
+            !std::ranges::all_of(
+                fields,
+                [&](const auto& field) {
+                    return std::ranges::count_if(result.columns, [&](const auto& column) {
+                        return column.name == field.col.column_name;
+                    }) == 1;
+                }) ||
             std::ranges::any_of(result.rows, [&](const auto& row) { return row.size() != fields.size(); }))
             co_return std::unexpected{std::format("Unexpected result columns for {}", id)};
         co_return cnetmod::orm::from_result_set<T>(result);
@@ -84,9 +93,11 @@ public:
     auto render(std::string_view id, const cnetmod::orm::param_context& parameters) const -> std::string
     {
         auto query = bind(id, parameters);
-        if (!query) throw std::invalid_argument{query.error()};
+        if (!query)
+            throw std::invalid_argument{query.error()};
         auto sql = cnetmod::mysql::format_sql({}, query->query, query->args);
-        if (!sql) throw std::invalid_argument{"Cannot render mapper statement"};
+        if (!sql)
+            throw std::invalid_argument{"Cannot render mapper statement"};
         return std::move(*sql);
     }
 };

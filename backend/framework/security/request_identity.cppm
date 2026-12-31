@@ -9,10 +9,11 @@ import cnetboot.framework.security.current_user;
 
 export namespace cnetboot::security {
 
-[[nodiscard]] auto current_principal(
-    cnetmod::http::request_context& request) noexcept -> const current_user*;
+[[nodiscard]] auto current_principal(cnetmod::http::request_context& request) noexcept
+    -> const current_user*;
 
-[[nodiscard]] auto audit_actor_from(const cnetmod::http::request_context& request,
+[[nodiscard]] auto audit_actor_from(
+    const cnetmod::http::request_context& request,
     const current_user* principal) -> cnetboot::framework::audit_actor;
 
 } // namespace cnetboot::security

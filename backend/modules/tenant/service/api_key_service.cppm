@@ -39,14 +39,19 @@ struct issued_api_key
 class api_key_store
 {
 public:
-    [[nodiscard]] static auto prepare_issue(const tenant_scope& scope, std::string name,
-        std::vector<std::string> scopes, std::int64_t ttl_ms = 0) -> issued_api_key;
+    [[nodiscard]] static auto prepare_issue(
+        const tenant_scope& scope,
+        std::string name,
+        std::vector<std::string> scopes,
+        std::int64_t ttl_ms = 0) -> issued_api_key;
 
-    [[nodiscard]] auto issue(const tenant_scope& scope, std::string name,
-        std::vector<std::string> scopes, std::int64_t ttl_ms = 0) -> cnetmod::task<issued_api_key>;
+    [[nodiscard]] auto issue(
+        const tenant_scope& scope,
+        std::string name,
+        std::vector<std::string> scopes,
+        std::int64_t ttl_ms = 0) -> cnetmod::task<issued_api_key>;
 
-    [[nodiscard]] auto authenticate(std::string_view raw_key,
-        std::int64_t now_ms = 0) const
+    [[nodiscard]] auto authenticate(std::string_view raw_key, std::int64_t now_ms = 0) const
         -> cnetmod::task<std::expected<api_key_record, cnetboot::framework::error::error_code>>;
 
     auto revoke(const tenant_scope& scope, std::string_view key_id) -> cnetmod::task<bool>;
@@ -78,29 +83,42 @@ class api_key_service
 
     auto persist(const api_key_record& rec) const -> cnetmod::task<bool>
     {
-        if (!writer_) co_return true;
+        if (!writer_)
+            co_return true;
         auto scopes = cnetmod::json::write(std::vector<std::string>{rec.scopes.begin(), rec.scopes.end()});
-        if (!scopes) co_return false;
+        if (!scopes)
+            co_return false;
         const saas_api_key_record row{
-            .key_id = rec.key_id, .tenant_id = rec.tenant_id, .name = rec.name,
-            .prefix = rec.prefix, .key_hash = rec.key_hash, .scopes_json = std::move(*scopes),
-            .expires_at_ms = rec.expires_at_ms, .revoked = rec.revoked ? 1 : 0,
-            .created_at_ms = rec.created_at_ms};
+            .key_id = rec.key_id,
+            .tenant_id = rec.tenant_id,
+            .name = rec.name,
+            .prefix = rec.prefix,
+            .key_hash = rec.key_hash,
+            .scopes_json = std::move(*scopes),
+            .expires_at_ms = rec.expires_at_ms,
+            .revoked = rec.revoked ? 1 : 0,
+            .created_at_ms = rec.created_at_ms
+        };
         co_return (co_await writer_->save_api_key(row)).has_value();
     }
 
 public:
-    explicit api_key_service(std::shared_ptr<api_key_store> keys, std::shared_ptr<api_key_mapper> writer = {})
-        : writer_{std::move(writer)}, keys_{std::move(keys)}
+    explicit api_key_service(
+        std::shared_ptr<api_key_store> keys,
+        std::shared_ptr<api_key_mapper> writer = {})
+        : writer_{std::move(writer)},
+          keys_{std::move(keys)}
     {
-        if (!keys_) throw std::invalid_argument{"api_key store required"};
+        if (!keys_)
+            throw std::invalid_argument{"api_key store required"};
     }
 
     [[nodiscard]] auto authenticate(std::string_view key) const
         -> cnetmod::task<std::expected<api_key_identity, error>>
     {
         auto record = co_await keys_->authenticate(key);
-        if (!record) co_return std::unexpected{record.error()};
+        if (!record)
+            co_return std::unexpected{record.error()};
         co_return api_key_identity{
             .tenant_id = std::move(record->tenant_id),
             .principal = {
@@ -111,14 +129,19 @@ public:
         };
     }
 
-    auto create(const framework::saas::tenant_scope& scope,
-        const dto::create_api_key_request& body) const
+    auto create(const framework::saas::tenant_scope& scope, const dto::create_api_key_request& body) const
         -> cnetmod::task<std::expected<dto::create_api_key_response, error>>
     {
-        if (!body.name) co_return std::unexpected{error::request_invalid_argument};
-        auto issued = co_await issue(api_key_store::prepare_issue(scope, *body.name,
-            body.scopes.value_or(std::vector<std::string>{"*"}), body.ttlMs.value_or(0)));
-        if (!issued) co_return std::unexpected{issued.error()};
+        if (!body.name)
+            co_return std::unexpected{error::request_invalid_argument};
+        auto issued = co_await issue(
+            api_key_store::prepare_issue(
+                scope,
+                *body.name,
+                body.scopes.value_or(std::vector<std::string>{"*"}),
+                body.ttlMs.value_or(0)));
+        if (!issued)
+            co_return std::unexpected{issued.error()};
         co_return dto::create_api_key_response{
             .keyId = issued->record.key_id,
             .prefix = issued->record.prefix,
@@ -131,14 +154,15 @@ public:
         -> cnetmod::task<std::expected<dto::revoke_api_key_response, error>>
     {
         auto result = co_await revoke(scope, id);
-        if (!result) co_return std::unexpected{result.error()};
+        if (!result)
+            co_return std::unexpected{result.error()};
         co_return dto::revoke_api_key_response{.revoked = true};
     }
 
-    auto issue(issued_api_key candidate) const
-        -> cnetmod::task<std::expected<issued_api_key, error>>
+    auto issue(issued_api_key candidate) const -> cnetmod::task<std::expected<issued_api_key, error>>
     {
-        if (!(co_await persist(candidate.record))) co_return std::unexpected{error::system_internal_error};
+        if (!(co_await persist(candidate.record)))
+            co_return std::unexpected{error::system_internal_error};
         co_await keys_->hydrate(candidate.record);
         co_return candidate;
     }
@@ -150,11 +174,11 @@ public:
         if (!rec || (!scope.is_system_admin() && rec->tenant_id != scope.tenant_id()))
             co_return std::unexpected{error::request_not_found};
         rec->revoked = true;
-        if (!(co_await persist(*rec))) co_return std::unexpected{error::system_internal_error};
+        if (!(co_await persist(*rec)))
+            co_return std::unexpected{error::system_internal_error};
         co_await keys_->hydrate(std::move(*rec));
         co_return std::expected<void, error>{};
     }
 };
-
 
 } // namespace cnetboot::tenant

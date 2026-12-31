@@ -32,8 +32,7 @@ struct db_retry_policy
     lower.reserve(message.size());
     for (const char ch : message)
     {
-        lower.push_back(static_cast<char>(
-            std::tolower(static_cast<unsigned char>(ch))));
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
 
     constexpr std::array<std::string_view, 19> patterns{
@@ -70,9 +69,10 @@ struct db_retry_policy
 /// ONLY on transient transport/deadlock errors. Non-transient errors (e.g.
 /// constraint violations, syntax errors) fail fast on the first attempt.
 template <typename OpFn>
-[[nodiscard]] auto retry_idempotent_db(OpFn&& op, db_retry_policy policy = {},
-    cnetmod::io_context* io = nullptr)
-    -> decltype(op())
+[[nodiscard]] auto retry_idempotent_db(
+    OpFn&& op,
+    db_retry_policy policy = {},
+    cnetmod::io_context* io = nullptr) -> decltype(op())
 {
     const int attempts = std::max(1, policy.max_attempts);
     auto* active_io = io ? io : cnetmod::io_context::current();

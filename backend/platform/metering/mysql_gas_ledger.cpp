@@ -10,8 +10,7 @@ namespace cnetboot::framework::saas {
 mysql_gas_ledger_writer::mysql_gas_ledger_writer(
     cnetmod::application::managed_repository<gas_ledger_record> ledger) noexcept
     : ledger_{std::move(ledger)}
-{
-}
+{}
 
 auto mysql_gas_ledger_writer::append(const ledger_entry& entry)
     -> cnetmod::task<std::expected<void, std::string>>

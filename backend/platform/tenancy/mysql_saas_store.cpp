@@ -64,15 +64,12 @@ mysql_tenant_capsule_sync::mysql_tenant_capsule_sync(
     tenant_capsule_store& store) noexcept
     : capsules_{std::move(capsules)},
       store_{&store}
-{
-}
+{}
 
-auto mysql_tenant_capsule_sync::sync_once()
-    -> cnetmod::task<std::expected<std::size_t, std::string>>
+auto mysql_tenant_capsule_sync::sync_once() -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
     co_return co_await cnetboot::framework::db::retry_idempotent_db(
-        [this]() -> cnetmod::task<std::expected<std::size_t, std::string>>
-        {
+        [this]() -> cnetmod::task<std::expected<std::size_t, std::string>> {
             const auto base_ver = store_->snapshot_version();
             cnetmod::orm::query_wrapper<tenant_capsule_record> query;
             query.eq(&tenant_capsule_record::status, std::string{"active"});
@@ -105,8 +102,7 @@ auto mysql_tenant_capsule_sync::sync_once()
         });
 }
 
-auto mysql_tenant_capsule_sync::save_on(
-    cnetmod::mysql::client& conn, const tenant_capsule& cap)
+auto mysql_tenant_capsule_sync::save_on(cnetmod::mysql::client& conn, const tenant_capsule& cap)
     -> cnetmod::task<std::expected<void, std::string>>
 {
     const auto now = now_ms();
@@ -126,7 +122,9 @@ auto mysql_tenant_capsule_sync::save_on(
     upsert_args.set("featuresJson", features_json);
     upsert_args.set("nowMs", now);
     const auto res = co_await tenant_capsule_sql().execute(
-        conn, "TenantCapsuleMapper.upsert", std::move(upsert_args));
+        conn,
+        "TenantCapsuleMapper.upsert",
+        std::move(upsert_args));
     if (!res.ok())
         co_return std::unexpected{res.error_msg};
     co_return {};

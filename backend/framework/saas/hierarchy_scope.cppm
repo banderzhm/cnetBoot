@@ -85,12 +85,16 @@ public:
     [[nodiscard]] auto writable_dept_ids() const noexcept -> std::span<const std::int64_t>;
 
     /// Fail-closed dual-axis read check (tenant pyramid AND department/owner pyramid).
-    [[nodiscard]] auto can_read(std::int64_t row_tenant_id,
-        std::int64_t row_dept_id = 0, std::int64_t row_owner_id = 0) const noexcept -> bool;
+    [[nodiscard]] auto can_read(
+        std::int64_t row_tenant_id,
+        std::int64_t row_dept_id = 0,
+        std::int64_t row_owner_id = 0) const noexcept -> bool;
 
     /// Fail-closed dual-axis write check (strictly enforces writable tenant & dept sets).
-    [[nodiscard]] auto can_write(std::int64_t row_tenant_id,
-        std::int64_t row_dept_id = 0, std::int64_t row_owner_id = 0) const noexcept -> bool;
+    [[nodiscard]] auto can_write(
+        std::int64_t row_tenant_id,
+        std::int64_t row_dept_id = 0,
+        std::int64_t row_owner_id = 0) const noexcept -> bool;
 
 private:
     snapshot state_;
@@ -108,20 +112,19 @@ public:
     void upsert_tenant(tenant_node node);
     void upsert_department(department_node node);
 
-    [[nodiscard]] auto find_tenant_by_key(std::string_view key) const
-        -> std::optional<tenant_node>;
+    [[nodiscard]] auto find_tenant_by_key(std::string_view key) const -> std::optional<tenant_node>;
 
-    [[nodiscard]] auto tenant_subtree(std::int64_t root_tenant_id) const
+    [[nodiscard]] auto tenant_subtree(std::int64_t root_tenant_id) const -> std::vector<std::int64_t>;
+
+    [[nodiscard]] auto department_subtree(std::int64_t tenant_id, std::int64_t root_dept_id) const
         -> std::vector<std::int64_t>;
-
-    [[nodiscard]] auto department_subtree(std::int64_t tenant_id,
-        std::int64_t root_dept_id) const -> std::vector<std::int64_t>;
 
     [[nodiscard]] auto resolve(const hierarchy_grant& grant) const
         -> std::expected<hierarchy_scope, cnetboot::framework::error::error_code>;
 
 private:
-    struct tree {
+    struct tree
+    {
         std::map<std::int64_t, tenant_node> tenants;
         std::map<std::string, std::int64_t, std::less<>> keys;
         std::map<std::int64_t, department_node> departments;

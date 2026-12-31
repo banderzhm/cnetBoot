@@ -11,7 +11,8 @@ import cnetboot.tenant.mapper.webhook_mapper;
 
 namespace cnetboot::tenant {
 
-auto webhook_resource_store::list(std::string_view tenant_id,
+auto webhook_resource_store::list(
+    std::string_view tenant_id,
     const cnetboot::framework::pagination::resource_query& q)
     -> cnetmod::task<std::expected<
         cnetboot::framework::pagination::page_result<saas_webhook_record>,
@@ -41,10 +42,8 @@ auto webhook_resource_store::list(std::string_view tenant_id,
     co_return page;
 }
 
-auto webhook_resource_store::find(std::string_view tenant_id, const std::string& id)
-    -> cnetmod::task<std::expected<
-        std::optional<saas_webhook_record>,
-        cnetboot::framework::error::error_code>>
+auto webhook_resource_store::find(std::string_view tenant_id, const std::string& id) -> cnetmod::task<
+    std::expected<std::optional<saas_webhook_record>, cnetboot::framework::error::error_code>>
 {
     co_await state_guard_.lock_shared();
     cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
@@ -55,9 +54,7 @@ auto webhook_resource_store::find(std::string_view tenant_id, const std::string&
 }
 
 auto webhook_resource_store::save(saas_webhook_record entity, bool is_create)
-    -> cnetmod::task<std::expected<
-        saas_webhook_record,
-        cnetboot::framework::error::error_code>>
+    -> cnetmod::task<std::expected<saas_webhook_record, cnetboot::framework::error::error_code>>
 {
     if (is_create)
     {
@@ -85,8 +82,10 @@ auto webhook_resource_store::patch(saas_webhook_record row, bool endpoint, bool 
     if (repository_)
     {
         auto saved = co_await repository_->patch_webhook(row, endpoint, events, enabled);
-        if (!saved) co_return std::unexpected{framework::error::error_code::system_internal_error};
-        if (!*saved) co_return std::unexpected{framework::error::error_code::request_not_found};
+        if (!saved)
+            co_return std::unexpected{framework::error::error_code::system_internal_error};
+        if (!*saved)
+            co_return std::unexpected{framework::error::error_code::request_not_found};
         row = std::move(**saved);
     }
     co_await hydrate(row);

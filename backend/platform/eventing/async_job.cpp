@@ -17,15 +17,19 @@ using cnetboot::framework::now_ms;
 
 } // namespace
 
-job_context::job_context(const tenant_scope& scope, std::function<void(int)> progress_cb,
+job_context::job_context(
+    const tenant_scope& scope,
+    std::function<void(int)> progress_cb,
     std::function<bool()> cancel_check) noexcept
     : scope_{&scope},
       progress_cb_{std::move(progress_cb)},
       cancel_check_{std::move(cancel_check)}
-{
-}
+{}
 
-auto job_context::scope() const noexcept -> const tenant_scope& { return *scope_; }
+auto job_context::scope() const noexcept -> const tenant_scope&
+{
+    return *scope_;
+}
 
 void job_context::report_progress(int percent) const
 {
@@ -40,8 +44,7 @@ auto job_context::cancelled() const -> bool
 
 async_job_runner::async_job_runner(drain_tracker* drain) noexcept
     : drain_{drain}
-{
-}
+{}
 
 auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work_fn work)
     -> cnetmod::task<std::expected<async_job_record, error_code>>
@@ -55,7 +58,9 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
     }
 
     const auto now = now_ms();
-    const auto job_id = std::format("job-{}-{}", scope.tenant_id(),
+    const auto job_id = std::format(
+        "job-{}-{}",
+        scope.tenant_id(),
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     auto state = std::make_shared<job_entry>();
     state->record = {

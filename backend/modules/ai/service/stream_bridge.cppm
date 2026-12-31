@@ -8,22 +8,14 @@ import cnetboot.ai.domain.llm_contract;
 
 export namespace cnetboot::ai::detail {
 
-
 struct raw_stream_failure
 {
     std::string detail;
 };
 
+using raw_stream_event = std::variant<reasoning_delta, content_delta, llm_completion, raw_stream_failure>;
 
-using raw_stream_event = std::variant<
-    reasoning_delta,
-    content_delta,
-    llm_completion,
-    raw_stream_failure>;
-
-
-[[nodiscard]] auto bridge_model_stream(cnetmod::ai::chat_model& model,
-    cnetmod::ai::chat_request wire)
+[[nodiscard]] auto bridge_model_stream(cnetmod::ai::chat_model& model, cnetmod::ai::chat_request wire)
     -> cnetmod::async_generator<raw_stream_event>;
 
 } // namespace cnetboot::ai::detail
@@ -47,7 +39,10 @@ struct yield_to_consumer
 {
     std::shared_ptr<bridge_state> state;
 
-    auto await_ready() const noexcept -> bool { return false; }
+    auto await_ready() const noexcept -> bool
+    {
+        return false;
+    }
 
     auto await_suspend(std::coroutine_handle<> self) noexcept -> std::coroutine_handle<>
     {
@@ -58,7 +53,10 @@ struct yield_to_consumer
         return next ? next : std::noop_coroutine();
     }
 
-    auto await_resume() const noexcept -> bool { return !state->cancelled; }
+    auto await_resume() const noexcept -> bool
+    {
+        return !state->cancelled;
+    }
 };
 
 struct resume_producer
@@ -91,14 +89,19 @@ struct bridge_driver
             return {std::coroutine_handle<promise_type>::from_promise(*this)};
         }
 
-        auto initial_suspend() noexcept -> std::suspend_always { return {}; }
+        auto initial_suspend() noexcept -> std::suspend_always
+        {
+            return {};
+        }
 
         struct final_awaiter
         {
-            auto await_ready() const noexcept -> bool { return false; }
+            auto await_ready() const noexcept -> bool
+            {
+                return false;
+            }
 
-            auto await_suspend(std::coroutine_handle<promise_type> self) noexcept
-                -> std::coroutine_handle<>
+            auto await_suspend(std::coroutine_handle<promise_type> self) noexcept -> std::coroutine_handle<>
             {
                 auto owned = std::move(self.promise().state);
                 self.destroy();
@@ -115,7 +118,10 @@ struct bridge_driver
             void await_resume() const noexcept {}
         };
 
-        auto final_suspend() noexcept -> final_awaiter { return {}; }
+        auto final_suspend() noexcept -> final_awaiter
+        {
+            return {};
+        }
         void return_void() noexcept {}
         void unhandled_exception() noexcept
         {
@@ -142,11 +148,12 @@ struct cancel_guard
     }
 };
 
-auto start_producer(std::shared_ptr<bridge_state> state, cnetmod::ai::chat_model* model,
+auto start_producer(
+    std::shared_ptr<bridge_state> state,
+    cnetmod::ai::chat_model* model,
     cnetmod::ai::chat_request wire) -> bridge_driver
 {
-    auto on_chunk = [state](const cnetmod::ai::chat_chunk& chunk) -> cnetmod::task<bool>
-    {
+    auto on_chunk = [state](const cnetmod::ai::chat_chunk& chunk) -> cnetmod::task<bool> {
         if (state->cancelled)
             co_return false;
 

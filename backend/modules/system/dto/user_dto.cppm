@@ -33,8 +33,7 @@ struct user_page_response
 };
 
 [[nodiscard]] inline auto to_user_page_response(
-    cnetboot::framework::pagination::page_result<user_dto> value)
-    -> user_page_response
+    cnetboot::framework::pagination::page_result<user_dto> value) -> user_page_response
 {
     return user_page_response{
         .rows = std::move(value.items),
@@ -46,7 +45,8 @@ struct user_page_response
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::user_dto,
+CNETMOD_JSON(
+    cnetboot::system::user_dto,
     CNETMOD_JSON_FIELD(id),
     ::cnetmod::json::field("departmentId", &_cnetmod_json_type::department_id),
     ::cnetmod::json::field("departmentName", &_cnetmod_json_type::department_name),
@@ -55,7 +55,8 @@ CNETMOD_JSON(cnetboot::system::user_dto,
     CNETMOD_JSON_FIELD(email),
     CNETMOD_JSON_FIELD(enabled))
 
-CNETMOD_JSON(cnetboot::system::user_page_response,
+CNETMOD_JSON(
+    cnetboot::system::user_page_response,
     CNETMOD_JSON_FIELD(rows),
     CNETMOD_JSON_FIELD(total),
     CNETMOD_JSON_FIELD(page),

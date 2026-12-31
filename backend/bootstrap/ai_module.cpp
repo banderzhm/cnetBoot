@@ -31,8 +31,7 @@ void ai_module::configure_options(app::options_registry& options)
         .validate(config::validate_llm_options);
 }
 
-auto ai_module::configure_components(app::registration_context& context)
-    -> std::expected<void, std::string>
+auto ai_module::configure_components(app::registration_context& context) -> std::expected<void, std::string>
 {
     auto& di = context.components;
     const auto options = context.options.current<config::llm_options>(config::llm_section_name);
@@ -57,9 +56,12 @@ auto ai_module::configure_components(app::registration_context& context)
                     .default_tenant = tenant_opts->default_tenant,
                     .strict_tenant_capsule = false,
                 });
-            logger::info{"llm configured={} providers={} default={} metered=true",
-                         metered->configured(), snapshot->providers.size(),
-                         snapshot->default_provider};
+            logger::info{
+                "llm configured={} providers={} default={} metered=true",
+                metered->configured(),
+                snapshot->providers.size(),
+                snapshot->default_provider
+            };
             return metered;
         });
 

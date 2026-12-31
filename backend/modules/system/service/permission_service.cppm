@@ -22,14 +22,14 @@ struct principal_authorization
 class permission_service
 {
 public:
-    permission_service(std::shared_ptr<role_mapper> roles,
+    permission_service(
+        std::shared_ptr<role_mapper> roles,
         std::shared_ptr<menu_mapper> menus,
         std::shared_ptr<department_access_mapper> departments);
 
     [[nodiscard]] auto authorization(std::int64_t user_id)
         -> cnetmod::task<std::expected<authorization_dto, cnetboot::framework::error::error_code>>;
-    [[nodiscard]] auto principal(std::int64_t user_id,
-        std::int64_t department_id)
+    [[nodiscard]] auto principal(std::int64_t user_id, std::int64_t department_id)
         -> cnetmod::task<std::expected<principal_authorization, cnetboot::framework::error::error_code>>;
 
 private:

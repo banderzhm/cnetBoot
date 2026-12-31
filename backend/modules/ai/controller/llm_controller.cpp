@@ -25,10 +25,10 @@ void bind_llm(web::service_api<const cnetboot::framework::config::llm_directory>
 {
     api.get<&providers>(
         {.path = "/api/v1/llm/providers",
-         .summary = "List configured LLM providers and available models",
-         .operation_id = "listLlmProviders",
-         .tag = "ai",
-         .is_anonymous = true});
+            .summary = "List configured LLM providers and available models",
+            .operation_id = "listLlmProviders",
+            .tag = "ai",
+            .is_anonymous = true});
 }
 
 } // namespace cnetboot::ai

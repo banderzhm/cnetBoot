@@ -48,13 +48,14 @@ using cnetboot::framework::now_ms;
 
 } // namespace
 
-redis_gas_bank::redis_gas_bank(cnetmod::redis::redis_template& redis,
-    ledger_sink sink, std::string key_prefix) noexcept
+redis_gas_bank::redis_gas_bank(
+    cnetmod::redis::redis_template& redis,
+    ledger_sink sink,
+    std::string key_prefix) noexcept
     : redis_{&redis},
       sink_{std::move(sink)},
       key_prefix_{std::move(key_prefix)}
-{
-}
+{}
 
 auto redis_gas_bank::balance_key(std::string_view tenant_id) const -> std::string
 {
@@ -90,16 +91,14 @@ auto redis_gas_bank::balance(std::string_view tenant_id) const
     co_return *res;
 }
 
-auto redis_gas_bank::reserve(const tenant_scope& scope,
-    std::int64_t estimated_gas, std::string reference)
+auto redis_gas_bank::reserve(const tenant_scope& scope, std::int64_t estimated_gas, std::string reference)
     -> cnetmod::task<std::expected<gas_reservation, gas_error>>
 {
     if (estimated_gas < 0)
         co_return std::unexpected{gas_error::invalid_request};
 
     const auto& caps = scope.capsule();
-    const std::array<std::string, 2> keys{
-        balance_key(caps.tenant_id), active_key(caps.tenant_id)};
+    const std::array<std::string, 2> keys{balance_key(caps.tenant_id), active_key(caps.tenant_id)};
     const std::array<std::string, 3> args{
         std::to_string(estimated_gas),
         std::to_string(caps.max_concurrent_streams),
@@ -109,8 +108,11 @@ auto redis_gas_bank::reserve(const tenant_scope& scope,
     const auto res = co_await redis_->run(reserve_gas_lua, keys, args);
     if (!res)
     {
-        logger::warn{"redis_gas_bank reserve failed: tenant={} err={}",
-            caps.tenant_id, res.error().message()};
+        logger::warn{
+            "redis_gas_bank reserve failed: tenant={} err={}",
+            caps.tenant_id,
+            res.error().message()
+        };
         co_return std::unexpected{gas_error::insufficient_gas};
     }
     if (*res == -2)
@@ -119,7 +121,9 @@ auto redis_gas_bank::reserve(const tenant_scope& scope,
         co_return std::unexpected{gas_error::insufficient_gas};
 
     co_return gas_reservation{
-        .reservation_id = std::format("rgas-{}-{}", caps.tenant_id,
+        .reservation_id = std::format(
+            "rgas-{}-{}",
+            caps.tenant_id,
             sequence_.fetch_add(1, std::memory_order_relaxed) + 1),
         .tenant_id = caps.tenant_id,
         .reference = std::move(reference),
@@ -128,8 +132,8 @@ auto redis_gas_bank::reserve(const tenant_scope& scope,
     };
 }
 
-auto redis_gas_bank::settle(const gas_reservation& reservation,
-    std::int64_t actual_gas) -> cnetmod::task<void>
+auto redis_gas_bank::settle(const gas_reservation& reservation, std::int64_t actual_gas)
+    -> cnetmod::task<void>
 {
     const auto clamped = reservation.exempt
         ? std::int64_t{0}
@@ -137,36 +141,45 @@ auto redis_gas_bank::settle(const gas_reservation& reservation,
     const auto refund = reservation.exempt ? std::int64_t{0} : (reservation.reserved_gas - clamped);
 
     const std::array<std::string, 2> keys{
-        balance_key(reservation.tenant_id), active_key(reservation.tenant_id)};
-    const std::array<std::string, 2> args{
-        std::to_string(refund), reservation.exempt ? "1" : "0"};
+        balance_key(reservation.tenant_id),
+        active_key(reservation.tenant_id)
+    };
+    const std::array<std::string, 2> args{std::to_string(refund), reservation.exempt ? "1" : "0"};
 
     if (const auto res = co_await redis_->run(settle_gas_lua, keys, args); !res)
     {
-        logger::warn{"redis_gas_bank settle failed: tenant={} res_id={} err={}",
-            reservation.tenant_id, reservation.reservation_id, res.error().message()};
+        logger::warn{
+            "redis_gas_bank settle failed: tenant={} res_id={} err={}",
+            reservation.tenant_id,
+            reservation.reservation_id,
+            res.error().message()
+        };
     }
 
     if (sink_ && clamped > 0)
     {
-        sink_(ledger_entry{
-            .reservation_id = reservation.reservation_id,
-            .tenant_id = reservation.tenant_id,
-            .debit_account = std::format("tenant:{}:balance", reservation.tenant_id),
-            .credit_account = "revenue:ai_usage",
-            .amount = clamped,
-            .reference = reservation.reference,
-            .settled_at_ms = now_ms(),
-        });
+        sink_(
+            ledger_entry{
+                .reservation_id = reservation.reservation_id,
+                .tenant_id = reservation.tenant_id,
+                .debit_account = std::format("tenant:{}:balance", reservation.tenant_id),
+                .credit_account = "revenue:ai_usage",
+                .amount = clamped,
+                .reference = reservation.reference,
+                .settled_at_ms = now_ms(),
+            });
     }
     co_return;
 }
 
-void redis_gas_bank::abandon(const gas_reservation& reservation,
-    std::int64_t consumed_gas) noexcept
+void redis_gas_bank::abandon(const gas_reservation& reservation, std::int64_t consumed_gas) noexcept
 {
-    logger::warn{"redis_gas_bank lease abandoned without async settle: tenant={} res_id={} consumed={}",
-        reservation.tenant_id, reservation.reservation_id, consumed_gas};
+    logger::warn{
+        "redis_gas_bank lease abandoned without async settle: tenant={} res_id={} consumed={}",
+        reservation.tenant_id,
+        reservation.reservation_id,
+        consumed_gas
+    };
 }
 
 } // namespace cnetboot::framework::saas

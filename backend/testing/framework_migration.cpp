@@ -29,8 +29,7 @@ public:
         co_return;
     }
 
-    auto ensure_history_table()
-        -> cnetmod::task<std::expected<void, std::string>> override
+    auto ensure_history_table() -> cnetmod::task<std::expected<void, std::string>> override
     {
         history_ensured = true;
         co_return {};
@@ -42,18 +41,17 @@ public:
         co_return applied;
     }
 
-    auto apply_script(
-        const mig::migration_script& script,
-        std::span<const std::string> statements)
+    auto apply_script(const mig::migration_script& script, std::span<const std::string> statements)
         -> cnetmod::task<std::expected<void, std::string>> override
     {
         for (const auto& stmt : statements)
             executed_statements.push_back(stmt);
-        applied.push_back(mig::applied_migration{
-            .version = script.version,
-            .description = script.description,
-            .checksum = script.checksum,
-        });
+        applied.push_back(
+            mig::applied_migration{
+                .version = script.version,
+                .description = script.description,
+                .checksum = script.checksum,
+            });
         co_return {};
     }
 };
@@ -63,8 +61,7 @@ public:
 auto main() -> int
 {
     int failures = 0;
-    const auto check = [&failures](bool condition, std::string_view what)
-    {
+    const auto check = [&failures](bool condition, std::string_view what) {
         if (!condition)
         {
             ++failures;
@@ -72,7 +69,8 @@ auto main() -> int
         }
     };
 
-    check(mig::compute_checksum("SELECT 1;\r\n") == mig::compute_checksum("SELECT 1;\n"),
+    check(
+        mig::compute_checksum("SELECT 1;\r\n") == mig::compute_checksum("SELECT 1;\n"),
         "checksum normalizes CRLF to LF");
 
     const auto stmts = mig::split_sql_statements(
@@ -83,12 +81,16 @@ auto main() -> int
     check(stmts.size() == 2U, "statement splitter respects comments and quoted semicolons");
 
     const std::vector<mig::migration_script> scripts{
-        {.version = 1, .description = "init", .filename = "V001__init.sql",
-         .sql = "CREATE TABLE a (id INT); CREATE TABLE b (id INT);",
-         .checksum = mig::compute_checksum("CREATE TABLE a (id INT); CREATE TABLE b (id INT);")},
-        {.version = 2, .description = "idx", .filename = "V002__idx.sql",
-         .sql = "CREATE INDEX idx_a ON a(id);",
-         .checksum = mig::compute_checksum("CREATE INDEX idx_a ON a(id);")},
+        {.version = 1,
+            .description = "init",
+            .filename = "V001__init.sql",
+            .sql = "CREATE TABLE a (id INT); CREATE TABLE b (id INT);",
+            .checksum = mig::compute_checksum("CREATE TABLE a (id INT); CREATE TABLE b (id INT);")},
+        {.version = 2,
+            .description = "idx",
+            .filename = "V002__idx.sql",
+            .sql = "CREATE INDEX idx_a ON a(id);",
+            .checksum = mig::compute_checksum("CREATE INDEX idx_a ON a(id);")},
     };
 
     mock_executor exec;
@@ -106,7 +108,8 @@ auto main() -> int
     check(exec.executed_statements.size() == 3U, "all three SQL statements executed");
 
     const auto second = cnetmod::sync_wait(migrator.migrate_scripts(scripts));
-    check(second.has_value() && second->newly_applied == 0U && second->already_applied == 2U,
+    check(
+        second.has_value() && second->newly_applied == 0U && second->already_applied == 2U,
         "re-running migrations is idempotent");
 
     auto tampered = scripts;

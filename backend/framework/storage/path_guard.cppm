@@ -31,13 +31,14 @@ namespace detail {
 
     if (upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL")
         return true;
-    if (upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) &&
-        upper[3] >= '1' && upper[3] <= '9')
+    if (upper.size() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) && upper[3] >= '1' &&
+        upper[3] <= '9')
         return true;
     return false;
 }
 
-[[nodiscard]] inline auto is_strict_subpath(const std::filesystem::path& base,
+[[nodiscard]] inline auto is_strict_subpath(
+    const std::filesystem::path& base,
     const std::filesystem::path& candidate) -> bool
 {
     auto b = base.generic_string();
@@ -58,8 +59,8 @@ namespace detail {
         return false;
     for (const char ch : tenant_id)
     {
-        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-            (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
+            ch == '_' || ch == '-';
         if (!ok)
             return false;
     }
@@ -107,9 +108,10 @@ namespace detail {
  * @brief Resolves `root_dir / tenant_id / key` with full canonical confinement
  *        and symlink escape rejection.
  */
-[[nodiscard]] inline auto resolve_confined_path(const std::filesystem::path& root_dir,
-    std::string_view tenant_id, std::string_view key)
-    -> std::expected<std::filesystem::path, cnetboot::framework::error::error_code>
+[[nodiscard]] inline auto resolve_confined_path(
+    const std::filesystem::path& root_dir,
+    std::string_view tenant_id,
+    std::string_view key) -> std::expected<std::filesystem::path, cnetboot::framework::error::error_code>
 {
     using error_code = cnetboot::framework::error::error_code;
 
@@ -121,8 +123,7 @@ namespace detail {
     if (ec || canonical_root.empty())
         return std::unexpected{error_code::system_internal_error};
 
-    const auto tenant_root = std::filesystem::weakly_canonical(
-        canonical_root / std::string{tenant_id}, ec);
+    const auto tenant_root = std::filesystem::weakly_canonical(canonical_root / std::string{tenant_id}, ec);
     if (ec || !detail::is_strict_subpath(canonical_root, tenant_root))
         return std::unexpected{error_code::auth_forbidden};
 

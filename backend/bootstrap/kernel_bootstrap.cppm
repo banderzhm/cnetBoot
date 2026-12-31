@@ -44,34 +44,40 @@ class cnetboot_module : public cnetmod::application::application_module
 {
 public:
     virtual void declare_offline_contract(const offline_contract_context&) const {}
-    [[nodiscard]] virtual auto requirements() const -> std::vector<std::type_index> { return {}; }
+    [[nodiscard]] virtual auto requirements() const -> std::vector<std::type_index>
+    {
+        return {};
+    }
 };
 
 // Registration is confined to startup. Existing explicit bindings win.
 class starters
 {
     cnetmod::application::component_collection& components_;
+
 public:
     explicit starters(cnetmod::application::component_collection& components)
-        : components_{components} {}
+        : components_{components}
+    {}
 
-    template<class T, class Factory>
+    template <class T, class Factory>
     auto provide(Factory factory, std::string name = {}, bool enabled = true) -> bool
     {
-        if (!enabled || components_.contains<T>(name)) return false;
+        if (!enabled || components_.contains<T>(name))
+            return false;
         components_.singleton<T>(std::move(name), std::move(factory));
         return true;
     }
 
-    template<class T, class... Required, class Factory>
+    template <class T, class... Required, class Factory>
     auto when_present(Factory factory) -> bool
     {
         return provide<T>(std::move(factory), {}, (components_.contains<Required>() && ...));
     }
 };
 
-using starter_hook = std::function<std::expected<void, std::string>(
-    cnetmod::application::registration_context&)>;
+using starter_hook =
+    std::function<std::expected<void, std::string>(cnetmod::application::registration_context&)>;
 
 struct diagnostics_options
 {
@@ -115,8 +121,7 @@ struct durable_wiring_state
     return options;
 }
 
-[[nodiscard]] inline auto soft_deleted_source()
-    -> cnetmod::application::repository_options
+[[nodiscard]] inline auto soft_deleted_source() -> cnetmod::application::repository_options
 {
     cnetmod::orm::logical_delete_config deleted_at;
     deleted_at.field_name = "deleted_at";
@@ -130,8 +135,7 @@ template <class T>
 [[nodiscard]] auto owned_repository(cnetmod::application::component_resolver& resolver)
     -> cnetmod::application::managed_repository<T>
 {
-    auto made =
-        resolver.get<cnetmod::application::repository_factory<T>>().make_repository();
+    auto made = resolver.get<cnetmod::application::repository_factory<T>>().make_repository();
     if (!made)
         throw std::system_error(made.error(), "repository handle cannot be created");
     return std::move(*made);
@@ -146,7 +150,8 @@ struct startup_migration_state
 class platform_module final : public cnetboot_module
 {
 public:
-    explicit platform_module(bool kernel_only = false,
+    explicit platform_module(
+        bool kernel_only = false,
         std::string api_title = "cnetBoot SaaS API",
         std::string api_version = "1.0.0") noexcept
         : kernel_only_{kernel_only},
@@ -154,10 +159,16 @@ public:
           api_version_{std::move(api_version)}
     {}
 
-    [[nodiscard]] auto kernel_only() const noexcept -> bool { return kernel_only_; }
+    [[nodiscard]] auto kernel_only() const noexcept -> bool
+    {
+        return kernel_only_;
+    }
 
     void declare_offline_contract(const offline_contract_context& context) const override;
-    void configure_starters(starter_hook hook) { starters_ = std::move(hook); }
+    void configure_starters(starter_hook hook)
+    {
+        starters_ = std::move(hook);
+    }
 
     void set_api_info(std::string title, std::string version)
     {
@@ -167,8 +178,7 @@ public:
 
     [[nodiscard]] auto name() const -> std::string_view override;
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] auto register_components(
-        cnetmod::application::registration_context& context)
+    [[nodiscard]] auto register_components(cnetmod::application::registration_context& context)
         -> std::expected<void, std::string> override;
     [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string> override;
@@ -190,7 +200,8 @@ private:
     std::shared_ptr<cnetmod::application::mysql_service> mysql_;
     const cnetmod::http::router* routes_{nullptr};
     cnetboot::framework::health::runtime_profile profile_{
-        cnetboot::framework::health::runtime_profile::dev_memory};
+        cnetboot::framework::health::runtime_profile::dev_memory
+    };
     std::string jwt_secret_;
     std::vector<std::string> cors_allow_origins_;
     bool auto_sync_permissions_{true};
@@ -200,18 +211,25 @@ private:
 struct host_finalizer final : cnetmod::application::application_module
 {
     using verifier = std::function<std::expected<void, std::string>(
-        const cnetmod::http::router&, const cnetboot::framework::web::openapi_builder&)>;
+        const cnetmod::http::router&,
+        const cnetboot::framework::web::openapi_builder&)>;
     verifier verify;
-    auto name() const -> std::string_view override { return "host_finalizer"; }
-    auto compose(cnetmod::application::composition_context& ctx) -> std::expected<void, std::string> override
+    auto name() const -> std::string_view override
+    {
+        return "host_finalizer";
+    }
+    auto compose(cnetmod::application::composition_context& ctx)
+        -> std::expected<void, std::string> override
     {
         scheduler_ = ctx.components.shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
         if (verify)
         {
             auto check = std::exchange(verify, {});
             const auto spec = ctx.components.shared<cnetboot::framework::web::openapi_builder>();
-            if (!spec) return std::unexpected{"OpenAPI builder unavailable"};
-            if (auto verified = check(ctx.routes, *spec); !verified) return verified;
+            if (!spec)
+                return std::unexpected{"OpenAPI builder unavailable"};
+            if (auto verified = check(ctx.routes, *spec); !verified)
+                return verified;
         }
         cnetboot::framework::web::wire::finalize_streams(ctx.routes, ctx.middleware);
         return {};
@@ -220,16 +238,18 @@ struct host_finalizer final : cnetmod::application::application_module
         -> cnetmod::task<std::expected<void, std::error_code>> override;
     auto on_stopping(cnetmod::application::application_runtime&) -> cnetmod::task<void> override
     {
-        if (scheduler_) scheduler_->stop();
+        if (scheduler_)
+            scheduler_->stop();
         co_return;
     }
+
 private:
     std::shared_ptr<cnetboot::framework::scheduler::distributed_job_scheduler> scheduler_;
 };
 
 // Keep component construction inside the native resolver, so cycles and
 // missing dependencies are still diagnosed before the listener starts.
-template<class Service, class... Dependencies>
+template <class Service, class... Dependencies>
 void default_service(cnetmod::application::component_collection& components)
 {
     static_assert(std::constructible_from<Service, std::shared_ptr<Dependencies>...>);
@@ -239,14 +259,11 @@ void default_service(cnetmod::application::component_collection& components)
         });
 }
 
-using module_catalog_factory =
-    std::function<std::vector<std::shared_ptr<cnetboot_module>>()>;
+using module_catalog_factory = std::function<std::vector<std::shared_ptr<cnetboot_module>>()>;
 
-using native_module_registrar =
-    std::function<void(cnetmod::application::application_builder&)>;
+using native_module_registrar = std::function<void(cnetmod::application::application_builder&)>;
 
-using native_offline_contract_declarator =
-    std::function<void(const offline_contract_context&)>;
+using native_offline_contract_declarator = std::function<void(const offline_contract_context&)>;
 
 struct native_extension
 {
@@ -254,10 +271,12 @@ struct native_extension
     native_offline_contract_declarator describe;
 
     native_extension(native_module_registrar registration, native_offline_contract_declarator contract)
-        : install{std::move(registration)}, describe{std::move(contract)}
+        : install{std::move(registration)},
+          describe{std::move(contract)}
     {
         if (!install || !describe)
-            throw std::invalid_argument("Native extension requires both registration and contract callbacks");
+            throw std::invalid_argument(
+                "Native extension requires both registration and contract callbacks");
     }
 };
 
@@ -278,11 +297,16 @@ struct offline_contract_bundle
     std::shared_ptr<framework::web::openapi_builder> openapi;
 };
 
-auto build_offline_contract_bundle(const std::vector<std::shared_ptr<cnetboot_module>>& catalog,
+auto build_offline_contract_bundle(
+    const std::vector<std::shared_ptr<cnetboot_module>>& catalog,
     const bootstrap_options& options) -> offline_contract_bundle;
-void register_modules(cnetmod::application::application_builder& builder,
-    std::vector<std::shared_ptr<cnetboot_module>> catalog, const bootstrap_options& options = {});
-auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cnetboot_module>> catalog,
+void register_modules(
+    cnetmod::application::application_builder& builder,
+    std::vector<std::shared_ptr<cnetboot_module>> catalog,
+    const bootstrap_options& options = {});
+auto run_catalog(
+    std::string configuration_file,
+    std::vector<std::shared_ptr<cnetboot_module>> catalog,
     const bootstrap_options& options) -> int;
 
 } // namespace cnetboot::bootstrap
@@ -291,11 +315,13 @@ namespace cnetboot::bootstrap {
 auto watch_configuration(cnetmod::application::application_host&, const std::string&) -> std::jthread;
 }
 
-CNETMOD_JSON(cnetboot::bootstrap::diagnostics_options,
+CNETMOD_JSON(
+    cnetboot::bootstrap::diagnostics_options,
     CNETMOD_JSON_FIELD(slow_job_ms),
     CNETMOD_JSON_FIELD(outbox_overdue_ms))
 
-CNETMOD_JSON(cnetboot::bootstrap::platform_options,
+CNETMOD_JSON(
+    cnetboot::bootstrap::platform_options,
     CNETMOD_JSON_FIELD(mapper_directory),
     CNETMOD_JSON_FIELD(runtime_profile),
     CNETMOD_JSON_FIELD(cors_allow_origins),

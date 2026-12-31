@@ -37,24 +37,23 @@ struct route_security_audit
     -> std::vector<permission_descriptor>;
 
 /// Performs a boot-time security & uniqueness audit on all registered routes.
-[[nodiscard]] auto verify_route_security(const cnetmod::http::router& routes)
-    -> route_security_audit;
+[[nodiscard]] auto verify_route_security(const cnetmod::http::router& routes) -> route_security_audit;
 
 /// Renders idempotent SQL statements (`INSERT IGNORE INTO sys_menu`) for every
 /// discovered permission code so database permission tables never drift from code.
-[[nodiscard]] auto render_permission_seed_sql(
-    const std::vector<permission_descriptor>& catalog) -> std::string;
+[[nodiscard]] auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalog)
+    -> std::string;
 
-[[nodiscard]] auto sync_mysql_permissions(const cnetmod::http::router& routes,
-    cnetmod::application::mysql_service& mysql)
-    -> cnetmod::task<std::expected<std::size_t, std::string>>;
+[[nodiscard]] auto sync_mysql_permissions(
+    const cnetmod::http::router& routes,
+    cnetmod::application::mysql_service& mysql) -> cnetmod::task<std::expected<std::size_t, std::string>>;
 
 /// Pluggable async sink for synchronizing discovered permissions into a backing store.
-using permission_upsert_fn = std::function<cnetmod::task<std::expected<void, std::string>>(
-    const permission_descriptor&)>;
+using permission_upsert_fn =
+    std::function<cnetmod::task<std::expected<void, std::string>>(const permission_descriptor&)>;
 
 /// Synchronizes every extracted permission into the target store idempotently.
-[[nodiscard]] auto sync_permissions(const cnetmod::http::router& routes,
-    permission_upsert_fn upsert) -> cnetmod::task<std::expected<std::size_t, std::string>>;
+[[nodiscard]] auto sync_permissions(const cnetmod::http::router& routes, permission_upsert_fn upsert)
+    -> cnetmod::task<std::expected<std::size_t, std::string>>;
 
 } // namespace cnetboot::security

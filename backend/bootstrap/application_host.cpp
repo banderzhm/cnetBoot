@@ -29,20 +29,19 @@ auto host_finalizer::on_started(app::application_runtime& runtime)
     {
         auto& exec = runtime.executor();
         const auto started = scheduler_->start_all(
-            [&runtime](std::string task_name,
-                std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)> fn)
-            {
-                return runtime.spawn_managed(std::move(task_name), std::move(fn));
-            },
-            [&exec](std::chrono::milliseconds delay, cnetmod::cancel_token& token)
-                -> cnetmod::task<bool>
-            {
+            [&runtime](
+                std::string task_name,
+                std::function<cnetmod::task<std::expected<void, std::error_code>>(cnetmod::cancel_token&)>
+                    fn) { return runtime.spawn_managed(std::move(task_name), std::move(fn)); },
+            [&exec](std::chrono::milliseconds delay, cnetmod::cancel_token& token) -> cnetmod::task<bool> {
                 co_return (co_await exec.sleep(delay, token)).has_value();
             });
         if (!started)
         {
-            logger::error{"cnetboot: failed to start distributed job scheduler: {}",
-                started.error().message()};
+            logger::error{
+                "cnetboot: failed to start distributed job scheduler: {}",
+                started.error().message()
+            };
             co_return std::unexpected{started.error()};
         }
         logger::info{"cnetboot: started {} scheduled background job(s)", *started};
@@ -67,21 +66,25 @@ auto host_finalizer::on_started(app::application_runtime& runtime)
     };
     for (const auto& mod : catalog)
         mod->declare_offline_contract(ctx);
-    if (options.native) options.native->describe(ctx);
+    if (options.native)
+        options.native->describe(ctx);
     return bundle;
 }
 
-void register_modules(app::application_builder& builder, std::vector<std::shared_ptr<cnetboot_module>> catalog,
+void register_modules(
+    app::application_builder& builder,
+    std::vector<std::shared_ptr<cnetboot_module>> catalog,
     const bootstrap_options& options)
 {
-    for (const auto& mod : catalog) builder.add_module(mod);
-    if (options.native) options.native->install(builder);
+    for (const auto& mod : catalog)
+        builder.add_module(mod);
+    if (options.native)
+        options.native->install(builder);
 
     auto finalizer = std::make_shared<host_finalizer>();
     finalizer->verify = [catalog = std::move(catalog), options](
-        const cnetmod::http::router& routes, const web::openapi_builder& live)
-        -> std::expected<void, std::string>
-    {
+                            const cnetmod::http::router& routes,
+                            const web::openapi_builder& live) -> std::expected<void, std::string> {
         const auto offline = build_offline_contract_bundle(catalog, options);
         if (web::wire::export_proto(routes) != web::wire::export_proto(offline.routes))
             return std::unexpected{"Live RPC methods differ from the offline Protobuf contract"};
@@ -94,7 +97,9 @@ void register_modules(app::application_builder& builder, std::vector<std::shared
     builder.add_module(std::move(finalizer));
 }
 
-auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cnetboot_module>> catalog,
+auto run_catalog(
+    std::string configuration_file,
+    std::vector<std::shared_ptr<cnetboot_module>> catalog,
     const bootstrap_options& options) -> int
 {
     auto builder = app::application_builder{options.app_name}
@@ -104,15 +109,13 @@ auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cne
     auto host = builder.build();
     if (!host)
     {
-        logger::critical{"{}: application build failed: {}",
-            options.app_name, host.error().describe()};
+        logger::critical{"{}: application build failed: {}", options.app_name, host.error().describe()};
         return 1;
     }
     auto watcher = watch_configuration(*host, configuration_file);
     if (const auto served = host->run(); !served)
     {
-        logger::critical{"{}: application run failed: {}",
-            options.app_name, served.error().message()};
+        logger::critical{"{}: application run failed: {}", options.app_name, served.error().message()};
         return 1;
     }
     return 0;

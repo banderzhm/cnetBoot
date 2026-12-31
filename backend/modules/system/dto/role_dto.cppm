@@ -34,18 +34,28 @@ struct admin_role_page
     admin_role_page out{.total = rows.total, .page = rows.page, .page_size = rows.page_size};
     out.items.reserve(rows.items.size());
     for (auto& role : rows.items)
-        out.items.push_back({.id = role.role_id, .name = std::move(role.role_name),
-            .code = std::move(role.role_key), .sort = role.role_sort,
-            .status = role.status == 0 ? "active" : "disabled"});
+        out.items.push_back(
+            {.id = role.role_id,
+                .name = std::move(role.role_name),
+                .code = std::move(role.role_key),
+                .sort = role.role_sort,
+                .status = role.status == 0 ? "active" : "disabled"});
     return out;
 }
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::admin_role_item,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(name), CNETMOD_JSON_FIELD(code),
-    CNETMOD_JSON_FIELD(sort), CNETMOD_JSON_FIELD(status))
+CNETMOD_JSON(
+    cnetboot::system::admin_role_item,
+    CNETMOD_JSON_FIELD(id),
+    CNETMOD_JSON_FIELD(name),
+    CNETMOD_JSON_FIELD(code),
+    CNETMOD_JSON_FIELD(sort),
+    CNETMOD_JSON_FIELD(status))
 
-CNETMOD_JSON(cnetboot::system::admin_role_page,
-    CNETMOD_JSON_FIELD(items), CNETMOD_JSON_FIELD(total),
-    CNETMOD_JSON_FIELD(page), CNETMOD_JSON_FIELD(page_size))
+CNETMOD_JSON(
+    cnetboot::system::admin_role_page,
+    CNETMOD_JSON_FIELD(items),
+    CNETMOD_JSON_FIELD(total),
+    CNETMOD_JSON_FIELD(page),
+    CNETMOD_JSON_FIELD(page_size))

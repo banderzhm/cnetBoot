@@ -83,7 +83,9 @@ struct billing_payment_fact_record
 
 } // namespace cnetboot::billing
 
-CNETMOD_MODEL(cnetboot::billing::billing_invoice_record, "billing_invoice",
+CNETMOD_MODEL(
+    cnetboot::billing::billing_invoice_record,
+    "billing_invoice",
     CNETMOD_FIELD(invoice_id, "invoice_id", varchar, PK),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
     CNETMOD_FIELD(subscription_id, "subscription_id", varchar),
@@ -100,7 +102,9 @@ CNETMOD_MODEL(cnetboot::billing::billing_invoice_record, "billing_invoice",
     CNETMOD_FIELD(created_at_ms, "created_at_ms", bigint),
     CNETMOD_FIELD(paid_at_ms, "paid_at_ms", bigint))
 
-CNETMOD_MODEL(cnetboot::billing::billing_subscription_record, "billing_subscription",
+CNETMOD_MODEL(
+    cnetboot::billing::billing_subscription_record,
+    "billing_subscription",
     CNETMOD_FIELD(subscription_id, "subscription_id", varchar, PK),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
     CNETMOD_FIELD(plan_id, "plan_id", varchar),
@@ -112,7 +116,9 @@ CNETMOD_MODEL(cnetboot::billing::billing_subscription_record, "billing_subscript
     CNETMOD_FIELD(cancel_at_period_end, "cancel_at_period_end", int_),
     CNETMOD_FIELD(updated_at_ms, "updated_at_ms", bigint))
 
-CNETMOD_MODEL(cnetboot::billing::billing_refund_record, "billing_refund",
+CNETMOD_MODEL(
+    cnetboot::billing::billing_refund_record,
+    "billing_refund",
     CNETMOD_FIELD(refund_id, "refund_id", varchar, PK),
     CNETMOD_FIELD(invoice_id, "invoice_id", varchar),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
@@ -127,7 +133,9 @@ CNETMOD_MODEL(cnetboot::billing::billing_refund_record, "billing_refund",
     CNETMOD_FIELD(created_at_ms, "created_at_ms", bigint),
     CNETMOD_FIELD(settled_at_ms, "settled_at_ms", bigint))
 
-CNETMOD_MODEL(cnetboot::billing::billing_journal_record, "billing_ledger_journal",
+CNETMOD_MODEL(
+    cnetboot::billing::billing_journal_record,
+    "billing_ledger_journal",
     CNETMOD_FIELD(id, "id", bigint, PK | AUTO_INC),
     CNETMOD_FIELD(journal_id, "journal_id", varchar),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
@@ -138,7 +146,9 @@ CNETMOD_MODEL(cnetboot::billing::billing_journal_record, "billing_ledger_journal
     CNETMOD_FIELD(reference, "reference", varchar),
     CNETMOD_FIELD(created_at_ms, "created_at_ms", bigint))
 
-CNETMOD_MODEL(cnetboot::billing::billing_payment_fact_record, "billing_payment_fact_dedup",
+CNETMOD_MODEL(
+    cnetboot::billing::billing_payment_fact_record,
+    "billing_payment_fact_dedup",
     CNETMOD_FIELD(rail_name, "rail_name", varchar, PK),
     CNETMOD_FIELD(provider_event_id, "provider_event_id", varchar, PK),
     CNETMOD_FIELD(fact_kind, "fact_kind", varchar),

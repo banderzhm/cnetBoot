@@ -40,7 +40,11 @@ auto oidc_auth_service::authorize(std::string_view provider_name)
     const auto state = co_await states_.issue(provider_name);
     const auto url = std::format(
         "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}",
-        cfg.authorize_url, cfg.client_id, cfg.redirect_uri, cfg.scopes, state);
+        cfg.authorize_url,
+        cfg.client_id,
+        cfg.redirect_uri,
+        cfg.scopes,
+        state);
     co_return dto::oidc_authorize_response{
         .provider = cfg.name,
         .state = state,
@@ -64,8 +68,7 @@ auto oidc_auth_service::callback(std::string_view provider_name, const dto::oidc
     if (!identity)
         co_return std::unexpected{identity.error()};
 
-    const auto user_id = co_await workspaces_->find_user_by_oidc(
-        identity->provider, identity->subject);
+    const auto user_id = co_await workspaces_->find_user_by_oidc(identity->provider, identity->subject);
     if (!user_id)
         co_return std::unexpected{error_code::user_not_found};
 

@@ -39,9 +39,12 @@ auto detail::upload_reader::next()
     for (;;)
     {
         chunk_ = co_await req_.receive_body_chunk();
-        if (req_.body_stream_error()) co_return std::unexpected{error::error_code::request_invalid_argument};
-        if (!chunk_) co_return std::span<const std::byte>{};
-        if (!chunk_->empty()) co_return std::as_bytes(std::span{chunk_->data(), chunk_->size()});
+        if (req_.body_stream_error())
+            co_return std::unexpected{error::error_code::request_invalid_argument};
+        if (!chunk_)
+            co_return std::span<const std::byte>{};
+        if (!chunk_->empty())
+            co_return std::as_bytes(std::span{chunk_->data(), chunk_->size()});
     }
 }
 
@@ -103,15 +106,14 @@ struct byte_range
 [[nodiscard]] auto sanitize_download_filename(std::string_view key) -> std::string
 {
     const auto slash = key.find_last_of("/\\");
-    const std::string_view base =
-        slash == std::string_view::npos ? key : key.substr(slash + 1);
+    const std::string_view base = slash == std::string_view::npos ? key : key.substr(slash + 1);
     std::string out;
     out.reserve(base.size());
     for (const char ch : base)
     {
         const unsigned char u = static_cast<unsigned char>(ch);
-        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') ||
-            (u >= '0' && u <= '9') || ch == '.' || ch == '_' || ch == '-')
+        if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= '0' && u <= '9') || ch == '.' ||
+            ch == '_' || ch == '-')
         {
             out.push_back(ch);
         }
@@ -123,8 +125,7 @@ struct byte_range
 
 } // namespace
 
-[[nodiscard]] auto parse_part_number_param(std::string_view raw)
-    -> std::optional<std::uint32_t>
+[[nodiscard]] auto parse_part_number_param(std::string_view raw) -> std::optional<std::uint32_t>
 {
     if (raw.empty())
         return std::nullopt;
@@ -135,8 +136,12 @@ struct byte_range
     return value;
 }
 
-void send_attachment(cnetmod::http::request_context& req, std::string_view key,
-    std::uint64_t total, chunk_reader read, bool head)
+void send_attachment(
+    cnetmod::http::request_context& req,
+    std::string_view key,
+    std::uint64_t total,
+    chunk_reader read,
+    bool head)
 {
 
     const auto range_hdr = req.get_header("Range");
@@ -159,23 +164,18 @@ void send_attachment(cnetmod::http::request_context& req, std::string_view key,
         partial = true;
     }
 
-    const std::uint64_t content_length =
-        total == 0U ? 0U : (end - start + 1U);
+    const std::uint64_t content_length = total == 0U ? 0U : (end - start + 1U);
     const auto filename = sanitize_download_filename(key);
     auto& resp = req.resp();
-    resp.set_status(partial
-            ? cnetmod::http::status::partial_content
-            : cnetmod::http::status::ok)
+    resp.set_status(partial ? cnetmod::http::status::partial_content : cnetmod::http::status::ok)
         .set_header("Content-Type", "application/octet-stream")
         .set_header("Accept-Ranges", "bytes")
         .set_header("Content-Length", std::to_string(content_length))
         .set_header("X-Content-Type-Options", "nosniff")
-        .set_header("Content-Disposition",
-            std::format("attachment; filename=\"{}\"", filename));
+        .set_header("Content-Disposition", std::format("attachment; filename=\"{}\"", filename));
     if (partial)
     {
-        resp.set_header("Content-Range",
-            std::format("bytes {}-{}/{}", start, end, total));
+        resp.set_header("Content-Range", std::format("bytes {}-{}/{}", start, end, total));
     }
     if (head || content_length == 0U)
         return;
@@ -193,8 +193,7 @@ void send_attachment(cnetmod::http::request_context& req, std::string_view key,
     });
     auto body_source = std::make_shared<cnetmod::http::response_body_source>(
         [cursor](cnetmod::cancel_token& token)
-            -> cnetmod::task<std::optional<cnetmod::http::request_body_chunk>>
-        {
+            -> cnetmod::task<std::optional<cnetmod::http::request_body_chunk>> {
             if (token.is_cancelled() || cursor->remaining == 0U)
                 co_return std::nullopt;
             const auto chunk = co_await cursor->read(cursor->offset, cursor->remaining);

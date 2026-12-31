@@ -32,19 +32,20 @@ namespace scheduler = fw::scheduler;
 namespace web = fw::web;
 } // namespace
 
-static void register_openapi(cnetmod::http::router& routes, const std::shared_ptr<web::openapi_builder>& openapi)
+static void register_openapi(
+    cnetmod::http::router& routes,
+    const std::shared_ptr<web::openapi_builder>& openapi)
 {
     web::api_router api{routes, openapi};
-    api.raw_get({
+    api.raw_get(
+        {
             .path = "/openapi.json",
             .summary = "Export OpenAPI 3.1 specification",
             .operation_id = "getOpenApiSpec",
             .tag = "platform",
             .is_anonymous = true,
         },
-        [spec = openapi](cnetmod::http::request_context& req)
-            -> cnetmod::task<void>
-        {
+        [spec = openapi](cnetmod::http::request_context& req) -> cnetmod::task<void> {
             web::respond_document(req, spec->build_document());
             co_return;
         });
@@ -52,11 +53,11 @@ static void register_openapi(cnetmod::http::router& routes, const std::shared_pt
 
 void platform_module::declare_offline_contract(const offline_contract_context& context) const
 {
-    if (!kernel_only_) register_openapi(context.routes, context.openapi);
+    if (!kernel_only_)
+        register_openapi(context.routes, context.openapi);
 }
 
-auto platform_module::compose(app::composition_context& context)
-    -> std::expected<void, std::string>
+auto platform_module::compose(app::composition_context& context) -> std::expected<void, std::string>
 {
     routes_ = &context.routes;
     auto& di = context.components;
@@ -78,10 +79,11 @@ auto platform_module::compose(app::composition_context& context)
                 .interval = std::chrono::milliseconds{2000},
                 .lock_ttl = std::chrono::milliseconds{15000},
                 .run_immediately = true,
-                .guarded_handler = [relay = outbox_relay](scheduler::job_context job) -> cnetmod::task<std::expected<void, std::string>>
-                {
+                .guarded_handler = [relay = outbox_relay](scheduler::job_context job)
+                    -> cnetmod::task<std::expected<void, std::string>> {
                     const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::system_clock::now().time_since_epoch()).count();
+                        std::chrono::system_clock::now().time_since_epoch())
+                                            .count();
                     const auto rep = co_await relay->poll_once(now_ms, job.cancellation);
                     if (!rep)
                         co_return std::unexpected{rep.error()};
@@ -101,8 +103,7 @@ auto platform_module::compose(app::composition_context& context)
         register_openapi(context.routes, openapi);
         context.routes.get(
             "/openapi/client.ts",
-            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
-            {
+            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void> {
                 req.text(cnetmod::http::status::ok, web::emit_typescript_sdk(*openapi));
                 req.resp().set_header("Content-Type", "text/typescript; charset=utf-8");
                 co_return;
@@ -111,10 +112,10 @@ auto platform_module::compose(app::composition_context& context)
 
         context.routes.get(
             "/docs",
-            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void>
-            {
-                req.text(cnetmod::http::status::ok,
-                         web::render_docs_html(openapi->info().title, "/openapi.json"));
+            [openapi](cnetmod::http::request_context& req) -> cnetmod::task<void> {
+                req.text(
+                    cnetmod::http::status::ok,
+                    web::render_docs_html(openapi->info().title, "/openapi.json"));
                 req.resp().set_header("Content-Type", "text/html; charset=utf-8");
                 co_return;
             },
@@ -122,8 +123,7 @@ auto platform_module::compose(app::composition_context& context)
 
         context.routes.on_unmatched(
             [](cnetmod::http::request_context& req,
-               const cnetmod::http::unmatched_request& unmatched) -> cnetmod::task<void>
-            {
+                const cnetmod::http::unmatched_request& unmatched) -> cnetmod::task<void> {
                 const auto code = unmatched.status == cnetmod::http::status::method_not_allowed
                     ? fw::error::error_code::request_method_not_allowed
                     : fw::error::error_code::request_not_found;

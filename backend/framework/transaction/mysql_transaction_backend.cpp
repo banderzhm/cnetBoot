@@ -8,32 +8,30 @@ import cnetmod.orm;
 
 namespace cnetboot::framework::transaction {
 
-mysql_transaction_backend::mysql_transaction_backend(
-    cnetmod::application::mysql_service& mysql) noexcept
+mysql_transaction_backend::mysql_transaction_backend(cnetmod::application::mysql_service& mysql) noexcept
     : mysql_{&mysql}
-{
-}
+{}
 
-auto mysql_transaction_backend::begin()
-    -> cnetmod::task<std::expected<void, std::string>>
+auto mysql_transaction_backend::begin() -> cnetmod::task<std::expected<void, std::string>>
 {
-    if (active_conn_) co_return std::unexpected{"Transaction already active"};
+    if (active_conn_)
+        co_return std::unexpected{"Transaction already active"};
     ambiguous_ = false;
     auto conn = co_await mysql_->acquire();
     if (!conn)
-        co_return std::unexpected{std::format(
-            "failed to acquire mysql connection for transaction: {}",
-            conn.error().message())};
+        co_return std::unexpected{
+            std::format("failed to acquire mysql connection for transaction: {}", conn.error().message())
+        };
 
     auto tx = co_await cnetmod::mysql::transaction::begin(conn->get());
-    if (!tx) co_return std::unexpected{tx.error()};
+    if (!tx)
+        co_return std::unexpected{tx.error()};
     active_conn_.emplace(std::move(*conn));
     transaction_.emplace(std::move(*tx));
     co_return {};
 }
 
-auto mysql_transaction_backend::commit()
-    -> cnetmod::task<std::expected<void, std::string>>
+auto mysql_transaction_backend::commit() -> cnetmod::task<std::expected<void, std::string>>
 {
     if (!active_conn_ || !transaction_ || transaction_->is_committed())
         co_return std::unexpected{"no active mysql transaction to commit"};
@@ -56,7 +54,8 @@ auto mysql_transaction_backend::rollback() -> cnetmod::task<void>
     {
         try
         {
-            if (ambiguous_) (*active_conn_)->close();
+            if (ambiguous_)
+                (*active_conn_)->close();
             else
             {
                 // A rejected commit consumes the SDK guard. Roll back on the

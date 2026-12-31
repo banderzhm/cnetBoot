@@ -10,8 +10,7 @@ import cnetboot.framework.feature_flags.record;
 namespace cnetboot::framework::feature_flags {
 namespace {
 
-[[nodiscard]] auto parse_csv_set(std::string_view text)
-    -> std::unordered_set<std::string>
+[[nodiscard]] auto parse_csv_set(std::string_view text) -> std::unordered_set<std::string>
 {
     std::unordered_set<std::string> out;
     while (!text.empty())
@@ -36,21 +35,21 @@ namespace {
 mysql_feature_flag_loader::mysql_feature_flag_loader(
     cnetmod::application::managed_repository<feature_flag_record> records,
     feature_flag_service& flags) noexcept
-    : records_{std::move(records)}, flags_{&flags}
-{
-}
+    : records_{std::move(records)},
+      flags_{&flags}
+{}
 
-auto mysql_feature_flag_loader::sync_once()
-    -> cnetmod::task<std::expected<std::size_t, std::string>>
+auto mysql_feature_flag_loader::sync_once() -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
     co_return co_await cnetboot::framework::db::retry_idempotent_db(
-        [this]() -> cnetmod::task<std::expected<std::size_t, std::string>>
-        {
+        [this]() -> cnetmod::task<std::expected<std::size_t, std::string>> {
             auto result = co_await records_.list();
             if (!result.ok())
             {
-                if (!result.error_msg.empty()) co_return std::unexpected{result.error_msg};
-                if (result.framework_error) co_return std::unexpected{result.framework_error.message()};
+                if (!result.error_msg.empty())
+                    co_return std::unexpected{result.error_msg};
+                if (result.framework_error)
+                    co_return std::unexpected{result.framework_error.message()};
                 co_return std::unexpected{"feature flag query failed"};
             }
 
@@ -58,13 +57,14 @@ auto mysql_feature_flag_loader::sync_once()
             rules.reserve(result.data.size());
             for (auto& row : result.data)
             {
-                rules.push_back(feature_flag_rule{
-                    .key = std::move(row.flag_key),
-                    .enabled = row.enabled != 0,
-                    .rollout_percentage = row.rollout_percentage,
-                    .tenant_allowlist = parse_csv_set(row.tenant_allowlist),
-                    .user_allowlist = parse_csv_set(row.user_allowlist),
-                });
+                rules.push_back(
+                    feature_flag_rule{
+                        .key = std::move(row.flag_key),
+                        .enabled = row.enabled != 0,
+                        .rollout_percentage = row.rollout_percentage,
+                        .tenant_allowlist = parse_csv_set(row.tenant_allowlist),
+                        .user_allowlist = parse_csv_set(row.user_allowlist),
+                    });
             }
 
             const auto count = rules.size();

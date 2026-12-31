@@ -27,8 +27,7 @@ struct readiness_report
     [[nodiscard]] auto to_json() const -> std::string;
 };
 
-using probe_check_fn =
-    std::function<cnetmod::task<probe_check_result>()>;
+using probe_check_fn = std::function<cnetmod::task<probe_check_result>()>;
 
 class readiness_aggregator
 {
@@ -55,12 +54,12 @@ struct runtime_metrics_snapshot
     std::size_t outbound_idle_connections{0};
 };
 
-[[nodiscard]] auto render_runtime_prometheus_metrics(
-    const runtime_metrics_snapshot& snapshot) -> std::string;
+[[nodiscard]] auto render_runtime_prometheus_metrics(const runtime_metrics_snapshot& snapshot)
+    -> std::string;
 
 [[nodiscard]] auto liveness_handler() -> cnetmod::http::handler_fn;
 
-[[nodiscard]] auto readiness_handler(
-    std::shared_ptr<readiness_aggregator> aggregator) -> cnetmod::http::handler_fn;
+[[nodiscard]] auto readiness_handler(std::shared_ptr<readiness_aggregator> aggregator)
+    -> cnetmod::http::handler_fn;
 
 } // namespace cnetboot::framework::health

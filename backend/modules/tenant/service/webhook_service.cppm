@@ -37,11 +37,15 @@ struct webhook_delivery
 
 using webhook_transport = std::function<cnetmod::task<bool>(const webhook_delivery&)>;
 
-[[nodiscard]] auto sign_webhook_payload(std::string_view secret,
-    std::int64_t timestamp_sec, std::string_view payload) -> std::string;
+[[nodiscard]] auto sign_webhook_payload(
+    std::string_view secret,
+    std::int64_t timestamp_sec,
+    std::string_view payload) -> std::string;
 
-[[nodiscard]] auto verify_webhook_signature(std::string_view secret,
-    std::int64_t timestamp_sec, std::string_view payload,
+[[nodiscard]] auto verify_webhook_signature(
+    std::string_view secret,
+    std::int64_t timestamp_sec,
+    std::string_view payload,
     std::string_view signature) noexcept -> bool;
 
 struct webhook_dispatch_result
@@ -49,7 +53,10 @@ struct webhook_dispatch_result
     std::size_t matched{};
     std::size_t delivered{};
 
-    [[nodiscard]] auto complete() const noexcept -> bool { return matched == delivered; }
+    [[nodiscard]] auto complete() const noexcept -> bool
+    {
+        return matched == delivered;
+    }
 };
 
 class webhook_dispatcher
@@ -57,19 +64,20 @@ class webhook_dispatcher
 public:
     explicit webhook_dispatcher(webhook_transport transport) noexcept;
 
-    auto register_subscription(const tenant_scope& scope,
-        webhook_subscription subscription) -> cnetmod::task<void>;
+    auto register_subscription(const tenant_scope& scope, webhook_subscription subscription)
+        -> cnetmod::task<void>;
 
     auto hydrate(webhook_subscription subscription) -> cnetmod::task<void>;
     auto update_subscription(webhook_subscription settings) -> cnetmod::task<void>;
     auto remove_subscription(std::string_view tenant_id, std::string_view id) -> cnetmod::task<void>;
 
-    [[nodiscard]] auto dispatch_report(const tenant_scope& scope,
-        std::string_view event_type, std::string payload, std::int64_t outbox_id = 0)
-        -> cnetmod::task<webhook_dispatch_result>;
+    [[nodiscard]] auto dispatch_report(
+        const tenant_scope& scope,
+        std::string_view event_type,
+        std::string payload,
+        std::int64_t outbox_id = 0) -> cnetmod::task<webhook_dispatch_result>;
 
-    [[nodiscard]] auto dispatch(const tenant_scope& scope,
-        std::string_view event_type, std::string payload)
+    [[nodiscard]] auto dispatch(const tenant_scope& scope, std::string_view event_type, std::string payload)
         -> cnetmod::task<std::size_t>;
 
 private:
@@ -79,8 +87,9 @@ private:
     webhook_transport transport_;
 };
 
-[[nodiscard]] auto make_webhook_reactor(webhook_dispatcher& dispatcher,
-    const tenant_capsule_store& capsules, std::string topic_pattern = "*")
-    -> event_reactor;
+[[nodiscard]] auto make_webhook_reactor(
+    webhook_dispatcher& dispatcher,
+    const tenant_capsule_store& capsules,
+    std::string topic_pattern = "*") -> event_reactor;
 
 } // namespace cnetboot::tenant

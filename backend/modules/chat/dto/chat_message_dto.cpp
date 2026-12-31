@@ -35,7 +35,8 @@ namespace {
 
 auto normalize_context(const std::optional<cnetmod::json::raw_value>& input) -> std::optional<std::string>
 {
-    if (!input || input->is_null()) return std::string{};
+    if (!input || input->is_null())
+        return std::string{};
     if (input->is_string())
     {
         if (auto text = cnetmod::json::from_document<std::string>(*input))
@@ -57,7 +58,8 @@ auto normalize_context(const std::optional<cnetmod::json::raw_value>& input) -> 
 auto to_command(const chat_message_request& body)
     -> std::expected<cnetboot::chat::validated_message, std::string>
 {
-    if (!body.content) return std::unexpected{std::string{"content must be a string"}};
+    if (!body.content)
+        return std::unexpected{std::string{"content must be a string"}};
     auto context = normalize_context(body.context);
     if (!context)
         return std::unexpected{std::string{"context must be a string, JSON object, or JSON array"}};
@@ -77,16 +79,21 @@ auto to_command(const chat_message_request& body)
 auto project(const cnetboot::chat::chat_turn& turn) -> chat_turn_response
 {
     chat_turn_response response{.message = project(turn.assistant_message)};
-    if (!turn.reasoning_content.empty()) response.reasoning = turn.reasoning_content;
+    if (!turn.reasoning_content.empty())
+        response.reasoning = turn.reasoning_content;
     return response;
 }
 
 auto stream_done_payload(const cnetboot::chat::chat_message& message) -> std::string
 {
-    return cnetmod::json::write(chat_stream_done_response{
-        .messageId = message.id, .content = message.content,
-        .tokensIn = message.tokens_in, .tokensOut = message.tokens_out,
-    }).value_or(std::string{});
+    return cnetmod::json::write(
+        chat_stream_done_response{
+            .messageId = message.id,
+            .content = message.content,
+            .tokensIn = message.tokens_in,
+            .tokensOut = message.tokens_out,
+        })
+        .value_or(std::string{});
 }
 
 } // namespace cnetboot::chat::dto

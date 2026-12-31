@@ -10,7 +10,6 @@ import cnetboot.framework.saas.graceful_drain;
 
 export namespace cnetboot::framework::saas {
 
-
 enum class job_status
 {
     pending,
@@ -24,15 +23,19 @@ enum class job_status
 {
     switch (status)
     {
-    case job_status::pending:   return "pending";
-    case job_status::running:   return "running";
-    case job_status::completed: return "completed";
-    case job_status::failed:    return "failed";
-    case job_status::cancelled: return "cancelled";
+        case job_status::pending:
+            return "pending";
+        case job_status::running:
+            return "running";
+        case job_status::completed:
+            return "completed";
+        case job_status::failed:
+            return "failed";
+        case job_status::cancelled:
+            return "cancelled";
     }
     return "pending";
 }
-
 
 struct async_job_record
 {
@@ -47,11 +50,12 @@ struct async_job_record
     std::int64_t updated_at_ms{};
 };
 
-
 class job_context
 {
 public:
-    job_context(const tenant_scope& scope, std::function<void(int)> progress_cb,
+    job_context(
+        const tenant_scope& scope,
+        std::function<void(int)> progress_cb,
         std::function<bool()> cancel_check) noexcept;
 
     [[nodiscard]] auto scope() const noexcept -> const tenant_scope&;
@@ -64,10 +68,8 @@ private:
     std::function<bool()> cancel_check_;
 };
 
-
-using job_work_fn = std::function<
-    cnetmod::task<std::expected<std::string, std::string>>(const job_context&)>;
-
+using job_work_fn =
+    std::function<cnetmod::task<std::expected<std::string, std::string>>(const job_context&)>;
 
 /**
  * @brief Tenant-isolated async batch job runner with progress tracking,
@@ -79,8 +81,7 @@ public:
     explicit async_job_runner(drain_tracker* drain = nullptr) noexcept;
 
     [[nodiscard]] auto run(const tenant_scope& scope, std::string kind, job_work_fn work)
-        -> cnetmod::task<std::expected<async_job_record,
-            cnetboot::framework::error::error_code>>;
+        -> cnetmod::task<std::expected<async_job_record, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto find(const tenant_scope& scope, std::string_view job_id) const
         -> cnetmod::task<std::expected<async_job_record, cnetboot::framework::error::error_code>>;

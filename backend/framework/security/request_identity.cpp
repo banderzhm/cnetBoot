@@ -7,14 +7,13 @@ import cnetboot.framework.security.current_user;
 
 namespace cnetboot::security {
 
-auto current_principal(cnetmod::http::request_context& request) noexcept
-    -> const current_user*
+auto current_principal(cnetmod::http::request_context& request) noexcept -> const current_user*
 {
     return request.scope().find<current_user>();
 }
 
-auto audit_actor_from(const cnetmod::http::request_context& request,
-    const current_user* principal) -> cnetboot::framework::audit_actor
+auto audit_actor_from(const cnetmod::http::request_context& request, const current_user* principal)
+    -> cnetboot::framework::audit_actor
 {
     cnetboot::framework::audit_actor actor;
     actor.ip = request.client_address();

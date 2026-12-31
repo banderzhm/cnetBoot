@@ -38,8 +38,7 @@ public:
           capsules_{std::move(capsules)},
           bank_{std::move(bank)},
           options_{std::move(options)}
-    {
-    }
+    {}
 
     [[nodiscard]] auto configured() const noexcept -> bool override
     {
@@ -66,11 +65,12 @@ public:
         if (!bank_)
             co_return co_await inner_->complete(guarded);
 
-        const bool fast_mode =
-            guarded.service_tier == "fast" || guarded.service_tier == "priority";
+        const bool fast_mode = guarded.service_tier == "fast" || guarded.service_tier == "priority";
         const auto est = estimate_gas(guarded, fast_mode);
         auto reservation = co_await bank_->reserve(
-            *scope, est, guarded.model.empty() ? std::string{"default"} : guarded.model);
+            *scope,
+            est,
+            guarded.model.empty() ? std::string{"default"} : guarded.model);
         if (!reservation)
             co_return std::unexpected{error_code::request_rate_limited};
 
@@ -82,10 +82,9 @@ public:
             co_return std::unexpected{result.error()};
         }
 
-        const int reasoning_tokens =
-            static_cast<int>((result->reasoning_content.size() + 3) / 4);
-        const auto exact = options_.pricing.exact_cost(
-            result->tokens_in, result->tokens_out, reasoning_tokens, fast_mode);
+        const int reasoning_tokens = static_cast<int>((result->reasoning_content.size() + 3) / 4);
+        const auto exact =
+            options_.pricing.exact_cost(result->tokens_in, result->tokens_out, reasoning_tokens, fast_mode);
         co_await lease.settle(std::max<std::int64_t>(1, exact));
         co_return result;
     }
@@ -121,25 +120,22 @@ public:
             co_return;
         }
 
-        const bool fast_mode =
-            request.service_tier == "fast" || request.service_tier == "priority";
+        const bool fast_mode = request.service_tier == "fast" || request.service_tier == "priority";
         const auto est = estimate_gas(request, fast_mode);
-        auto events = stream_with_gas(
-            *inner_, *scope, *bank_, options_.pricing, std::move(request), est);
+        auto events = stream_with_gas(*inner_, *scope, *bank_, options_.pricing, std::move(request), est);
         while (auto ev = co_await events.next())
             co_yield std::move(*ev);
     }
 
 private:
     [[nodiscard]] auto resolve_scope(std::string_view req_tenant) const
-        -> std::expected<cnetboot::framework::saas::tenant_scope,
-            cnetboot::framework::error::error_code>
+        -> std::expected<cnetboot::framework::saas::tenant_scope, cnetboot::framework::error::error_code>
     {
         using error_code = cnetboot::framework::error::error_code;
         namespace saas = cnetboot::framework::saas;
 
-        const std::string_view tid =
-            !req_tenant.empty() ? req_tenant : std::string_view{options_.default_tenant};
+        const std::string_view tid = !req_tenant.empty() ? req_tenant
+                                                         : std::string_view{options_.default_tenant};
         if (capsules_)
         {
             if (auto issued = saas::tenant_scope_issuer::issue_from_store(*capsules_, tid))
@@ -153,12 +149,13 @@ private:
         return *saas::tenant_scope_issuer::issue(std::move(fallback));
     }
 
-    [[nodiscard]] auto estimate_gas(const llm_request& req, bool fast_mode) const noexcept
-        -> std::int64_t
+    [[nodiscard]] auto estimate_gas(const llm_request& req, bool fast_mode) const noexcept -> std::int64_t
     {
         const auto est = options_.pricing.exact_cost(
-            256, std::max(req.max_tokens, 256),
-            req.thinking_budget.value_or(0), fast_mode);
+            256,
+            std::max(req.max_tokens, 256),
+            req.thinking_budget.value_or(0),
+            fast_mode);
         return std::max<std::int64_t>(options_.default_estimated_gas, est);
     }
 

@@ -25,13 +25,13 @@ using error_code = cnetboot::framework::error::error_code;
 [[nodiscard]] auto valid_registration_password(std::string_view password) -> bool
 {
     const auto contains = [password](char first, char last) {
-        return std::ranges::any_of(password,
-            [first, last](char value) { return value >= first && value <= last; });
+        return std::ranges::any_of(password, [first, last](char value) {
+            return value >= first && value <= last;
+        });
     };
-    return password.size() >= 12 && password.size() <= 128 &&
-        contains('a', 'z') && contains('A', 'Z') && contains('0', '9') &&
-        !std::ranges::any_of(password,
-            [](unsigned char value) { return value < 32 || value > 126; });
+    return password.size() >= 12 && password.size() <= 128 && contains('a', 'z') && contains('A', 'Z') &&
+        contains('0', '9') &&
+        !std::ranges::any_of(password, [](unsigned char value) { return value < 32 || value > 126; });
 }
 
 } // namespace
@@ -61,8 +61,7 @@ auto auth_service::register_email(email_registration_request credentials)
     -> cnetmod::task<std::expected<email_registration_response, error_code>>
 {
     credentials.email = normalize_account_email(credentials.email);
-    if (!valid_account_email(credentials.email) ||
-        !valid_registration_password(credentials.password))
+    if (!valid_account_email(credentials.email) || !valid_registration_password(credentials.password))
         co_return std::unexpected{error_code::request_invalid_argument};
 
     if (auto available = co_await check_email_available(credentials.email); !available)
@@ -70,7 +69,9 @@ auto auth_service::register_email(email_registration_request credentials)
 
     auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(
-        executor.cpu_pool(), executor.event_loop(), std::move(credentials.password));
+        executor.cpu_pool(),
+        executor.event_loop(),
+        std::move(credentials.password));
     if (!encoded)
         co_return std::unexpected{error_code::system_internal_error};
 
@@ -79,8 +80,7 @@ auto auth_service::register_email(email_registration_request credentials)
     const auto role_key = options_.default_registration_role;
     auto created = co_await users_->transaction<void>(
         [email, internal_name = std::move(internal_name), hash = std::move(*encoded), role_key](
-            auto& unit) -> cnetmod::task<std::expected<void, std::string>>
-        {
+            auto& unit) -> cnetmod::task<std::expected<void, std::string>> {
             auto roles = unit.template mapper<sys_role>();
             cnetmod::orm::query_wrapper<sys_role> role_query;
             role_query.eq(&sys_role::role_key, role_key).eq(&sys_role::status, 0);
@@ -99,7 +99,9 @@ auto auth_service::register_email(email_registration_request credentials)
             if (!inserted.ok())
             {
                 co_return std::unexpected{std::string{
-                    inserted.error_code == 1062 ? "registration conflict" : "registration user insert failed"}};
+                    inserted.error_code == 1062 ? "registration conflict"
+                                                : "registration user insert failed"
+                }};
             }
             if (user.user_id <= 0 || inserted.affected_rows != 1)
                 co_return std::unexpected{std::string{"registration user insert failed"}};
@@ -112,15 +114,15 @@ auto auth_service::register_email(email_registration_request credentials)
         });
     if (!created)
     {
-        co_return std::unexpected{created.error() == "registration conflict"
-            ? error_code::user_conflict
-            : error_code::upstream_unavailable};
+        co_return std::unexpected{
+            created.error() == "registration conflict" ? error_code::user_conflict
+                                                       : error_code::upstream_unavailable
+        };
     }
     co_return email_registration_response{.email = email, .email_verified = false};
 }
 
-auto auth_service::claim_guest(std::int64_t user_id,
-    email_registration_request credentials)
+auto auth_service::claim_guest(std::int64_t user_id, email_registration_request credentials)
     -> cnetmod::task<std::expected<email_registration_response, error_code>>
 {
     if (user_id <= 0)
@@ -140,8 +142,7 @@ auto auth_service::claim_guest(std::int64_t user_id,
     if (found.data.empty())
         co_return std::unexpected{error_code::request_not_found};
     auto user = std::move(found.data.front());
-    if (!options_.guest_email_domain.empty() &&
-        !user.email.ends_with(options_.guest_email_domain))
+    if (!options_.guest_email_domain.empty() && !user.email.ends_with(options_.guest_email_domain))
         co_return std::unexpected{error_code::auth_forbidden};
 
     if (auto available = co_await check_email_available(credentials.email); !available)
@@ -149,7 +150,9 @@ auto auth_service::claim_guest(std::int64_t user_id,
 
     auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(
-        executor.cpu_pool(), executor.event_loop(), std::move(credentials.password));
+        executor.cpu_pool(),
+        executor.event_loop(),
+        std::move(credentials.password));
     if (!encoded)
         co_return std::unexpected{error_code::system_internal_error};
 
@@ -159,12 +162,11 @@ auto auth_service::claim_guest(std::int64_t user_id,
     auto updated = co_await users_->update_by_id(user);
     if (!updated.ok())
     {
-        co_return std::unexpected{updated.error_code == 1062
-            ? error_code::user_conflict
-            : error_code::upstream_unavailable};
+        co_return std::unexpected{
+            updated.error_code == 1062 ? error_code::user_conflict : error_code::upstream_unavailable
+        };
     }
     co_return email_registration_response{.email = user.email, .email_verified = false};
 }
-
 
 } // namespace cnetboot::system

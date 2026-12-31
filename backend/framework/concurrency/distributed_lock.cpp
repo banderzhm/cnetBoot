@@ -11,8 +11,9 @@ import cnetmod.protocol.redis;
 namespace cnetboot::framework::concurrency {
 
 auto in_memory_lock_store::try_acquire(
-    std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
-    -> cnetmod::task<std::expected<bool, std::string>>
+    std::string_view key,
+    std::string_view token,
+    std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
     co_await mutex_.lock();
@@ -42,8 +43,9 @@ auto in_memory_lock_store::release(std::string_view key, std::string_view token)
 }
 
 auto in_memory_lock_store::extend(
-    std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
-    -> cnetmod::task<std::expected<bool, std::string>>
+    std::string_view key,
+    std::string_view token,
+    std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
     co_await mutex_.lock();
@@ -57,15 +59,19 @@ auto in_memory_lock_store::extend(
 
 redis_lock_store::redis_lock_store(cnetmod::redis::redis_template& redis) noexcept
     : redis_{&redis}
-{
-}
+{}
 
 auto redis_lock_store::try_acquire(
-    std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
-    -> cnetmod::task<std::expected<bool, std::string>>
+    std::string_view key,
+    std::string_view token,
+    std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>>
 {
-    const auto res = co_await redis_->acquire_lease(key, token, std::max(ttl, std::chrono::milliseconds{1}));
-    if (!res) co_return std::unexpected{res.error().message()};
+    const auto res = co_await redis_->acquire_lease(
+        key,
+        token,
+        std::max(ttl, std::chrono::milliseconds{1}));
+    if (!res)
+        co_return std::unexpected{res.error().message()};
     co_return *res;
 }
 
@@ -73,31 +79,33 @@ auto redis_lock_store::release(std::string_view key, std::string_view token)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto res = co_await redis_->release_lease(key, token);
-    if (!res) co_return std::unexpected{res.error().message()};
+    if (!res)
+        co_return std::unexpected{res.error().message()};
     co_return *res;
 }
 
-auto redis_lock_store::extend(
-    std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
+auto redis_lock_store::extend(std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto res = co_await redis_->renew_lease(key, token, std::max(ttl, std::chrono::milliseconds{1}));
-    if (!res) co_return std::unexpected{res.error().message()};
+    if (!res)
+        co_return std::unexpected{res.error().message()};
     co_return *res;
 }
 
 lock_lease::lock_lease(lock_store& store, std::string key, std::string token) noexcept
-    : store_{&store}, key_{std::move(key)}, token_{std::move(token)}, active_{true}
-{
-}
+    : store_{&store},
+      key_{std::move(key)},
+      token_{std::move(token)},
+      active_{true}
+{}
 
 lock_lease::lock_lease(lock_lease&& other) noexcept
     : store_{std::exchange(other.store_, nullptr)},
       key_{std::move(other.key_)},
       token_{std::move(other.token_)},
       active_{std::exchange(other.active_, false)}
-{
-}
+{}
 
 auto lock_lease::operator=(lock_lease&& other) noexcept -> lock_lease&
 {
@@ -111,20 +119,27 @@ auto lock_lease::operator=(lock_lease&& other) noexcept -> lock_lease&
     return *this;
 }
 
-auto lock_lease::active() const noexcept -> bool { return active_; }
-auto lock_lease::key() const noexcept -> std::string_view { return key_; }
-auto lock_lease::token() const noexcept -> std::string_view { return token_; }
+auto lock_lease::active() const noexcept -> bool
+{
+    return active_;
+}
+auto lock_lease::key() const noexcept -> std::string_view
+{
+    return key_;
+}
+auto lock_lease::token() const noexcept -> std::string_view
+{
+    return token_;
+}
 
-auto lock_lease::extend(std::chrono::milliseconds ttl)
-    -> cnetmod::task<std::expected<bool, std::string>>
+auto lock_lease::extend(std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>>
 {
     if (!active_ || store_ == nullptr)
         co_return false;
     co_return co_await store_->extend(key_, token_, ttl);
 }
 
-auto lock_lease::release()
-    -> cnetmod::task<std::expected<bool, std::string>>
+auto lock_lease::release() -> cnetmod::task<std::expected<bool, std::string>>
 {
     if (!active_ || store_ == nullptr)
         co_return false;
@@ -132,19 +147,17 @@ auto lock_lease::release()
     co_return co_await store_->release(key_, token_);
 }
 
-distributed_lock_manager::distributed_lock_manager(
-    std::shared_ptr<lock_store> store) noexcept
+distributed_lock_manager::distributed_lock_manager(std::shared_ptr<lock_store> store) noexcept
     : store_{std::move(store)}
-{
-}
+{}
 
-auto distributed_lock_manager::try_lock(
-    std::string_view resource_key, lock_options options)
+auto distributed_lock_manager::try_lock(std::string_view resource_key, lock_options options)
     -> cnetmod::task<std::expected<std::optional<lock_lease>, std::string>>
 {
     if (!store_)
         co_return std::unexpected{"distributed lock store is not configured"};
-    if (options.ttl.count() <= 0) co_return std::unexpected{"invalid lock ttl"};
+    if (options.ttl.count() <= 0)
+        co_return std::unexpected{"invalid lock ttl"};
     const auto token = cnetmod::security::generate_secure_token(16);
     const auto key = std::format("cnetboot:lock:{}", resource_key);
 
@@ -154,7 +167,8 @@ auto distributed_lock_manager::try_lock(
         if (attempt && options.retry_interval.count() > 0)
         {
             auto* io = cnetmod::io_context::current();
-            if (!io) break;
+            if (!io)
+                break;
             co_await cnetmod::async_sleep(*io, options.retry_interval);
         }
         const auto acquired = co_await store_->try_acquire(key, token, options.ttl);

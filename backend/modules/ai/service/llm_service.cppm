@@ -10,7 +10,6 @@ export namespace cnetboot::ai {
 
 using llm_delta_sink = std::function<cnetmod::task<bool>(std::string_view)>;
 
-
 class llm_service
 {
 public:
@@ -21,17 +20,13 @@ public:
     auto operator=(llm_service&&) -> llm_service& = delete;
     virtual ~llm_service() = default;
 
-
     [[nodiscard]] virtual auto configured() const noexcept -> bool
     {
         return true;
     }
 
-
     [[nodiscard]] virtual auto complete(const llm_request& request)
-        -> cnetmod::task<std::expected<llm_completion,
-            cnetboot::framework::error::error_code>> = 0;
-
+        -> cnetmod::task<std::expected<llm_completion, cnetboot::framework::error::error_code>> = 0;
 
     [[nodiscard]] virtual auto stream_events(llm_request request)
         -> cnetmod::async_generator<llm_stream_event>
@@ -49,10 +44,8 @@ public:
         co_yield std::move(*result);
     }
 
-
     [[nodiscard]] virtual auto stream(const llm_request& request, const llm_delta_sink& sink)
-        -> cnetmod::task<std::expected<llm_completion,
-            cnetboot::framework::error::error_code>>
+        -> cnetmod::task<std::expected<llm_completion, cnetboot::framework::error::error_code>>
     {
         auto events = stream_events(request);
         llm_completion partial;
@@ -81,7 +74,6 @@ public:
     }
 };
 
-
 class unavailable_llm_service final : public llm_service
 {
 public:
@@ -91,8 +83,7 @@ public:
     }
 
     [[nodiscard]] auto complete(const llm_request&)
-        -> cnetmod::task<std::expected<llm_completion,
-            cnetboot::framework::error::error_code>> override;
+        -> cnetmod::task<std::expected<llm_completion, cnetboot::framework::error::error_code>> override;
 };
 
 } // namespace cnetboot::ai

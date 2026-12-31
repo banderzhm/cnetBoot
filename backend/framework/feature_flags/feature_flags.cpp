@@ -5,12 +5,10 @@ import cnetboot.framework.concurrency.published_state;
 
 namespace cnetboot::framework::feature_flags {
 
-auto compute_rollout_bucket(
-    std::string_view flag_key, std::string_view subject) noexcept -> int
+auto compute_rollout_bucket(std::string_view flag_key, std::string_view subject) noexcept -> int
 {
     std::uint64_t hash = 14695981039346656037ULL;
-    const auto mix = [&](std::string_view sv) noexcept
-    {
+    const auto mix = [&](std::string_view sv) noexcept {
         for (const unsigned char ch : sv)
         {
             hash ^= ch;
@@ -45,8 +43,8 @@ void feature_flag_service::remove(std::string_view key)
     rules_.update([&](auto& next) { next.erase(std::string{key}); });
 }
 
-auto feature_flag_service::is_enabled(
-    std::string_view key, const flag_evaluation_context& context) const -> bool
+auto feature_flag_service::is_enabled(std::string_view key, const flag_evaluation_context& context) const
+    -> bool
 {
     const auto rules = rules_.read();
     const auto it = rules->find(std::string{key});
@@ -56,11 +54,9 @@ auto feature_flag_service::is_enabled(
     if (!rule.enabled)
         return false;
 
-    if (!context.user_id.empty() &&
-        rule.user_allowlist.contains(std::string{context.user_id}))
+    if (!context.user_id.empty() && rule.user_allowlist.contains(std::string{context.user_id}))
         return true;
-    if (!context.tenant_id.empty() &&
-        rule.tenant_allowlist.contains(std::string{context.tenant_id}))
+    if (!context.tenant_id.empty() && rule.tenant_allowlist.contains(std::string{context.tenant_id}))
         return true;
 
     if (rule.rollout_percentage <= 0)
@@ -68,9 +64,7 @@ auto feature_flag_service::is_enabled(
     if (rule.rollout_percentage >= 100)
         return true;
 
-    const auto subject = !context.user_id.empty()
-        ? context.user_id
-        : context.tenant_id;
+    const auto subject = !context.user_id.empty() ? context.user_id : context.tenant_id;
     return compute_rollout_bucket(key, subject) < rule.rollout_percentage;
 }
 

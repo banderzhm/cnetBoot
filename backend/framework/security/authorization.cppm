@@ -11,8 +11,7 @@ export namespace cnetboot::security {
  * Shorthand for endpoint metadata read by authorization_middleware():
  * `routes.get(path, handler, requires_permission("user:list"))`.
  */
-[[nodiscard]] auto requires_permission(std::string permission)
-    -> cnetmod::http::endpoint_metadata;
+[[nodiscard]] auto requires_permission(std::string permission) -> cnetmod::http::endpoint_metadata;
 
 /**
  * @brief Route-level authorization over cnetmod's authorize() middleware.
@@ -25,8 +24,8 @@ export namespace cnetboot::security {
 [[nodiscard]] auto authorization_middleware() -> cnetmod::http::middleware_fn;
 
 /** Returns whether authentication granted unrestricted ORM data visibility. */
-[[nodiscard]] auto has_unrestricted_data_access(
-    const cnetmod::http::request_context& request) noexcept -> bool;
+[[nodiscard]] auto has_unrestricted_data_access(const cnetmod::http::request_context& request) noexcept
+    -> bool;
 
 /**
  * @brief Allows access to the addressed user or to a privileged caller.
@@ -35,9 +34,9 @@ export namespace cnetboot::security {
  * accessing another user must hold the supplied permission. This is a domain
  * rule (resource ownership), so it stays a handler decorator.
  */
-[[nodiscard]] auto require_self_or_permission(std::string parameter,
-                                              std::string permission,
-                                              cnetmod::http::handler_fn handler)
-    -> cnetmod::http::handler_fn;
+[[nodiscard]] auto require_self_or_permission(
+    std::string parameter,
+    std::string permission,
+    cnetmod::http::handler_fn handler) -> cnetmod::http::handler_fn;
 
 } // namespace cnetboot::security

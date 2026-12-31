@@ -30,10 +30,8 @@ struct webhook_resource_spec
         &entity::events_json,
         &entity::enabled,
         &entity::created_at>;
-    static constexpr auto writable = web::fields<
-        &entity::endpoint_url,
-        &entity::events_json,
-        &entity::enabled>;
+    static constexpr auto writable =
+        web::fields<&entity::endpoint_url, &entity::events_json, &entity::enabled>;
     static constexpr auto filterable = web::fields<&entity::enabled>;
 };
 
@@ -51,13 +49,13 @@ void bind_webhook(cnetboot::framework::web::service_api<webhook_resource_service
 
     // Typed create route sealing signingSecret via secret_vault (AES-256-GCM + tenant AAD).
     api.post<&webhook_resource_service::subscribe>({
-            .path = "/api/v1/saas/webhooks",
-            .summary = "Register a signed tenant webhook subscription",
-            .operation_id = "createTenantWebhook",
-            .tag = "saas",
-            .permission = "saas:webhook:create",
-            .success_status = 201,
-        });
+        .path = "/api/v1/saas/webhooks",
+        .summary = "Register a signed tenant webhook subscription",
+        .operation_id = "createTenantWebhook",
+        .tag = "saas",
+        .permission = "saas:webhook:create",
+        .success_status = 201,
+    });
 }
 
 } // namespace cnetboot::tenant

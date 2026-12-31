@@ -54,7 +54,6 @@ struct preflight_input
 };
 
 /// Evaluates all boot-time security, persistence, and routing contracts.
-[[nodiscard]] auto run_preflight_checks(const preflight_input& input)
-    -> preflight_report;
+[[nodiscard]] auto run_preflight_checks(const preflight_input& input) -> preflight_report;
 
 } // namespace cnetboot::framework::health

@@ -37,8 +37,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
                     .expires_at_ms = row.expires_at_ms,
                     .revoked = row.revoked != 0,
                 };
-                if (const auto parsed =
-                        cnetmod::json::parse<std::vector<std::string>>(row.scopes_json))
+                if (const auto parsed = cnetmod::json::parse<std::vector<std::string>>(row.scopes_json))
                 {
                     for (const auto& s : *parsed)
                         rec.scopes.insert(s);
@@ -51,8 +50,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
         }
         else
         {
-            report.warnings.push_back(
-                std::format("API key hydration skipped: {}", keys.error()));
+            report.warnings.push_back(std::format("API key hydration skipped: {}", keys.error()));
         }
     }
 
@@ -70,10 +68,10 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
                     if (targets.vault && targets.capsules)
                     {
                         if (const auto scope = saas::tenant_scope_issuer::issue_from_store(
-                                *targets.capsules, row.tenant_id))
+                                *targets.capsules,
+                                row.tenant_id))
                         {
-                            if (const auto unsealed =
-                                    targets.vault->unseal(*scope, row.encrypted_secret))
+                            if (const auto unsealed = targets.vault->unseal(*scope, row.encrypted_secret))
                             {
                                 secret = *unsealed;
                             }
@@ -86,8 +84,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
                         .signing_secret = std::move(secret),
                         .enabled = row.enabled != 0,
                     };
-                    if (const auto parsed =
-                            cnetmod::json::parse<std::vector<std::string>>(row.events_json))
+                    if (const auto parsed = cnetmod::json::parse<std::vector<std::string>>(row.events_json))
                     {
                         for (const auto& ev : *parsed)
                             sub.events.insert(ev);
@@ -101,8 +98,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
         }
         else
         {
-            report.warnings.push_back(
-                std::format("webhook hydration skipped: {}", hooks.error()));
+            report.warnings.push_back(std::format("webhook hydration skipped: {}", hooks.error()));
         }
     }
 
@@ -112,15 +108,16 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
         {
             for (const auto& row : *invites)
             {
-                co_await targets.workspaces->hydrate_invite(saas::workspace_invite{
-                    .token = row.token,
-                    .tenant_id = row.tenant_id,
-                    .email = row.email,
-                    .role = row.role,
-                    .dept_id = row.dept_id,
-                    .expires_at_ms = row.expires_at_ms,
-                    .accepted = row.accepted != 0,
-                });
+                co_await targets.workspaces->hydrate_invite(
+                    saas::workspace_invite{
+                        .token = row.token,
+                        .tenant_id = row.tenant_id,
+                        .email = row.email,
+                        .role = row.role,
+                        .dept_id = row.dept_id,
+                        .expires_at_ms = row.expires_at_ms,
+                        .accepted = row.accepted != 0,
+                    });
             }
             report.invites = invites->size();
         }

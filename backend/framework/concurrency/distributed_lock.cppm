@@ -25,31 +25,31 @@ public:
     virtual ~lock_store() = default;
 
     [[nodiscard]] virtual auto try_acquire(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
-        -> cnetmod::task<std::expected<bool, std::string>> = 0;
+        std::string_view key,
+        std::string_view token,
+        std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>> = 0;
 
-    [[nodiscard]] virtual auto release(
-        std::string_view key, std::string_view token)
+    [[nodiscard]] virtual auto release(std::string_view key, std::string_view token)
         -> cnetmod::task<std::expected<bool, std::string>> = 0;
 
     [[nodiscard]] virtual auto extend(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
-        -> cnetmod::task<std::expected<bool, std::string>> = 0;
+        std::string_view key,
+        std::string_view token,
+        std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>> = 0;
 };
 
 class in_memory_lock_store final : public lock_store
 {
 public:
     [[nodiscard]] auto try_acquire(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
+        std::string_view key,
+        std::string_view token,
+        std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>> override;
+
+    [[nodiscard]] auto release(std::string_view key, std::string_view token)
         -> cnetmod::task<std::expected<bool, std::string>> override;
 
-    [[nodiscard]] auto release(
-        std::string_view key, std::string_view token)
-        -> cnetmod::task<std::expected<bool, std::string>> override;
-
-    [[nodiscard]] auto extend(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
+    [[nodiscard]] auto extend(std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
         -> cnetmod::task<std::expected<bool, std::string>> override;
 
 private:
@@ -69,15 +69,14 @@ public:
     explicit redis_lock_store(cnetmod::redis::redis_template& redis) noexcept;
 
     [[nodiscard]] auto try_acquire(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
+        std::string_view key,
+        std::string_view token,
+        std::chrono::milliseconds ttl) -> cnetmod::task<std::expected<bool, std::string>> override;
+
+    [[nodiscard]] auto release(std::string_view key, std::string_view token)
         -> cnetmod::task<std::expected<bool, std::string>> override;
 
-    [[nodiscard]] auto release(
-        std::string_view key, std::string_view token)
-        -> cnetmod::task<std::expected<bool, std::string>> override;
-
-    [[nodiscard]] auto extend(
-        std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
+    [[nodiscard]] auto extend(std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
         -> cnetmod::task<std::expected<bool, std::string>> override;
 
 private:
@@ -102,8 +101,7 @@ public:
     [[nodiscard]] auto extend(std::chrono::milliseconds ttl)
         -> cnetmod::task<std::expected<bool, std::string>>;
 
-    [[nodiscard]] auto release()
-        -> cnetmod::task<std::expected<bool, std::string>>;
+    [[nodiscard]] auto release() -> cnetmod::task<std::expected<bool, std::string>>;
 
 private:
     lock_store* store_{};
@@ -122,15 +120,17 @@ public:
 
     // The callback must observe cancellation before irreversible operations.
     // A lost lease cannot roll back work already sent to an external store.
-    template<class T, class Work>
+    template <class T, class Work>
     auto execute(std::string key, Work work, lock_options options = {})
         -> cnetmod::task<std::expected<T, error::error_code>>
     {
         using code = error::error_code;
         std::stop_source stop;
         auto acquired = co_await try_lock(key, options);
-        if (!acquired) co_return std::unexpected{code::upstream_unavailable};
-        if (!*acquired) co_return std::unexpected{code::request_idempotency_conflict};
+        if (!acquired)
+            co_return std::unexpected{code::upstream_unavailable};
+        if (!*acquired)
+            co_return std::unexpected{code::request_idempotency_conflict};
         auto& lease = **acquired;
         bool lost = false;
         std::expected<T, code> result = std::unexpected{code::system_commit_unknown};
@@ -145,16 +145,25 @@ public:
         try
         {
             auto done = co_await with_renewal(options.ttl, run, renew, lost, &stop);
-            if (!done) lost = true;
+            if (!done)
+                lost = true;
         }
-        catch (...) { lost = true; }
+        catch (...)
+        {
+            lost = true;
+        }
         try
         {
             auto released = co_await lease.release();
-            if (!released || !*released) lost = true;
+            if (!released || !*released)
+                lost = true;
         }
-        catch (...) { lost = true; }
-        if (lost) co_return std::unexpected{code::system_commit_unknown};
+        catch (...)
+        {
+            lost = true;
+        }
+        if (lost)
+            co_return std::unexpected{code::system_commit_unknown};
         co_return std::move(result);
     }
 

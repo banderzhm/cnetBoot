@@ -17,7 +17,8 @@ public:
     explicit job_service(std::shared_ptr<framework::saas::async_job_runner> jobs)
         : jobs_{std::move(jobs)}
     {
-        if (!jobs_) throw std::invalid_argument{"Job runner required"};
+        if (!jobs_)
+            throw std::invalid_argument{"Job runner required"};
     }
 
     auto status(const framework::saas::tenant_scope& scope, std::string_view id)

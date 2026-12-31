@@ -15,9 +15,12 @@ auto in_memory_outbox_store::backlog(std::int64_t now_ms)
     cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     for (const auto& [_, row] : events_)
     {
-        if (row.status == outbox_status::pending) ++result.pending;
-        if (row.status == outbox_status::processing) ++result.processing;
-        if (row.status == outbox_status::dead_letter) ++result.dead_letters;
+        if (row.status == outbox_status::pending)
+            ++result.pending;
+        if (row.status == outbox_status::processing)
+            ++result.processing;
+        if (row.status == outbox_status::dead_letter)
+            ++result.dead_letters;
         if (row.status == outbox_status::pending || row.status == outbox_status::processing)
             result.overdue_ms = std::max(result.overdue_ms, now_ms - row.next_attempt_at_ms);
     }
@@ -31,7 +34,8 @@ auto in_memory_outbox_store::append(outbox_event event)
     cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     if (!event.event_key.empty())
         for (const auto& [id, row] : events_)
-            if (row.tenant_id == event.tenant_id && row.event_key == event.event_key) co_return id;
+            if (row.tenant_id == event.tenant_id && row.event_key == event.event_key)
+                co_return id;
     const auto id = next_id_++;
     event.id = id;
     event.status = outbox_status::pending;
@@ -47,7 +51,8 @@ auto in_memory_outbox_store::fetch_due(std::int64_t now_ms, std::size_t limit)
     std::vector<outbox_event> due;
     for (const auto& [_, ev] : events_)
     {
-        if ((ev.status == outbox_status::pending || ev.status == outbox_status::processing) && ev.next_attempt_at_ms <= now_ms)
+        if ((ev.status == outbox_status::pending || ev.status == outbox_status::processing) &&
+            ev.next_attempt_at_ms <= now_ms)
         {
             due.push_back(ev);
             if (due.size() >= limit)
@@ -101,9 +106,10 @@ auto in_memory_outbox_store::mark_dispatched(const outbox_event& claim)
 }
 
 auto in_memory_outbox_store::mark_retry(
-    const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
-    std::string_view error_message)
-    -> cnetmod::task<std::expected<void, std::string>>
+    const outbox_event& claim,
+    int retry_count,
+    std::int64_t next_attempt_at_ms,
+    std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>>
 {
     co_await mutex_.lock();
     cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
@@ -119,8 +125,9 @@ auto in_memory_outbox_store::mark_retry(
 }
 
 auto in_memory_outbox_store::mark_dead_letter(
-    const outbox_event& claim, int retry_count, std::string_view error_message)
-    -> cnetmod::task<std::expected<void, std::string>>
+    const outbox_event& claim,
+    int retry_count,
+    std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>>
 {
     co_await mutex_.lock();
     cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
@@ -171,11 +178,10 @@ auto in_memory_outbox_store::find(std::int64_t id) -> cnetmod::task<std::optiona
     co_return it->second;
 }
 
-outbox_relay::outbox_relay(
-    std::shared_ptr<outbox_store> store, outbox_relay_options options) noexcept
-    : store_{std::move(store)}, options_{options}
-{
-}
+outbox_relay::outbox_relay(std::shared_ptr<outbox_store> store, outbox_relay_options options) noexcept
+    : store_{std::move(store)},
+      options_{options}
+{}
 
 void outbox_relay::register_handler(std::string event_type, outbox_handler_fn handler)
 {
@@ -193,20 +199,27 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
         co_return std::unexpected{fetched.error()};
 
     outbox_relay_report report{.fetched = fetched->size()};
-    if (options_.lease_ttl.count() < 3) co_return std::unexpected{"outbox lease too short"};
+    if (options_.lease_ttl.count() < 3)
+        co_return std::unexpected{"outbox lease too short"};
     const auto started = std::chrono::steady_clock::now();
     auto clock_ms = [&] {
-        return now_ms + std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started).count();
+        return now_ms +
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count();
     };
     for (auto& ev : *fetched)
     {
-        if (stop.stop_requested()) co_return std::unexpected{"relay cancelled"};
+        if (stop.stop_requested())
+            co_return std::unexpected{"relay cancelled"};
         const auto now = clock_ms();
         auto acquired = co_await store_->claim(ev, now, now + options_.lease_ttl.count());
-        if (!acquired) co_return std::unexpected{acquired.error()};
-        if (!*acquired) continue;
-        if (stop.stop_requested()) co_return std::unexpected{"relay cancelled"};
+        if (!acquired)
+            co_return std::unexpected{acquired.error()};
+        if (!*acquired)
+            continue;
+        if (stop.stop_requested())
+            co_return std::unexpected{"relay cancelled"};
         ++ev.lease_version;
         ev.status = outbox_status::processing;
         ev.next_attempt_at_ms = now + options_.lease_ttl.count();
@@ -214,7 +227,9 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
         if (handler_it == handlers_.end())
             handler_it = handlers_.find("*");
         std::expected<void, std::string> delivered{
-            std::unexpect, std::format("no handler registered for event_type '{}'", ev.event_type)};
+            std::unexpect,
+            std::format("no handler registered for event_type '{}'", ev.event_type)
+        };
         if (handler_it != handlers_.end())
         {
             try
@@ -225,9 +240,12 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
                     auto ok = co_await store_->renew(ev, tick, tick + options_.lease_ttl.count());
                     co_return ok && *ok;
                 };
-                auto work = [&] { return handler_it->second(ev); };
+                auto work = [&] {
+                    return handler_it->second(ev);
+                };
                 delivered = co_await concurrency::with_renewal(options_.lease_ttl, work, renew, lost);
-                if (lost) co_return std::unexpected{"outbox lease renewal failed"};
+                if (lost)
+                    co_return std::unexpected{"outbox lease renewal failed"};
             }
             catch (const std::exception& ex)
             {
@@ -242,7 +260,8 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
         if (delivered)
         {
             auto saved = co_await store_->mark_dispatched(ev);
-            if (!saved) co_return std::unexpected{saved.error()};
+            if (!saved)
+                co_return std::unexpected{saved.error()};
             ++report.dispatched;
             continue;
         }
@@ -251,7 +270,8 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
         if (next_retry >= ev.max_retries)
         {
             auto saved = co_await store_->mark_dead_letter(ev, next_retry, delivered.error());
-            if (!saved) co_return std::unexpected{saved.error()};
+            if (!saved)
+                co_return std::unexpected{saved.error()};
             ++report.dead_lettered;
         }
         else
@@ -260,9 +280,10 @@ auto outbox_relay::poll_once(std::int64_t now_ms, std::stop_token stop)
             const auto backoff = std::min(
                 options_.max_backoff_ms,
                 options_.base_backoff_ms * (std::int64_t{1} << shift));
-            auto saved = co_await store_->mark_retry(
-                ev, next_retry, clock_ms() + backoff, delivered.error());
-            if (!saved) co_return std::unexpected{saved.error()};
+            auto saved =
+                co_await store_->mark_retry(ev, next_retry, clock_ms() + backoff, delivered.error());
+            if (!saved)
+                co_return std::unexpected{saved.error()};
             ++report.retried;
         }
     }

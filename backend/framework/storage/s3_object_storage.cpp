@@ -23,8 +23,7 @@ using cnetboot::framework::crypto::sha256_hex;
     return cnetboot::framework::crypto::hmac_sha256(key, data);
 }
 
-[[nodiscard]] auto hmac_raw(std::string_view key, std::string_view data)
-    -> std::array<std::uint8_t, 32>
+[[nodiscard]] auto hmac_raw(std::string_view key, std::string_view data) -> std::array<std::uint8_t, 32>
 {
     return cnetboot::framework::crypto::hmac_sha256(key, data);
 }
@@ -41,16 +40,17 @@ using cnetboot::framework::crypto::sha256_hex;
 [[nodiscard]] auto current_amz_date() -> std::string
 {
     const auto now = std::chrono::system_clock::now();
-    return std::format("{:%Y%m%dT%H%M%SZ}",
-        std::chrono::floor<std::chrono::seconds>(now));
+    return std::format("{:%Y%m%dT%H%M%SZ}", std::chrono::floor<std::chrono::seconds>(now));
 }
 
 } // namespace
 
-auto sign_aws_sigv4(const s3_storage_config& config,
-    std::string_view method, std::string_view canonical_uri,
-    std::span<const std::byte> payload, std::string_view amz_date_iso8601)
-    -> std::map<std::string, std::string, std::less<>>
+auto sign_aws_sigv4(
+    const s3_storage_config& config,
+    std::string_view method,
+    std::string_view canonical_uri,
+    std::span<const std::byte> payload,
+    std::string_view amz_date_iso8601) -> std::map<std::string, std::string, std::less<>>
 {
     const auto date_stamp = amz_date_iso8601.substr(0, std::min<std::size_t>(8, amz_date_iso8601.size()));
     const auto host = extract_host(config.endpoint);
@@ -58,16 +58,25 @@ auto sign_aws_sigv4(const s3_storage_config& config,
 
     const auto canonical_headers = std::format(
         "host:{}\nx-amz-content-sha256:{}\nx-amz-date:{}\n",
-        host, payload_hash, amz_date_iso8601);
+        host,
+        payload_hash,
+        amz_date_iso8601);
     constexpr std::string_view signed_headers = "host;x-amz-content-sha256;x-amz-date";
 
-    const auto canonical_request = std::format("{}\n{}\n\n{}\n{}\n{}",
-        method, canonical_uri, canonical_headers, signed_headers, payload_hash);
+    const auto canonical_request = std::format(
+        "{}\n{}\n\n{}\n{}\n{}",
+        method,
+        canonical_uri,
+        canonical_headers,
+        signed_headers,
+        payload_hash);
 
-    const auto credential_scope = std::format("{}/{}/s3/aws4_request",
-        date_stamp, config.region);
-    const auto string_to_sign = std::format("AWS4-HMAC-SHA256\n{}\n{}\n{}",
-        amz_date_iso8601, credential_scope, sha256_hex(canonical_request));
+    const auto credential_scope = std::format("{}/{}/s3/aws4_request", date_stamp, config.region);
+    const auto string_to_sign = std::format(
+        "AWS4-HMAC-SHA256\n{}\n{}\n{}",
+        amz_date_iso8601,
+        credential_scope,
+        sha256_hex(canonical_request));
 
     const auto k_date = hmac_raw(std::format("AWS4{}", config.secret_access_key), date_stamp);
     const auto k_region = hmac_raw(k_date, config.region);
@@ -77,7 +86,10 @@ auto sign_aws_sigv4(const s3_storage_config& config,
 
     const auto auth = std::format(
         "AWS4-HMAC-SHA256 Credential={}/{}, SignedHeaders={}, Signature={}",
-        config.access_key_id, credential_scope, signed_headers, signature);
+        config.access_key_id,
+        credential_scope,
+        signed_headers,
+        signature);
 
     return {
         {"Host", host},
@@ -87,28 +99,27 @@ auto sign_aws_sigv4(const s3_storage_config& config,
     };
 }
 
-s3_object_storage::s3_object_storage(s3_storage_config config,
-    s3_http_transport transport)
+s3_object_storage::s3_object_storage(s3_storage_config config, s3_http_transport transport)
     : config_{std::move(config)},
       transport_{std::move(transport)}
-{
-}
+{}
 
 auto s3_object_storage::object_uri(
     const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view key) const -> std::expected<std::string, error_code>
 {
-    if (!is_safe_tenant_segment(scope.tenant_id()) || !is_safe_object_key(key) ||
-        config_.bucket.empty())
+    if (!is_safe_tenant_segment(scope.tenant_id()) || !is_safe_object_key(key) || config_.bucket.empty())
         return std::unexpected{error_code::request_invalid_argument};
     if (config_.path_style)
         return std::format("/{}/{}/{}", config_.bucket, scope.tenant_id(), key);
     return std::format("/{}/{}", scope.tenant_id(), key);
 }
 
-auto s3_object_storage::put(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, std::span<const std::byte> data, std::string content_type)
-    -> cnetmod::task<std::expected<stored_object, error_code>>
+auto s3_object_storage::put(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    std::span<const std::byte> data,
+    std::string content_type) -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     const auto uri = object_uri(scope, key);
     if (!uri)
@@ -137,8 +148,7 @@ auto s3_object_storage::put(const cnetboot::framework::saas::tenant_scope& scope
     };
 }
 
-auto s3_object_storage::get(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key)
+auto s3_object_storage::get(const cnetboot::framework::saas::tenant_scope& scope, std::string_view key)
     -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
 {
     const auto uri = object_uri(scope, key);
@@ -163,8 +173,8 @@ auto s3_object_storage::get(const cnetboot::framework::saas::tenant_scope& scope
     co_return resp->body;
 }
 
-auto s3_object_storage::remove(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key) -> cnetmod::task<std::expected<void, error_code>>
+auto s3_object_storage::remove(const cnetboot::framework::saas::tenant_scope& scope, std::string_view key)
+    -> cnetmod::task<std::expected<void, error_code>>
 {
     const auto uri = object_uri(scope, key);
     if (!uri)

@@ -18,14 +18,11 @@ namespace detail {
 class kafka_message_queue final : public message_queue
 {
 public:
-    kafka_message_queue(cnetmod::io_context& io,
-        cnetboot::framework::config::mq_options options) noexcept
+    kafka_message_queue(cnetmod::io_context& io, cnetboot::framework::config::mq_options options) noexcept
         : io_{&io},
           options_{std::move(options)},
-          facade_{std::make_unique<cnetmod::kafka::client_facade>(
-              io, build_kafka_options(options_))}
-    {
-    }
+          facade_{std::make_unique<cnetmod::kafka::client_facade>(io, build_kafka_options(options_))}
+    {}
 
     ~kafka_message_queue() override
     {
@@ -94,8 +91,7 @@ public:
             const auto sent = co_await producer_->send(full_topic, build_record());
             if (sent)
             {
-                co_return std::format("{}:{}:{}", sent->target.topic,
-                    sent->target.partition, sent->offset);
+                co_return std::format("{}:{}:{}", sent->target.topic, sent->target.partition, sent->offset);
             }
             last_err = sent.error().message;
             if (last_err.find("metadata") == std::string::npos)
@@ -105,9 +101,10 @@ public:
         co_return std::unexpected{last_err};
     }
 
-    [[nodiscard]] auto consume_batch(std::string_view topic,
-        std::size_t max_count, mq_consumer_handler handler)
-        -> cnetmod::task<std::expected<std::size_t, std::string>> override
+    [[nodiscard]] auto consume_batch(
+        std::string_view topic,
+        std::size_t max_count,
+        mq_consumer_handler handler) -> cnetmod::task<std::expected<std::size_t, std::string>> override
     {
         if (!handler || max_count == 0)
             co_return std::size_t{0};
@@ -127,9 +124,11 @@ public:
         if (pending_.empty())
         {
             auto polled = co_await retry_on_jitter<std::vector<cnetmod::kafka::consumed_record>>(
-                io_, 4, std::chrono::milliseconds{250},
-                [&]() -> cnetmod::task<std::expected<std::vector<cnetmod::kafka::consumed_record>, std::string>>
-                {
+                io_,
+                4,
+                std::chrono::milliseconds{250},
+                [&]() -> cnetmod::task<
+                          std::expected<std::vector<cnetmod::kafka::consumed_record>, std::string>> {
                     if (const auto ok = co_await ensure_connected(); !ok)
                         co_return std::unexpected{ok.error()};
                     if (!consumer_)
@@ -157,7 +156,8 @@ public:
             if (!polled)
                 co_return std::unexpected{polled.error()};
 
-            for (auto& record : *polled) pending_.push_back(std::move(record));
+            for (auto& record : *polled)
+                pending_.push_back(std::move(record));
         }
 
         std::size_t acked = 0;
@@ -167,15 +167,13 @@ public:
             std::string raw;
             if (rec.value)
             {
-                raw.assign(
-                    reinterpret_cast<const char*>(rec.value->data()),
-                    rec.value->size());
+                raw.assign(reinterpret_cast<const char*>(rec.value->data()), rec.value->size());
             }
-            const auto id = std::format("{}:{}:{}",
-                rec.source.topic, rec.source.partition, rec.offset);
+            const auto id = std::format("{}:{}:{}", rec.source.topic, rec.source.partition, rec.offset);
             const auto msg = decode_envelope(id, topic, raw);
             const auto handled = co_await dispatch(handler, msg);
-            if (!handled) break;
+            if (!handled)
+                break;
             if (const auto committed = co_await consumer_->commit(rec); !committed)
             {
                 reset_connection();
@@ -195,13 +193,11 @@ private:
         pending_.clear();
         if (facade_)
             facade_->close();
-        facade_ = std::make_unique<cnetmod::kafka::client_facade>(
-            *io_, build_kafka_options(options_));
+        facade_ = std::make_unique<cnetmod::kafka::client_facade>(*io_, build_kafka_options(options_));
         connected_ = false;
     }
 
-    [[nodiscard]] static auto build_kafka_options(
-        const cnetboot::framework::config::mq_options& opts)
+    [[nodiscard]] static auto build_kafka_options(const cnetboot::framework::config::mq_options& opts)
         -> cnetmod::kafka::client_options
     {
         const auto ep = parse_broker_url(opts.broker_url, 9092);
@@ -220,8 +216,7 @@ private:
         return std::format("{}-{}", options_.topic_prefix, topic);
     }
 
-    [[nodiscard]] auto ensure_connected()
-        -> cnetmod::task<std::expected<void, std::string>>
+    [[nodiscard]] auto ensure_connected() -> cnetmod::task<std::expected<void, std::string>>
     {
         if (connected_)
             co_return {};

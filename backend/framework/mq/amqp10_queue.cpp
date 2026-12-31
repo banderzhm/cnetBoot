@@ -20,13 +20,11 @@ namespace detail {
 class amqp10_message_queue final : public message_queue
 {
 public:
-    amqp10_message_queue(cnetmod::io_context& io,
-        cnetboot::framework::config::mq_options options) noexcept
+    amqp10_message_queue(cnetmod::io_context& io, cnetboot::framework::config::mq_options options) noexcept
         : io_{&io},
           options_{std::move(options)},
           client_{std::make_unique<cnetmod::amqp10::client>(io)}
-    {
-    }
+    {}
 
     ~amqp10_message_queue() override
     {
@@ -48,15 +46,17 @@ public:
 
         const auto addr = address_for(message.topic);
         const auto envelope = encode_envelope(message);
-        const auto id = message.id.empty()
-            ? std::format("amqp10-{}-{}", message.created_at_ms,
-                sequence_.fetch_add(1, std::memory_order_relaxed) + 1)
-            : message.id;
+        const auto id = message.id.empty() ? std::format(
+                                                 "amqp10-{}-{}",
+                                                 message.created_at_ms,
+                                                 sequence_.fetch_add(1, std::memory_order_relaxed) + 1)
+                                           : message.id;
 
         co_return co_await retry_on_jitter<std::string>(
-            io_, 4, std::chrono::milliseconds{250},
-            [&]() -> cnetmod::task<std::expected<std::string, std::string>>
-            {
+            io_,
+            4,
+            std::chrono::milliseconds{250},
+            [&]() -> cnetmod::task<std::expected<std::string, std::string>> {
                 if (const auto ok = co_await ensure_session(); !ok)
                     co_return std::unexpected{ok.error()};
 
@@ -95,9 +95,10 @@ public:
             [this]() { reset_connection(); });
     }
 
-    [[nodiscard]] auto consume_batch(std::string_view topic,
-        std::size_t max_count, mq_consumer_handler handler)
-        -> cnetmod::task<std::expected<std::size_t, std::string>> override
+    [[nodiscard]] auto consume_batch(
+        std::string_view topic,
+        std::size_t max_count,
+        mq_consumer_handler handler) -> cnetmod::task<std::expected<std::size_t, std::string>> override
     {
         if (!handler || max_count == 0)
             co_return std::size_t{0};
@@ -105,9 +106,10 @@ public:
         const auto addr = address_for(topic);
 
         const auto ready = co_await retry_on_jitter<bool>(
-            io_, 4, std::chrono::milliseconds{250},
-            [&]() -> cnetmod::task<std::expected<bool, std::string>>
-            {
+            io_,
+            4,
+            std::chrono::milliseconds{250},
+            [&]() -> cnetmod::task<std::expected<bool, std::string>> {
                 if (const auto ok = co_await ensure_session(); !ok)
                     co_return std::unexpected{ok.error()};
                 if (!receivers_.contains(addr))
@@ -118,8 +120,7 @@ public:
                     auto receiver = session_->make_receiver(std::move(r_opts));
                     if (!receiver)
                         co_return std::unexpected{receiver.error().message};
-                    const auto credit = static_cast<std::uint32_t>(
-                        std::max<std::size_t>(max_count, 16));
+                    const auto credit = static_cast<std::uint32_t>(std::max<std::size_t>(max_count, 16));
                     if (const auto attached = co_await receiver->attach(credit, cancel_); !attached)
                         co_return std::unexpected{attached.error().message};
                     receivers_.emplace(addr, std::move(*receiver));
@@ -136,14 +137,15 @@ public:
         {
             cnetmod::cancel_token recv_cancel;
             auto timer_done = std::make_shared<std::atomic<bool>>(false);
-            cnetmod::spawn(*io_, [](cnetmod::io_context* ctx,
-                cnetmod::cancel_token* tok,
-                std::shared_ptr<std::atomic<bool>> done) -> cnetmod::task<void>
-            {
-                co_await cnetmod::async_sleep(*ctx, std::chrono::milliseconds{250});
-                if (!done->load(std::memory_order_acquire))
-                    tok->cancel();
-            }(io_, &recv_cancel, timer_done));
+            cnetmod::spawn(
+                *io_,
+                [](cnetmod::io_context* ctx,
+                    cnetmod::cancel_token* tok,
+                    std::shared_ptr<std::atomic<bool>> done) -> cnetmod::task<void> {
+                    co_await cnetmod::async_sleep(*ctx, std::chrono::milliseconds{250});
+                    if (!done->load(std::memory_order_acquire))
+                        tok->cancel();
+                }(io_, &recv_cancel, timer_done));
 
             auto received = co_await rx.receive(recv_cancel);
             timer_done->store(true, std::memory_order_release);
@@ -164,9 +166,8 @@ public:
             const auto msg = decode_envelope(id, topic, raw);
             const auto handled = co_await dispatch(handler, msg);
             cnetmod::amqp10::delivery_outcome outcome{
-                .kind = handled
-                    ? cnetmod::amqp10::outcome_kind::accepted
-                    : cnetmod::amqp10::outcome_kind::released,
+                .kind = handled ? cnetmod::amqp10::outcome_kind::accepted
+                                : cnetmod::amqp10::outcome_kind::released,
             };
             if (const auto settled = co_await rx.settle(received->delivery_id, outcome, cancel_); !settled)
             {
@@ -195,11 +196,9 @@ private:
         return std::format("/queues/{}.{}", options_.topic_prefix, topic);
     }
 
-    [[nodiscard]] auto ensure_session()
-        -> cnetmod::task<std::expected<void, std::string>>
+    [[nodiscard]] auto ensure_session() -> cnetmod::task<std::expected<void, std::string>>
     {
-        if (session_ && client_ &&
-            client_->state() == cnetmod::amqp10::connection_state::opened)
+        if (session_ && client_ && client_->state() == cnetmod::amqp10::connection_state::opened)
         {
             co_return {};
         }

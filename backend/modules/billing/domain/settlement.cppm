@@ -32,11 +32,16 @@ enum class subscription_status
 {
     switch (status)
     {
-    case subscription_status::trialing: return "trialing";
-    case subscription_status::active:   return "active";
-    case subscription_status::past_due: return "past_due";
-    case subscription_status::canceled: return "canceled";
-    case subscription_status::expired:  return "expired";
+        case subscription_status::trialing:
+            return "trialing";
+        case subscription_status::active:
+            return "active";
+        case subscription_status::past_due:
+            return "past_due";
+        case subscription_status::canceled:
+            return "canceled";
+        case subscription_status::expired:
+            return "expired";
     }
     return "trialing";
 }
@@ -66,11 +71,16 @@ enum class invoice_status
 {
     switch (status)
     {
-    case invoice_status::open:               return "open";
-    case invoice_status::paid:               return "paid";
-    case invoice_status::partially_refunded: return "partially_refunded";
-    case invoice_status::refunded:           return "refunded";
-    case invoice_status::voided:             return "voided";
+        case invoice_status::open:
+            return "open";
+        case invoice_status::paid:
+            return "paid";
+        case invoice_status::partially_refunded:
+            return "partially_refunded";
+        case invoice_status::refunded:
+            return "refunded";
+        case invoice_status::voided:
+            return "voided";
     }
     return "open";
 }
@@ -107,9 +117,12 @@ enum class refund_status
 {
     switch (status)
     {
-    case refund_status::pending:   return "pending";
-    case refund_status::succeeded: return "succeeded";
-    case refund_status::failed:    return "failed";
+        case refund_status::pending:
+            return "pending";
+        case refund_status::succeeded:
+            return "succeeded";
+        case refund_status::failed:
+            return "failed";
     }
     return "pending";
 }
@@ -125,9 +138,12 @@ enum class clawback_policy
 {
     switch (p)
     {
-    case clawback_policy::period_end_downgrade: return "period_end_downgrade";
-    case clawback_policy::pro_rata_gas_only: return "pro_rata_gas_only";
-    case clawback_policy::immediate_downgrade: return "immediate_downgrade";
+        case clawback_policy::period_end_downgrade:
+            return "period_end_downgrade";
+        case clawback_policy::pro_rata_gas_only:
+            return "pro_rata_gas_only";
+        case clawback_policy::immediate_downgrade:
+            return "immediate_downgrade";
     }
     return "immediate_downgrade";
 }

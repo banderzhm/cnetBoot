@@ -4,7 +4,6 @@ import std;
 
 export namespace cnetboot::billing {
 
-
 /// Integer minor-unit monetary value (e.g. CNY fen, USD cents). Never uses floating point.
 struct money
 {
@@ -13,7 +12,6 @@ struct money
 
     auto operator==(const money&) const -> bool = default;
 };
-
 
 struct journal_entry
 {
@@ -26,19 +24,21 @@ struct journal_entry
     std::int64_t created_at_ms{};
 };
 
-
 /**
  * @brief Double-entry ledger value. The owning engine serializes updates and returns detached snapshots.
  */
 class billing_ledger
 {
 public:
-    [[nodiscard]] auto post(std::string tenant_id, std::string debit_account,
-        std::string credit_account, money amount, std::string reference)
-        -> std::expected<journal_entry, std::string>;
+    [[nodiscard]] auto post(
+        std::string tenant_id,
+        std::string debit_account,
+        std::string credit_account,
+        money amount,
+        std::string reference) -> std::expected<journal_entry, std::string>;
 
-    [[nodiscard]] auto account_balance(std::string_view account,
-        std::string_view currency) const -> std::int64_t;
+    [[nodiscard]] auto account_balance(std::string_view account, std::string_view currency) const
+        -> std::int64_t;
 
     void trim_history(std::size_t limit);
     [[nodiscard]] auto entries() const -> std::vector<journal_entry>;

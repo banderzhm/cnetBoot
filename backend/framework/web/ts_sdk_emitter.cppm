@@ -14,7 +14,7 @@ export namespace cnetboot::framework::web {
 [[nodiscard]] auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string;
 
 /// Renders a lightweight zero-build interactive API documentation page pointing at spec_url.
-[[nodiscard]] auto render_docs_html(std::string_view title,
-    std::string_view spec_url = "/openapi.json") -> std::string;
+[[nodiscard]] auto render_docs_html(std::string_view title, std::string_view spec_url = "/openapi.json")
+    -> std::string;
 
 } // namespace cnetboot::framework::web

@@ -42,7 +42,10 @@ struct session_resource
     static constexpr auto update = &chat_service::update_session;
     static constexpr auto erase = &chat_service::remove_session;
 
-    static auto service(chat_service& instance) -> chat_service& { return instance; }
+    static auto service(chat_service& instance) -> chat_service&
+    {
+        return instance;
+    }
     static auto actor(cnetmod::http::request_context& req)
     {
         return security::audit_actor_from(req, security::current_principal(req));
@@ -50,8 +53,14 @@ struct session_resource
     static constexpr auto create = &chat_service::create_command;
     static constexpr auto patch = &chat_service::patch_command;
     static auto query(framework::pagination::page_request page_request, std::string category)
-        -> dto::chat_session_query { return {std::move(category), page_request}; }
-    static auto project(const chat_session& row) { return dto::project(row); }
+        -> dto::chat_session_query
+    {
+        return {std::move(category), page_request};
+    }
+    static auto project(const chat_session& row)
+    {
+        return dto::project(row);
+    }
     static auto project_page(const framework::pagination::page_result<chat_session>& rows)
     {
         return dto::project_chat_page(rows, project);

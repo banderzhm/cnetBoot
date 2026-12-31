@@ -118,49 +118,89 @@ struct runtime_settings
 };
 
 [[nodiscard]] auto to_permissions(const std::vector<sys_menu>& menus) -> std::vector<admin_permission>;
-[[nodiscard]] auto to_permission_tree(const std::vector<sys_menu>& menus) -> std::vector<admin_permission_tree>;
-[[nodiscard]] auto to_audit_page(const framework::pagination::page_result<framework::audit_log_record>& result)
-    -> audit_page_response;
+[[nodiscard]] auto to_permission_tree(const std::vector<sys_menu>& menus)
+    -> std::vector<admin_permission_tree>;
+[[nodiscard]] auto to_audit_page(
+    const framework::pagination::page_result<framework::audit_log_record>& result) -> audit_page_response;
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::admin_permission,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(parent_id), CNETMOD_JSON_FIELD(name),
-    CNETMOD_JSON_FIELD(type), CNETMOD_JSON_FIELD(code), CNETMOD_JSON_FIELD(route_path),
-    CNETMOD_JSON_FIELD(component), CNETMOD_JSON_FIELD(icon), CNETMOD_JSON_FIELD(sort),
-    CNETMOD_JSON_FIELD(visible), CNETMOD_JSON_FIELD(status))
+CNETMOD_JSON(
+    cnetboot::system::admin_permission,
+    CNETMOD_JSON_FIELD(id),
+    CNETMOD_JSON_FIELD(parent_id),
+    CNETMOD_JSON_FIELD(name),
+    CNETMOD_JSON_FIELD(type),
+    CNETMOD_JSON_FIELD(code),
+    CNETMOD_JSON_FIELD(route_path),
+    CNETMOD_JSON_FIELD(component),
+    CNETMOD_JSON_FIELD(icon),
+    CNETMOD_JSON_FIELD(sort),
+    CNETMOD_JSON_FIELD(visible),
+    CNETMOD_JSON_FIELD(status))
 
-CNETMOD_JSON(cnetboot::system::admin_permission_tree,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(parent_id), CNETMOD_JSON_FIELD(name),
-    CNETMOD_JSON_FIELD(type), CNETMOD_JSON_FIELD(code), CNETMOD_JSON_FIELD(route_path),
-    CNETMOD_JSON_FIELD(component), CNETMOD_JSON_FIELD(icon), CNETMOD_JSON_FIELD(sort),
-    CNETMOD_JSON_FIELD(visible), CNETMOD_JSON_FIELD(status), CNETMOD_JSON_FIELD(children))
+CNETMOD_JSON(
+    cnetboot::system::admin_permission_tree,
+    CNETMOD_JSON_FIELD(id),
+    CNETMOD_JSON_FIELD(parent_id),
+    CNETMOD_JSON_FIELD(name),
+    CNETMOD_JSON_FIELD(type),
+    CNETMOD_JSON_FIELD(code),
+    CNETMOD_JSON_FIELD(route_path),
+    CNETMOD_JSON_FIELD(component),
+    CNETMOD_JSON_FIELD(icon),
+    CNETMOD_JSON_FIELD(sort),
+    CNETMOD_JSON_FIELD(visible),
+    CNETMOD_JSON_FIELD(status),
+    CNETMOD_JSON_FIELD(children))
 
-CNETMOD_JSON(cnetboot::system::audit_record_item,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(actor_user_id), CNETMOD_JSON_FIELD(actor_username),
-    CNETMOD_JSON_FIELD(action_name), CNETMOD_JSON_FIELD(resource_name),
-    CNETMOD_JSON_FIELD(status_code), CNETMOD_JSON_FIELD(client_ip),
-    CNETMOD_JSON_FIELD(user_agent), CNETMOD_JSON_FIELD(request_id),
-    CNETMOD_JSON_FIELD(method), CNETMOD_JSON_FIELD(path), CNETMOD_JSON_FIELD(detail),
+CNETMOD_JSON(
+    cnetboot::system::audit_record_item,
+    CNETMOD_JSON_FIELD(id),
+    CNETMOD_JSON_FIELD(actor_user_id),
+    CNETMOD_JSON_FIELD(actor_username),
+    CNETMOD_JSON_FIELD(action_name),
+    CNETMOD_JSON_FIELD(resource_name),
+    CNETMOD_JSON_FIELD(status_code),
+    CNETMOD_JSON_FIELD(client_ip),
+    CNETMOD_JSON_FIELD(user_agent),
+    CNETMOD_JSON_FIELD(request_id),
+    CNETMOD_JSON_FIELD(method),
+    CNETMOD_JSON_FIELD(path),
+    CNETMOD_JSON_FIELD(detail),
     CNETMOD_JSON_FIELD(created_at))
 
-CNETMOD_JSON(cnetboot::system::audit_page_response,
-    CNETMOD_JSON_FIELD(items), CNETMOD_JSON_FIELD(total),
-    CNETMOD_JSON_FIELD(page), CNETMOD_JSON_FIELD(page_size))
+CNETMOD_JSON(
+    cnetboot::system::audit_page_response,
+    CNETMOD_JSON_FIELD(items),
+    CNETMOD_JSON_FIELD(total),
+    CNETMOD_JSON_FIELD(page),
+    CNETMOD_JSON_FIELD(page_size))
 
-CNETMOD_JSON(cnetboot::system::online_session_item,
-    CNETMOD_JSON_FIELD(session_id), CNETMOD_JSON_FIELD(user_id), CNETMOD_JSON_FIELD(username),
-    CNETMOD_JSON_FIELD(ip), CNETMOD_JSON_FIELD(user_agent), CNETMOD_JSON_FIELD(location),
-    CNETMOD_JSON_FIELD(isp), CNETMOD_JSON_FIELD(login_at), CNETMOD_JSON_FIELD(last_seen))
+CNETMOD_JSON(
+    cnetboot::system::online_session_item,
+    CNETMOD_JSON_FIELD(session_id),
+    CNETMOD_JSON_FIELD(user_id),
+    CNETMOD_JSON_FIELD(username),
+    CNETMOD_JSON_FIELD(ip),
+    CNETMOD_JSON_FIELD(user_agent),
+    CNETMOD_JSON_FIELD(location),
+    CNETMOD_JSON_FIELD(isp),
+    CNETMOD_JSON_FIELD(login_at),
+    CNETMOD_JSON_FIELD(last_seen))
 
-CNETMOD_JSON(cnetboot::system::login_history_item,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(user_id), CNETMOD_JSON_FIELD(username),
-    CNETMOD_JSON_FIELD(ip), CNETMOD_JSON_FIELD(location_text), CNETMOD_JSON_FIELD(isp),
-    CNETMOD_JSON_FIELD(user_agent), CNETMOD_JSON_FIELD(lookup_status),
+CNETMOD_JSON(
+    cnetboot::system::login_history_item,
+    CNETMOD_JSON_FIELD(id),
+    CNETMOD_JSON_FIELD(user_id),
+    CNETMOD_JSON_FIELD(username),
+    CNETMOD_JSON_FIELD(ip),
+    CNETMOD_JSON_FIELD(location_text),
+    CNETMOD_JSON_FIELD(isp),
+    CNETMOD_JSON_FIELD(user_agent),
+    CNETMOD_JSON_FIELD(lookup_status),
     CNETMOD_JSON_FIELD(login_at))
 
-CNETMOD_JSON(cnetboot::system::revocation_count,
-    CNETMOD_JSON_FIELD(revoked))
+CNETMOD_JSON(cnetboot::system::revocation_count, CNETMOD_JSON_FIELD(revoked))
 
-CNETMOD_JSON(cnetboot::system::runtime_setting_item,
-    CNETMOD_JSON_FIELD(key), CNETMOD_JSON_FIELD(value))
+CNETMOD_JSON(cnetboot::system::runtime_setting_item, CNETMOD_JSON_FIELD(key), CNETMOD_JSON_FIELD(value))

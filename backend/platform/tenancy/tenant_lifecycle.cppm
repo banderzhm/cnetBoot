@@ -10,7 +10,6 @@ import cnetboot.framework.storage.object_storage;
 
 export namespace cnetboot::framework::saas {
 
-
 struct export_record
 {
     std::string module_name;
@@ -19,13 +18,11 @@ struct export_record
     std::string json_payload;
 };
 
-
 struct export_summary
 {
     std::size_t record_count{};
     cnetboot::framework::storage::stored_object artifact;
 };
-
 
 /**
  * @brief Inverted tenant lifecycle hook implemented by each business module.
@@ -70,7 +67,6 @@ public:
     }
 };
 
-
 class tenant_lifecycle_coordinator
 {
 public:
@@ -85,11 +81,11 @@ public:
     [[nodiscard]] auto stream_export(const tenant_scope& scope) const
         -> cnetmod::async_generator<export_record>;
 
-    [[nodiscard]] auto export_to_storage(const tenant_scope& scope,
+    [[nodiscard]] auto export_to_storage(
+        const tenant_scope& scope,
         cnetboot::framework::storage::object_storage& storage,
         std::string_view object_key) const
-        -> cnetmod::task<std::expected<export_summary,
-            cnetboot::framework::error::error_code>>;
+        -> cnetmod::task<std::expected<export_summary, cnetboot::framework::error::error_code>>;
 
     /// Runs participants in reverse registration order to respect dependencies.
     [[nodiscard]] auto purge(const tenant_scope& scope) const

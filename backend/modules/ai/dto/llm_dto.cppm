@@ -51,11 +51,10 @@ struct llm_catalog_response
 
 } // namespace cnetboot::ai::dto
 
-CNETMOD_JSON(cnetboot::ai::dto::llm_key_dto,
-    CNETMOD_JSON_FIELD(name),
-    CNETMOD_JSON_FIELD(configured))
+CNETMOD_JSON(cnetboot::ai::dto::llm_key_dto, CNETMOD_JSON_FIELD(name), CNETMOD_JSON_FIELD(configured))
 
-CNETMOD_JSON(cnetboot::ai::dto::llm_model_capability_dto,
+CNETMOD_JSON(
+    cnetboot::ai::dto::llm_model_capability_dto,
     CNETMOD_JSON_FIELD(model),
     CNETMOD_JSON_FIELD(thinking),
     CNETMOD_JSON_FIELD(thinking_always_on),
@@ -67,7 +66,8 @@ CNETMOD_JSON(cnetboot::ai::dto::llm_model_capability_dto,
     CNETMOD_JSON_FIELD(supported_efforts),
     CNETMOD_JSON_FIELD(default_thinking_budget))
 
-CNETMOD_JSON(cnetboot::ai::dto::llm_provider_dto,
+CNETMOD_JSON(
+    cnetboot::ai::dto::llm_provider_dto,
     CNETMOD_JSON_FIELD(name),
     CNETMOD_JSON_FIELD(type),
     ::cnetmod::json::field("default", &_cnetmod_json_type::is_default),
@@ -75,7 +75,8 @@ CNETMOD_JSON(cnetboot::ai::dto::llm_provider_dto,
     CNETMOD_JSON_FIELD(model_capabilities),
     CNETMOD_JSON_FIELD(keys))
 
-CNETMOD_JSON(cnetboot::ai::dto::llm_catalog_response,
+CNETMOD_JSON(
+    cnetboot::ai::dto::llm_catalog_response,
     CNETMOD_JSON_FIELD(configured),
     CNETMOD_JSON_FIELD(default_provider),
     CNETMOD_JSON_FIELD(providers))

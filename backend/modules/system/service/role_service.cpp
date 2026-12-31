@@ -8,31 +8,27 @@ import cnetmod.coro.task;
 import cnetmod.orm;
 
 namespace cnetboot::system {
-namespace {
-
-} // namespace
+namespace {} // namespace
 
 role_service::role_service(
     cnetmod::application::managed_repository<sys_role> roles,
     cnetmod::application::managed_repository<sys_user_role> user_roles,
     cnetmod::application::managed_repository<sys_role_dept> role_depts)
-    : roles_(std::move(roles)), user_roles_(std::move(user_roles)), role_depts_(std::move(role_depts))
-{
-}
+    : roles_(std::move(roles)),
+      user_roles_(std::move(user_roles)),
+      role_depts_(std::move(role_depts))
+{}
 
 auto role_service::get(std::int64_t role_id)
     -> cnetmod::task<std::expected<std::optional<sys_role>, cnetboot::framework::error::error_code>>
 {
-    auto result = co_await roles_.get_by_id(
-        cnetmod::orm::param_value::from_int(role_id));
+    auto result = co_await roles_.get_by_id(cnetmod::orm::param_value::from_int(role_id));
     if (!result.ok())
         co_return std::unexpected(storage_failure("role", result));
     co_return result.first();
 }
 
-auto role_service::page(
-    cnetboot::framework::pagination::page_request request,
-    std::string_view role_name)
+auto role_service::page(cnetboot::framework::pagination::page_request request, std::string_view role_name)
     -> cnetmod::task<std::expected<
         cnetboot::framework::pagination::page_result<sys_role>,
         cnetboot::framework::error::error_code>>
@@ -44,14 +40,16 @@ auto role_service::page(
     query.order_by_asc(&sys_role::role_sort);
     auto result = co_await roles_.page(
         static_cast<std::size_t>(page.page),
-        static_cast<std::size_t>(page.page_size), query);
+        static_cast<std::size_t>(page.page_size),
+        query);
     if (!result.ok())
         co_return std::unexpected(storage_failure("role", result.records));
     co_return cnetboot::framework::pagination::page_result<sys_role>{
         .items = std::move(result.records.data),
         .total = static_cast<std::int64_t>(result.total),
         .page = static_cast<int>(result.page),
-        .page_size = static_cast<int>(result.page_size)};
+        .page_size = static_cast<int>(result.page_size)
+    };
 }
 
 auto role_service::list()
@@ -101,8 +99,7 @@ auto role_service::remove(std::int64_t role_id)
         co_return std::unexpected(storage_failure("role", used));
     if (!used.data.empty() && used.data.front())
         co_return std::unexpected(error_code::role_conflict);
-    auto result = co_await roles_.remove_by_id(
-        cnetmod::orm::param_value::from_int(role_id));
+    auto result = co_await roles_.remove_by_id(cnetmod::orm::param_value::from_int(role_id));
     if (!result.ok())
         co_return std::unexpected(storage_failure("role", result));
     co_return {};
@@ -128,15 +125,13 @@ auto role_service::roles_for_user(std::int64_t user_id)
     co_return std::move(roles.data);
 }
 
-auto role_service::assign_to_user(std::int64_t user_id,
-    std::span<const std::int64_t> role_ids)
+auto role_service::assign_to_user(std::int64_t user_id, std::span<const std::int64_t> role_ids)
     -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
 {
     auto ids = std::vector<std::int64_t>{role_ids.begin(), role_ids.end()};
     auto replaced = co_await roles_.transaction<void>(
-        [user_id, ids = std::move(ids)](auto& unit) mutable
-            -> cnetmod::task<std::expected<void, std::string>>
-        {
+        [user_id, ids = std::move(ids)](
+            auto& unit) mutable -> cnetmod::task<std::expected<void, std::string>> {
             auto links = unit.template mapper<sys_user_role>();
             cnetmod::orm::query_wrapper<sys_user_role> query;
             query.eq(&sys_user_role::user_id, user_id);
@@ -172,16 +167,13 @@ auto role_service::department_ids(std::int64_t role_id)
     co_return ids;
 }
 
-auto role_service::assign_departments(std::int64_t role_id,
-    std::span<const std::int64_t> department_ids)
+auto role_service::assign_departments(std::int64_t role_id, std::span<const std::int64_t> department_ids)
     -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>
 {
-    auto ids = std::vector<std::int64_t>{
-        department_ids.begin(), department_ids.end()};
+    auto ids = std::vector<std::int64_t>{department_ids.begin(), department_ids.end()};
     auto replaced = co_await roles_.transaction<void>(
-        [role_id, ids = std::move(ids)](auto& unit) mutable
-            -> cnetmod::task<std::expected<void, std::string>>
-        {
+        [role_id, ids = std::move(ids)](
+            auto& unit) mutable -> cnetmod::task<std::expected<void, std::string>> {
             auto links = unit.template mapper<sys_role_dept>();
             cnetmod::orm::query_wrapper<sys_role_dept> query;
             query.eq(&sys_role_dept::role_id, role_id);
@@ -190,9 +182,7 @@ auto role_service::assign_departments(std::int64_t role_id,
                 co_return std::unexpected(removed.error_msg);
             for (const auto department_id : ids)
             {
-                sys_role_dept link{
-                    .role_id = role_id,
-                    .dept_id = department_id};
+                sys_role_dept link{.role_id = role_id, .dept_id = department_id};
                 auto inserted = co_await links.insert(link);
                 if (!inserted.ok())
                     co_return std::unexpected(inserted.error_msg);

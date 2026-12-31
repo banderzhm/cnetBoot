@@ -29,10 +29,8 @@ enum class unknown_fields
 class parameters
 {
 public:
-    [[nodiscard]] static auto parse(std::string_view raw)
-        -> std::expected<parameters, binding_error>;
-    [[nodiscard]] auto get(std::string_view key) const
-        -> std::optional<std::string_view>;
+    [[nodiscard]] static auto parse(std::string_view raw) -> std::expected<parameters, binding_error>;
+    [[nodiscard]] auto get(std::string_view key) const -> std::optional<std::string_view>;
     [[nodiscard]] auto check_keys(std::span<const std::string_view> allowed) const
         -> std::expected<void, binding_error>;
 
@@ -44,27 +42,28 @@ template <typename Owner, typename Value>
 struct field_binding
 {
     std::string_view name;
-    Value Owner::*member;
+    Value Owner::* member;
     bool is_required;
     Value fallback;
 };
 
 template <typename Owner, typename Value>
-[[nodiscard]] auto required(std::string_view name, Value Owner::*member)
-    -> field_binding<Owner, Value>
+[[nodiscard]] auto required(std::string_view name, Value Owner::* member) -> field_binding<Owner, Value>
 {
     return {name, member, true, {}};
 }
 
 template <typename Owner, typename Value>
-[[nodiscard]] auto defaulted(std::string_view name, Value Owner::*member,
+[[nodiscard]] auto defaulted(
+    std::string_view name,
+    Value Owner::* member,
     std::type_identity_t<Value> fallback) -> field_binding<Owner, Value>
 {
     return {name, member, false, std::move(fallback)};
 }
 
 template <typename Owner, typename Value>
-[[nodiscard]] auto optional(std::string_view name, std::optional<Value> Owner::*member)
+[[nodiscard]] auto optional(std::string_view name, std::optional<Value> Owner::* member)
     -> field_binding<Owner, std::optional<Value>>
 {
     return {name, member, false, std::nullopt};
@@ -105,7 +104,8 @@ template <typename T>
     }
     else
     {
-        static_assert(std::integral<T> || std::floating_point<T>,
+        static_assert(
+            std::integral<T> || std::floating_point<T>,
             "query fields must be string, numeric, bool or optional scalar");
         if (text.empty())
             return std::nullopt;
@@ -136,10 +136,8 @@ template <typename T, typename... Fields>
     }
     T result{};
     std::optional<binding_error> error;
-    const auto assign = [&]<typename Owner, typename Value>(const field_binding<Owner, Value>& field)
-    {
-        static_assert(std::same_as<T, Owner>,
-            "query bindings must belong to the destination type");
+    const auto assign = [&]<typename Owner, typename Value>(const field_binding<Owner, Value>& field) {
+        static_assert(std::same_as<T, Owner>, "query bindings must belong to the destination type");
         if (error)
             return;
         const auto text = source->get(field.name);
@@ -165,14 +163,12 @@ template <typename T, typename... Fields>
 
 [[nodiscard]] auto value(std::string_view query, std::string_view key) -> std::optional<std::string>;
 
-
 [[nodiscard]] auto integer(std::string_view query, std::string_view key) -> std::optional<int>;
-
 
 [[nodiscard]] auto decimal(std::string_view query, std::string_view key) -> std::optional<double>;
 
-
-[[nodiscard]] auto integer_list(std::string_view query, std::string_view key) -> std::optional<std::vector<int>>;
+[[nodiscard]] auto integer_list(std::string_view query, std::string_view key)
+    -> std::optional<std::vector<int>>;
 
 /**
  * @brief Parses an unsigned decimal route identifier.
@@ -183,11 +179,12 @@ template <typename T, typename... Fields>
  */
 [[nodiscard]] auto path_id(std::string_view raw) -> std::optional<std::uint64_t>;
 
-template<std::integral T>
+template <std::integral T>
 [[nodiscard]] auto path_id_as(std::string_view raw) -> std::optional<T>
 {
     const auto value = path_id(raw);
-    if (!value || !std::in_range<T>(*value)) return std::nullopt;
+    if (!value || !std::in_range<T>(*value))
+        return std::nullopt;
     return static_cast<T>(*value);
 }
 
@@ -195,17 +192,16 @@ template<std::integral T>
  * @brief Parses and clamps pagination parameters (page + pageSize/page_size)
  *        within safe database bounds.
  */
-[[nodiscard]] auto page(std::string_view query,
-    cnetboot::framework::pagination::page_bounds bounds = {})
+[[nodiscard]] auto page(std::string_view query, cnetboot::framework::pagination::page_bounds bounds = {})
     -> cnetboot::framework::pagination::page_request;
 
 /**
  * @brief Strictly parses and validates pagination parameters, rejecting malformed
  *        or oversized page/pageSize/offset inputs with request_invalid_argument (400).
  */
-[[nodiscard]] auto strict_page(std::string_view query,
+[[nodiscard]] auto strict_page(
+    std::string_view query,
     cnetboot::framework::pagination::page_bounds bounds = {})
-    -> std::expected<cnetboot::framework::pagination::page_request,
-        cnetboot::framework::error::error_code>;
+    -> std::expected<cnetboot::framework::pagination::page_request, cnetboot::framework::error::error_code>;
 
 } // namespace cnetboot::framework::web::query

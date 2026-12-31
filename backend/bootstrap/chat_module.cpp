@@ -24,70 +24,72 @@ using error_code = cnetboot::framework::error::error_code;
 
 struct chat_service_resolver_fn
 {
-  application::repository_factory<chat::chat_session_record>& sessions;
-  application::repository_factory<chat::chat_message_record>& messages;
-  std::shared_ptr<const cnetmod::orm::mapper_registry> registry;
-  cnetboot::ai::llm_service& llm;
-  cnetboot::framework::audit_log_service& audit;
-  chat::chat_options options;
+    application::repository_factory<chat::chat_session_record>& sessions;
+    application::repository_factory<chat::chat_message_record>& messages;
+    std::shared_ptr<const cnetmod::orm::mapper_registry> registry;
+    cnetboot::ai::llm_service& llm;
+    cnetboot::framework::audit_log_service& audit;
+    chat::chat_options options;
 
-  [[nodiscard]] auto operator()(const cnetmod::http::request_context& request) const
-      -> std::expected<std::unique_ptr<chat::chat_service>, error_code>
-  {
-    auto session_rows = sessions.for_request(request);
-    auto message_rows = messages.for_request(request);
-    if (!session_rows || !message_rows)
-      return std::unexpected{error_code::system_internal_error};
-    auto repository = std::make_unique<chat::mysql_chat_mapper>(
-        std::move(*session_rows), std::move(*message_rows), registry);
-    return std::make_unique<chat::chat_service>(std::move(repository), llm, &audit, options);
-  }
+    [[nodiscard]] auto operator()(const cnetmod::http::request_context& request) const
+        -> std::expected<std::unique_ptr<chat::chat_service>, error_code>
+    {
+        auto session_rows = sessions.for_request(request);
+        auto message_rows = messages.for_request(request);
+        if (!session_rows || !message_rows)
+            return std::unexpected{error_code::system_internal_error};
+        auto repository = std::make_unique<chat::mysql_chat_mapper>(
+            std::move(*session_rows),
+            std::move(*message_rows),
+            registry);
+        return std::make_unique<chat::chat_service>(std::move(repository), llm, &audit, options);
+    }
 };
 
 } // namespace
 
-void chat_module::configure_options(application::options_registry &options) {
-  options.section<chat::chat_options>("chat").validate(
-      [](const chat::chat_options &value) -> std::expected<void, std::string> {
-        if (value.history_limit == 0)
-          return std::unexpected{"history_limit must be greater than 0"};
-        if (value.token_budget < 256)
-          return std::unexpected{"token_budget must be at least 256"};
-        if (value.max_tokens <= 0)
-          return std::unexpected{"max_tokens must be greater than 0"};
-        return {};
-      });
+void chat_module::configure_options(application::options_registry& options)
+{
+    options.section<chat::chat_options>("chat").validate(
+        [](const chat::chat_options& value) -> std::expected<void, std::string> {
+            if (value.history_limit == 0)
+                return std::unexpected{"history_limit must be greater than 0"};
+            if (value.token_budget < 256)
+                return std::unexpected{"token_budget must be at least 256"};
+            if (value.max_tokens <= 0)
+                return std::unexpected{"max_tokens must be greater than 0"};
+            return {};
+        });
 }
 
-auto chat_module::configure_components(
-    application::registration_context &context)
-    -> std::expected<void, std::string> {
-  application::add_repository<chat::chat_session_record>(context.components,
-                                                         soft_deleted_source());
-  application::add_repository<chat::chat_message_record>(context.components,
-                                                         soft_deleted_source());
-  return {};
+auto chat_module::configure_components(application::registration_context& context)
+    -> std::expected<void, std::string>
+{
+    application::add_repository<chat::chat_session_record>(context.components, soft_deleted_source());
+    application::add_repository<chat::chat_message_record>(context.components, soft_deleted_source());
+    return {};
 }
 
-auto chat_module::prepare(application::composition_context &context)
-    -> std::expected<void, std::string> {
-  const auto registry = context.components.shared<cnetmod::orm::mapper_registry>(business_statements);
-  if (auto valid = chat::validate_chat_mapper_registry(*registry); !valid)
-    return std::unexpected{valid.error()};
-  return {};
+auto chat_module::prepare(application::composition_context& context) -> std::expected<void, std::string>
+{
+    const auto registry = context.components.shared<cnetmod::orm::mapper_registry>(business_statements);
+    if (auto valid = chat::validate_chat_mapper_registry(*registry); !valid)
+        return std::unexpected{valid.error()};
+    return {};
 }
 
 void chat_module::bind(module_builder& module)
 {
-    chat::bind_chat(module.scoped_service<chat::chat_service>(
-        [](const application::component_container& di) {
+    chat::bind_chat(
+        module.scoped_service<chat::chat_service>([](const application::component_container& di) {
             return chat_service_resolver_fn{
                 di.get<application::repository_factory<chat::chat_session_record>>(),
                 di.get<application::repository_factory<chat::chat_message_record>>(),
                 di.shared<cnetmod::orm::mapper_registry>(business_statements),
                 di.get<cnetboot::ai::llm_service>(),
                 di.get<cnetboot::framework::audit_log_service>(),
-                *di.get<application::options_monitor<chat::chat_options>>("chat").current()};
+                *di.get<application::options_monitor<chat::chat_options>>("chat").current()
+            };
         }));
 }
 

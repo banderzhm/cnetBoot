@@ -5,14 +5,7 @@ import cnetmod.executor;
 import cnetmod.io;
 import cnetmod.security.jwt;
 
-
 //
-
-
-
-
-
-
 
 auto main() -> int
 {
@@ -28,8 +21,7 @@ auto main() -> int
 
     int code = 0;
     std::optional<std::string> token;
-    auto work = [&]() -> cnetmod::task<void>
-    {
+    auto work = [&]() -> cnetmod::task<void> {
         cnetmod::security::jwt_sign_options options{
             .issuer = "cnetboot",
             .subject = "1",
@@ -58,11 +50,9 @@ auto main() -> int
     if (!token || std::ranges::count(*token, '.') != 2)
         return 4;
 
-
     {
         int verify_code = 0;
-        auto verify = [&]() -> cnetmod::task<void>
-        {
+        auto verify = [&]() -> cnetmod::task<void> {
             auto claims = co_await cnetmod::security::verify_jwt(pool, *io, *token, secret);
             if (!claims)
             {
@@ -92,14 +82,12 @@ auto main() -> int
             return verify_code;
     }
 
-
     {
         std::string tampered = *token;
         const auto first = tampered.find('.');
         tampered[first + 1] = tampered[first + 1] == 'a' ? 'b' : 'a';
         bool rejected = false;
-        auto verify = [&]() -> cnetmod::task<void>
-        {
+        auto verify = [&]() -> cnetmod::task<void> {
             rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, tampered, secret));
             io->stop();
             co_return;
@@ -111,14 +99,12 @@ auto main() -> int
             return 11;
     }
 
-
     {
         std::string tampered = *token;
         const auto signature_start = tampered.rfind('.') + 1;
         tampered[signature_start] = tampered[signature_start] == 'a' ? 'b' : 'a';
         bool rejected = false;
-        auto verify = [&]() -> cnetmod::task<void>
-        {
+        auto verify = [&]() -> cnetmod::task<void> {
             rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, tampered, secret));
             io->stop();
             co_return;
@@ -130,12 +116,11 @@ auto main() -> int
             return 12;
     }
 
-
     {
         bool rejected = false;
-        auto verify = [&]() -> cnetmod::task<void>
-        {
-            rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, *token, "another-secret-key-0123456789"));
+        auto verify = [&]() -> cnetmod::task<void> {
+            rejected = !(
+                co_await cnetmod::security::verify_jwt(pool, *io, *token, "another-secret-key-0123456789"));
             io->stop();
             co_return;
         };
@@ -146,11 +131,9 @@ auto main() -> int
             return 13;
     }
 
-
     {
         bool rejected = true;
-        auto verify = [&]() -> cnetmod::task<void>
-        {
+        auto verify = [&]() -> cnetmod::task<void> {
             rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, "not-a-jwt", secret));
             io->stop();
             co_return;
@@ -164,8 +147,7 @@ auto main() -> int
         auto truncated = *token;
         truncated.pop_back();
         bool truncated_rejected = false;
-        auto verify_truncated = [&]() -> cnetmod::task<void>
-        {
+        auto verify_truncated = [&]() -> cnetmod::task<void> {
             truncated_rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, truncated, secret));
             io->stop();
             co_return;
@@ -177,12 +159,10 @@ auto main() -> int
             return 15;
     }
 
-
     {
         std::optional<std::string> expired_token;
         int expired_code = 0;
-        auto sign_expired = [&]() -> cnetmod::task<void>
-        {
+        auto sign_expired = [&]() -> cnetmod::task<void> {
             const cnetmod::security::jwt_sign_options options{
                 .issuer = "cnetboot",
                 .subject = "1",
@@ -203,13 +183,8 @@ auto main() -> int
         if (expired_code != 0)
             return expired_code;
 
-
-
-
-
         bool expired_rejected = false;
-        auto verify_expired = [&]() -> cnetmod::task<void>
-        {
+        auto verify_expired = [&]() -> cnetmod::task<void> {
             expired_rejected = !(co_await cnetmod::security::verify_jwt(pool, *io, *expired_token, secret));
             io->stop();
             co_return;
@@ -220,17 +195,14 @@ auto main() -> int
         if (!expired_rejected)
             return 17;
         const cnetmod::security::jwt_claims stale{
-            .expires_at = std::chrono::system_clock::now() - std::chrono::seconds{60}};
+            .expires_at = std::chrono::system_clock::now() - std::chrono::seconds{60}
+        };
         if (!cnetmod::security::is_jwt_expired(stale))
             return 17;
     }
 
-
     {
-        if (!std::ranges::all_of(session_id, [](unsigned char ch)
-                {
-                    return std::isxdigit(ch) != 0;
-                }))
+        if (!std::ranges::all_of(session_id, [](unsigned char ch) { return std::isxdigit(ch) != 0; }))
             return 18;
         const auto second = cnetmod::security::generate_secure_token(16);
         if (second.size() != 32 || second == session_id)

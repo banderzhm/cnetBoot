@@ -16,18 +16,24 @@ enum class payment_fact_kind
     dispute_opened,
 };
 
-
 [[nodiscard]] constexpr auto to_string(payment_fact_kind k) noexcept -> std::string_view
 {
     switch (k)
     {
-    case payment_fact_kind::payment_succeeded: return "payment_succeeded";
-    case payment_fact_kind::payment_failed: return "payment_failed";
-    case payment_fact_kind::refund_succeeded: return "refund_succeeded";
-    case payment_fact_kind::refund_failed: return "refund_failed";
-    case payment_fact_kind::subscription_renewed: return "subscription_renewed";
-    case payment_fact_kind::subscription_canceled: return "subscription_canceled";
-    case payment_fact_kind::dispute_opened: return "dispute_opened";
+        case payment_fact_kind::payment_succeeded:
+            return "payment_succeeded";
+        case payment_fact_kind::payment_failed:
+            return "payment_failed";
+        case payment_fact_kind::refund_succeeded:
+            return "refund_succeeded";
+        case payment_fact_kind::refund_failed:
+            return "refund_failed";
+        case payment_fact_kind::subscription_renewed:
+            return "subscription_renewed";
+        case payment_fact_kind::subscription_canceled:
+            return "subscription_canceled";
+        case payment_fact_kind::dispute_opened:
+            return "dispute_opened";
     }
     return "unknown";
 }
@@ -52,7 +58,6 @@ struct payment_fact
     }
 };
 
-
 struct checkout_request
 {
     std::string invoice_id;
@@ -64,7 +69,6 @@ struct checkout_request
     std::string idempotency_key;
 };
 
-
 struct checkout_session
 {
     std::string rail_name;
@@ -73,7 +77,6 @@ struct checkout_session
     std::string qr_code_url;
     std::string client_secret;
 };
-
 
 struct refund_command
 {
@@ -84,7 +87,6 @@ struct refund_command
     std::string reason;
     std::string idempotency_key;
 };
-
 
 struct refund_receipt
 {

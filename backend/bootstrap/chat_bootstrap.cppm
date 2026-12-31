@@ -17,8 +17,7 @@ public:
 
     static constexpr std::string_view module_name{"chat"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] static auto configure_components(
-        cnetmod::application::registration_context& context)
+    [[nodiscard]] static auto configure_components(cnetmod::application::registration_context& context)
         -> std::expected<void, std::string>;
     [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string>;

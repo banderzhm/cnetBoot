@@ -52,12 +52,10 @@ class migration_executor
 public:
     virtual ~migration_executor() = default;
 
-    [[nodiscard]] virtual auto acquire_lock(
-        std::string_view lock_name, std::int64_t timeout_seconds)
+    [[nodiscard]] virtual auto acquire_lock(std::string_view lock_name, std::int64_t timeout_seconds)
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
-    [[nodiscard]] virtual auto release_lock(std::string_view lock_name)
-        -> cnetmod::task<void> = 0;
+    [[nodiscard]] virtual auto release_lock(std::string_view lock_name) -> cnetmod::task<void> = 0;
 
     [[nodiscard]] virtual auto ensure_history_table()
         -> cnetmod::task<std::expected<void, std::string>> = 0;
@@ -67,8 +65,7 @@ public:
 
     [[nodiscard]] virtual auto apply_script(
         const migration_script& script,
-        std::span<const std::string> statements)
-        -> cnetmod::task<std::expected<void, std::string>> = 0;
+        std::span<const std::string> statements) -> cnetmod::task<std::expected<void, std::string>> = 0;
 };
 
 [[nodiscard]] auto validate_migration_options(const migration_options& options)
@@ -76,8 +73,7 @@ public:
 
 [[nodiscard]] auto compute_checksum(std::string_view sql) -> std::string;
 
-[[nodiscard]] auto split_sql_statements(std::string_view sql)
-    -> std::vector<std::string>;
+[[nodiscard]] auto split_sql_statements(std::string_view sql) -> std::vector<std::string>;
 
 [[nodiscard]] auto load_migration_scripts(const std::filesystem::path& directory)
     -> std::expected<std::vector<migration_script>, std::string>;
@@ -87,8 +83,7 @@ class schema_migrator
 public:
     schema_migrator(migration_executor& executor, migration_options options) noexcept;
 
-    [[nodiscard]] auto migrate()
-        -> cnetmod::task<std::expected<migration_summary, std::string>>;
+    [[nodiscard]] auto migrate() -> cnetmod::task<std::expected<migration_summary, std::string>>;
 
     [[nodiscard]] auto migrate_scripts(std::span<const migration_script> scripts)
         -> cnetmod::task<std::expected<migration_summary, std::string>>;
@@ -100,7 +95,8 @@ private:
 
 } // namespace cnetboot::framework::migration
 
-CNETMOD_JSON(cnetboot::framework::migration::migration_options,
+CNETMOD_JSON(
+    cnetboot::framework::migration::migration_options,
     CNETMOD_JSON_FIELD(enabled),
     CNETMOD_JSON_FIELD(verify_only),
     CNETMOD_JSON_FIELD(directory),

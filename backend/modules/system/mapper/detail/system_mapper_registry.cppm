@@ -15,17 +15,13 @@ export namespace cnetboot::system {
  * been read and parsed successfully. Request handlers therefore never perform
  * file I/O and cannot observe a partially loaded mapper set.
  */
-class system_mapper_registry final
-    : public cnetmod::application::managed_service
+class system_mapper_registry final : public cnetmod::application::managed_service
 {
 public:
-    explicit system_mapper_registry(
-        std::filesystem::path mapper_directory = "mapper");
+    explicit system_mapper_registry(std::filesystem::path mapper_directory = "mapper");
 
-    [[nodiscard]] auto key() const
-        -> cnetmod::application::service_key override;
-    [[nodiscard]] auto requirement() const noexcept
-        -> cnetmod::application::service_requirement override;
+    [[nodiscard]] auto key() const -> cnetmod::application::service_key override;
+    [[nodiscard]] auto requirement() const noexcept -> cnetmod::application::service_requirement override;
     auto start(cnetmod::application::service_context& context)
         -> cnetmod::task<std::expected<void, std::error_code>> override;
     auto stop(cnetmod::application::service_context& context)
@@ -33,8 +29,7 @@ public:
     auto probe(cnetmod::application::service_context& context)
         -> cnetmod::task<cnetmod::application::health_report> override;
 
-    [[nodiscard]] auto snapshot() const noexcept
-        -> std::shared_ptr<const cnetmod::orm::mapper_registry>;
+    [[nodiscard]] auto snapshot() const noexcept -> std::shared_ptr<const cnetmod::orm::mapper_registry>;
 
 private:
     std::filesystem::path mapper_directory_;

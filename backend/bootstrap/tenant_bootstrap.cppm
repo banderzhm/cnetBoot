@@ -30,25 +30,31 @@ import cnetboot.tenant.service.webhook_resource_store;
 
 export namespace cnetboot::bootstrap {
 
-class tenant_module final : public module<tenant_module,
-    tenant::api_key_store,
-    framework::saas::workspace_directory,
-    framework::saas::tenant_lifecycle_coordinator,
-    inject<tenant::job_service, framework::saas::async_job_runner>,
-    inject<tenant::api_key_service, tenant::api_key_store, tenant::tenant_mapper>,
-    inject<tenant::workspace_service, framework::saas::workspace_directory, tenant::tenant_mapper>,
-    inject<tenant::file_service, framework::storage::object_storage>,
-    inject<tenant::tenant_lifecycle_service, framework::saas::tenant_lifecycle_coordinator,
-        framework::storage::object_storage>,
-    inject<tenant::webhook_resource_service, tenant::webhook_resource_store,
-        tenant::webhook_dispatcher, security::secret_vault>>
+class tenant_module final
+    : public module<
+          tenant_module,
+          tenant::api_key_store,
+          framework::saas::workspace_directory,
+          framework::saas::tenant_lifecycle_coordinator,
+          inject<tenant::job_service, framework::saas::async_job_runner>,
+          inject<tenant::api_key_service, tenant::api_key_store, tenant::tenant_mapper>,
+          inject<tenant::workspace_service, framework::saas::workspace_directory, tenant::tenant_mapper>,
+          inject<tenant::file_service, framework::storage::object_storage>,
+          inject<
+              tenant::tenant_lifecycle_service,
+              framework::saas::tenant_lifecycle_coordinator,
+              framework::storage::object_storage>,
+          inject<
+              tenant::webhook_resource_service,
+              tenant::webhook_resource_store,
+              tenant::webhook_dispatcher,
+              security::secret_vault>>
 {
 public:
     static constexpr bool needs_business_platform = true;
     static constexpr std::string_view module_name{"tenant"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] static auto configure_components(
-        cnetmod::application::registration_context& context)
+    [[nodiscard]] static auto configure_components(cnetmod::application::registration_context& context)
         -> std::expected<void, std::string>;
     [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string>;

@@ -36,32 +36,42 @@ struct trace_snapshot
 class request_debug_journal
 {
 public:
-    request_debug_journal(std::uint64_t request_seq, bool verbose,
+    request_debug_journal(
+        std::uint64_t request_seq,
+        bool verbose,
         std::size_t max_body_bytes = 1024) noexcept
         : request_seq_{request_seq},
           verbose_{verbose},
           max_body_bytes_{max_body_bytes}
-    {
-    }
+    {}
 
-    [[nodiscard]] auto request_seq() const noexcept -> std::uint64_t { return request_seq_; }
-    [[nodiscard]] auto verbose() const noexcept -> bool { return verbose_; }
+    [[nodiscard]] auto request_seq() const noexcept -> std::uint64_t
+    {
+        return request_seq_;
+    }
+    [[nodiscard]] auto verbose() const noexcept -> bool
+    {
+        return verbose_;
+    }
     [[nodiscard]] auto next_step() const noexcept -> std::uint32_t
     {
         return step_seq_.fetch_add(1, std::memory_order_relaxed);
     }
-    [[nodiscard]] auto max_body_bytes() const noexcept -> std::size_t { return max_body_bytes_; }
+    [[nodiscard]] auto max_body_bytes() const noexcept -> std::size_t
+    {
+        return max_body_bytes_;
+    }
 
     /// Formats a step line and optionally records it in memory (useful for tests/diagnostics).
-    [[nodiscard]] auto format_step(std::string_view kind, std::string_view detail,
+    [[nodiscard]] auto format_step(
+        std::string_view kind,
+        std::string_view detail,
         std::int64_t elapsed_us = -1) const -> std::string
     {
         const auto step = next_step();
         std::string line = elapsed_us >= 0
-            ? std::format("[REQ#{:04}][{}] {} ({} us) {}",
-                  request_seq_, step, kind, elapsed_us, detail)
-            : std::format("[REQ#{:04}][{}] {} {}",
-                  request_seq_, step, kind, detail);
+            ? std::format("[REQ#{:04}][{}] {} ({} us) {}", request_seq_, step, kind, elapsed_us, detail)
+            : std::format("[REQ#{:04}][{}] {} {}", request_seq_, step, kind, detail);
         if (capture_lines_)
         {
             auto entry = std::make_shared<captured_line>(line, std::atomic_load(&lines_));
@@ -71,7 +81,10 @@ public:
         return line;
     }
 
-    void enable_capture(bool on = true) noexcept { capture_lines_ = on; }
+    void enable_capture(bool on = true) noexcept
+    {
+        capture_lines_ = on;
+    }
 
     [[nodiscard]] auto captured_lines() const -> std::vector<std::string>
     {
@@ -97,16 +110,15 @@ private:
 };
 
 /// Redacts sensitive JSON string values (password/secret/token/apiKey) and truncates long payloads.
-[[nodiscard]] inline auto sanitize_debug_payload(std::string_view body,
-    std::size_t max_bytes = 1024) -> std::string
+[[nodiscard]] inline auto sanitize_debug_payload(std::string_view body, std::size_t max_bytes = 1024)
+    -> std::string
 {
     if (body.empty())
         return "<empty>";
 
     std::string out{body.substr(0, std::min(body.size(), max_bytes))};
-    static constexpr std::array<std::string_view, 5> sensitive_keys{
-        "\"password\"", "\"secret\"", "\"token\"", "\"accessToken\"", "\"apiKey\""
-    };
+    static constexpr std::array<std::string_view, 5>
+        sensitive_keys{"\"password\"", "\"secret\"", "\"token\"", "\"accessToken\"", "\"apiKey\""};
     for (const auto key : sensitive_keys)
     {
         std::size_t pos = 0;
@@ -131,8 +143,7 @@ private:
 }
 
 /// Extracts all active correlation fields from a live request_context.
-[[nodiscard]] inline auto extract_trace_snapshot(
-    cnetmod::http::request_context& req) -> trace_snapshot
+[[nodiscard]] inline auto extract_trace_snapshot(cnetmod::http::request_context& req) -> trace_snapshot
 {
     trace_snapshot snap{
         .method = std::string{req.method()},
@@ -156,8 +167,10 @@ private:
 }
 
 /// Formats a single canonical trace line for console debugging and log correlation.
-[[nodiscard]] inline auto format_trace_line(const trace_snapshot& snap,
-    int status_code, std::int64_t elapsed_us) -> std::string
+[[nodiscard]] inline auto format_trace_line(
+    const trace_snapshot& snap,
+    int status_code,
+    std::int64_t elapsed_us) -> std::string
 {
     return std::format(
         "[TRACE] trace_id={} span_id={} req_id={} tenant={} user={} {} {} status={} elapsed_us={}",
@@ -173,8 +186,11 @@ private:
 }
 
 /// Logs an interleaved numbered step (e.g. "SQL", "CACHE", "LLM") under the active request journal.
-inline void log_request_step(cnetmod::http::request_context& req,
-    std::string_view kind, std::string_view detail, std::int64_t elapsed_us = -1)
+inline void log_request_step(
+    cnetmod::http::request_context& req,
+    std::string_view kind,
+    std::string_view detail,
+    std::int64_t elapsed_us = -1)
 {
     auto* journal = req.scope().find<request_debug_journal>();
     if (journal == nullptr || !journal->verbose())
@@ -190,16 +206,15 @@ inline void log_request_step(cnetmod::http::request_context& req,
 ///   [REQ#0001][1] SQL (420 us) SELECT ...
 ///   [REQ#0001][2] <<< 200 (1240 us) | body={...}
 /// When `verbose` is false, stays zero-noise and only warns on 5xx or slow (>= slow_request_ms) requests.
-[[nodiscard]] inline auto trace_debug_middleware(bool verbose,
+[[nodiscard]] inline auto trace_debug_middleware(
+    bool verbose,
     std::int64_t slow_request_ms = 500,
     std::size_t max_body_bytes = 1024) -> cnetmod::http::middleware_fn
 {
     auto counter = std::make_shared<std::atomic<std::uint64_t>>(0);
-    return [verbose, slow_us = slow_request_ms * 1000, max_body_bytes,
-            counter = std::move(counter)](
+    return [verbose, slow_us = slow_request_ms * 1000, max_body_bytes, counter = std::move(counter)](
                cnetmod::http::request_context& req,
-               cnetmod::http::next_fn next) -> cnetmod::task<void>
-    {
+               cnetmod::http::next_fn next) -> cnetmod::task<void> {
         const auto started = std::chrono::steady_clock::now();
         std::shared_ptr<request_debug_journal> journal;
 
@@ -215,7 +230,8 @@ inline void log_request_step(cnetmod::http::request_context& req,
             const auto snap = extract_trace_snapshot(req);
             const auto in_detail = std::format(
                 "{} {} | trace={} req={} tenant={} user={} | body={}",
-                snap.method, snap.path,
+                snap.method,
+                snap.path,
                 snap.trace_id.empty() ? "-" : snap.trace_id,
                 snap.request_id.empty() ? "-" : snap.request_id,
                 snap.tenant_id.empty() ? "-" : snap.tenant_id,
@@ -227,13 +243,17 @@ inline void log_request_step(cnetmod::http::request_context& req,
         co_await next();
 
         const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - started).count();
+            std::chrono::steady_clock::now() - started)
+                                    .count();
         const int status = req.resp().status_code();
 
         if (verbose && journal)
         {
-            const auto out_detail = std::format("{} | body={}",
-                status, hide_body ? std::string{"[omitted]"} : sanitize_debug_payload(req.resp().body(), max_body_bytes));
+            const auto out_detail = std::format(
+                "{} | body={}",
+                status,
+                hide_body ? std::string{"[omitted]"}
+                          : sanitize_debug_payload(req.resp().body(), max_body_bytes));
             logger::info{"{}", journal->format_step("<<<", out_detail, elapsed_us)};
         }
         else if (status >= 500 || elapsed_us >= slow_us)

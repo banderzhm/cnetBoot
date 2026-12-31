@@ -15,13 +15,17 @@ import cnetboot.framework.web.query;
 export namespace cnetboot::framework::web {
 
 using chunk_reader = std::function<cnetmod::task<std::expected<std::vector<std::byte>, error::error_code>>(
-    std::uint64_t offset, std::uint64_t remaining)>;
+    std::uint64_t offset,
+    std::uint64_t remaining)>;
 
-void send_attachment(cnetmod::http::request_context& req, std::string_view key,
-    std::uint64_t total, chunk_reader read, bool head = false);
+void send_attachment(
+    cnetmod::http::request_context& req,
+    std::string_view key,
+    std::uint64_t total,
+    chunk_reader read,
+    bool head = false);
 
-[[nodiscard]] auto parse_part_number_param(std::string_view raw)
-    -> std::optional<std::uint32_t>;
+[[nodiscard]] auto parse_part_number_param(std::string_view raw) -> std::optional<std::uint32_t>;
 
 namespace detail {
 
@@ -34,14 +38,17 @@ class upload_reader
     std::optional<cnetmod::http::request_body_chunk> chunk_;
 
 public:
-    explicit upload_reader(cnetmod::http::request_context& req) : req_{req}, prefix_{req.body()} {}
+    explicit upload_reader(cnetmod::http::request_context& req)
+        : req_{req},
+          prefix_{req.body()}
+    {}
     auto next() -> cnetmod::task<std::expected<std::span<const std::byte>, error::error_code>>;
 };
 
 } // namespace detail
 
 // The service owns file policy and persistence. The adapter only handles HTTP.
-template<class Files>
+template <class Files>
 class file_transfer
 {
     std::shared_ptr<Files> files_;
@@ -49,14 +56,15 @@ class file_transfer
 
 public:
     file_transfer(std::shared_ptr<Files> files, std::shared_ptr<saas::tenant_capsule_store> capsules)
-        : files_{std::move(files)}, capsules_{std::move(capsules)} {}
+        : files_{std::move(files)},
+          capsules_{std::move(capsules)}
+    {}
 
-    template<class Response>
+    template <class Response>
     auto upload() const
     {
-        return [files = files_, capsules = capsules_](cnetmod::http::request_context& req)
-            -> cnetmod::task<void>
-        {
+        return [files = files_, capsules = capsules_](
+                   cnetmod::http::request_context& req) -> cnetmod::task<void> {
             const auto scope = api_router::extract_scope(req, capsules.get());
             if (!scope)
             {
@@ -75,16 +83,22 @@ public:
                 co_return;
             }
             const auto raw_ct = req.get_header("Content-Type");
-            std::string content_type = raw_ct.empty()
-                ? std::string{"application/octet-stream"}
-                : std::string{raw_ct};
-            const bool form_data = cnetmod::http::parse_content_type(content_type).mime == "multipart/form-data";
+            std::string content_type = raw_ct.empty() ? std::string{"application/octet-stream"}
+                                                      : std::string{raw_ct};
+            const bool form_data = cnetmod::http::parse_content_type(content_type).mime ==
+                "multipart/form-data";
             if (!form_data && req.has_body_stream())
             {
                 detail::upload_reader source{req};
-                auto response = co_await files->upload_stream(*scope, *key,
-                    [&source] { return source.next(); }, std::move(content_type));
-                api_router::respond_expected<Response>(req, std::move(response), cnetmod::http::status::created);
+                auto response = co_await files->upload_stream(
+                    *scope,
+                    *key,
+                    [&source] { return source.next(); },
+                    std::move(content_type));
+                api_router::respond_expected<Response>(
+                    req,
+                    std::move(response),
+                    cnetmod::http::status::created);
                 co_return;
             }
             const auto payload = co_await req.read_full_body();
@@ -121,15 +135,16 @@ public:
             }
             auto response = co_await files->upload(*scope, *key, bytes, std::move(content_type));
             api_router::respond_expected<Response>(
-                req, std::move(response), cnetmod::http::status::created);
+                req,
+                std::move(response),
+                cnetmod::http::status::created);
         };
     }
 
     auto download(bool head = false) const
     {
-        return [files = files_, capsules = capsules_, head](cnetmod::http::request_context& req)
-            -> cnetmod::task<void>
-        {
+        return [files = files_, capsules = capsules_, head](
+                   cnetmod::http::request_context& req) -> cnetmod::task<void> {
             const auto scope = api_router::extract_scope(req, capsules.get());
             if (!scope)
             {
@@ -149,19 +164,22 @@ public:
                 co_return;
             }
 
-            send_attachment(req, *key, *info,
+            send_attachment(
+                req,
+                *key,
+                *info,
                 [files, scope = *scope, key = *key](std::uint64_t offset, std::uint64_t remaining) {
                     return files->read_chunk(scope, key, offset, remaining);
-                }, head);
+                },
+                head);
         };
     }
 
-    template<class Response>
+    template <class Response>
     auto part() const
     {
-        return [files = files_, capsules = capsules_](cnetmod::http::request_context& req)
-            -> cnetmod::task<void>
-        {
+        return [files = files_, capsules = capsules_](
+                   cnetmod::http::request_context& req) -> cnetmod::task<void> {
             const auto scope = api_router::extract_scope(req, capsules.get());
             if (!scope)
             {
@@ -186,17 +204,15 @@ public:
                 payload.size(),
             };
             auto response = co_await files->write_part(*scope, upload_id, *part_num, bytes);
-            api_router::respond_expected<Response>(
-                req, std::move(response), cnetmod::http::status::ok);
+            api_router::respond_expected<Response>(req, std::move(response), cnetmod::http::status::ok);
         };
     }
 
-    template<class Response>
+    template <class Response>
     auto complete() const
     {
-        return [files = files_, capsules = capsules_](cnetmod::http::request_context& req)
-            -> cnetmod::task<void>
-        {
+        return [files = files_, capsules = capsules_](
+                   cnetmod::http::request_context& req) -> cnetmod::task<void> {
             const auto scope = api_router::extract_scope(req, capsules.get());
             if (!scope)
             {
@@ -211,7 +227,9 @@ public:
             }
             auto response = co_await files->complete(*scope, upload_id);
             api_router::respond_expected<Response>(
-                req, std::move(response), cnetmod::http::status::created);
+                req,
+                std::move(response),
+                cnetmod::http::status::created);
         };
     }
 };

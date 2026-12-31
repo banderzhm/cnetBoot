@@ -40,8 +40,9 @@ auto billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limi
     cache_write access{*this};
     std::erase_if(pinned_, [](const auto& row) { return row.second.load() == 0; });
     // Only evict projections backed by a durable source of truth.
-    if (!sink_.commit_atomic || !sink_.load_invoice || !sink_.load_subscription ||
-        !sink_.load_refund || !sink_.refund_by_key || !sink_.lookup_checkout) co_return;
+    if (!sink_.commit_atomic || !sink_.load_invoice || !sink_.load_subscription || !sink_.load_refund ||
+        !sink_.refund_by_key || !sink_.lookup_checkout)
+        co_return;
     ledger_.trim_history(history_limit);
     while (processed_facts_.size() > fact_limit)
     {
@@ -51,7 +52,11 @@ auto billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limi
     for (auto it = refunds_.begin(); refunds_.size() > history_limit && it != refunds_.end();)
     {
         const auto& r = it->second;
-        if (r.status == refund_status::pending || pinned_.contains(r.invoice_id)) { ++it; continue; }
+        if (r.status == refund_status::pending || pinned_.contains(r.invoice_id))
+        {
+            ++it;
+            continue;
+        }
         refund_idem_.erase({r.tenant_id, r.idempotency_key});
         it = refunds_.erase(it);
         ++evictions_;
@@ -61,9 +66,12 @@ auto billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limi
         const auto& row = it->second;
         const checkout_key key{row.tenant_id, row.idempotency_key};
         if (row.status == invoice_status::open || row.pending_refund_minor ||
-            pinned_.contains(row.invoice_id) || (checkouts_.contains(key) &&
-                checkouts_.at(key).load() != checkout_phase::idle))
-        { ++it; continue; }
+            pinned_.contains(row.invoice_id) ||
+            (checkouts_.contains(key) && checkouts_.at(key).load() != checkout_phase::idle))
+        {
+            ++it;
+            continue;
+        }
         invoice_idem_.erase(key);
         it = invoices_.erase(it);
         ++evictions_;
@@ -71,11 +79,16 @@ auto billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limi
     if (subscriptions_.size() > history_limit)
     {
         std::set<std::string_view> referenced;
-        for (const auto& [_, inv] : invoices_) referenced.insert(inv.subscription_id);
-        for (auto it = subscriptions_.begin(); subscriptions_.size() > history_limit && it != subscriptions_.end();)
+        for (const auto& [_, inv] : invoices_)
+            referenced.insert(inv.subscription_id);
+        for (auto it = subscriptions_.begin();
+            subscriptions_.size() > history_limit && it != subscriptions_.end();)
         {
             if (it->second.status != subscription_status::canceled || referenced.contains(it->first))
-            { ++it; continue; }
+            {
+                ++it;
+                continue;
+            }
             it = subscriptions_.erase(it);
             ++evictions_;
         }
@@ -84,11 +97,16 @@ auto billing_engine::trim_cache(std::size_t history_limit, std::size_t fact_limi
 
 auto billing_engine::cache_metrics() const -> std::string
 {
-    return std::format("cnetboot_billing_cached_invoices {}\ncnetboot_billing_cached_subscriptions {}\n"
+    return std::format(
+        "cnetboot_billing_cached_invoices {}\ncnetboot_billing_cached_subscriptions {}\n"
         "cnetboot_billing_cached_refunds {}\ncnetboot_billing_cached_events {}\n"
         "cnetboot_billing_unresolved_checkouts {}\ncnetboot_billing_cache_evictions_total {}\n",
-        stats_.invoices.load(), stats_.subscriptions.load(), stats_.refunds.load(), stats_.events.load(),
-        stats_.unresolved.load(), stats_.evictions.load());
+        stats_.invoices.load(),
+        stats_.subscriptions.load(),
+        stats_.refunds.load(),
+        stats_.events.load(),
+        stats_.unresolved.load(),
+        stats_.evictions.load());
 }
 
 auto billing_engine::hydrate(const billing_snapshot& snapshot) -> cnetmod::task<void>
@@ -176,8 +194,8 @@ auto billing_engine::hydrate_invoice(std::string_view invoice_id)
     co_return {};
 }
 
-auto billing_engine::find_invoice(const saas::tenant_scope& scope,
-    std::string_view invoice_id) const -> cnetmod::task<std::expected<invoice_record, error_code>>
+auto billing_engine::find_invoice(const saas::tenant_scope& scope, std::string_view invoice_id) const
+    -> cnetmod::task<std::expected<invoice_record, error_code>>
 {
     co_await state_.lock_shared();
     cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
@@ -189,13 +207,14 @@ auto billing_engine::find_invoice(const saas::tenant_scope& scope,
     co_return it->second;
 }
 
-auto billing_engine::get_invoice(const saas::tenant_scope& scope,
-    std::string_view invoice_id) -> cnetmod::task<std::expected<invoice_record, error_code>>
+auto billing_engine::get_invoice(const saas::tenant_scope& scope, std::string_view invoice_id)
+    -> cnetmod::task<std::expected<invoice_record, error_code>>
 {
     if (sink_.load_invoice)
     {
         auto loaded = co_await sink_.load_invoice(invoice_id);
-        if (!loaded) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!loaded)
+            co_return std::unexpected{error_code::upstream_unavailable};
         if (!*loaded || (!scope.is_system_admin() && (**loaded).tenant_id != scope.tenant_id()))
             co_return std::unexpected{error_code::request_not_found};
         co_return std::move(**loaded);
@@ -203,7 +222,8 @@ auto billing_engine::get_invoice(const saas::tenant_scope& scope,
     co_return co_await find_invoice(scope, invoice_id);
 }
 
-auto billing_engine::find_subscription(const saas::tenant_scope& scope,
+auto billing_engine::find_subscription(
+    const saas::tenant_scope& scope,
     std::string_view subscription_id) const -> cnetmod::task<std::expected<subscription_record, error_code>>
 {
     co_await state_.lock_shared();
@@ -216,14 +236,14 @@ auto billing_engine::find_subscription(const saas::tenant_scope& scope,
     co_return it->second;
 }
 
-auto billing_engine::get_subscription(const saas::tenant_scope& scope,
-    std::string_view subscription_id)
+auto billing_engine::get_subscription(const saas::tenant_scope& scope, std::string_view subscription_id)
     -> cnetmod::task<std::expected<subscription_record, error_code>>
 {
     if (sink_.load_subscription)
     {
         auto loaded = co_await sink_.load_subscription(subscription_id);
-        if (!loaded) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!loaded)
+            co_return std::unexpected{error_code::upstream_unavailable};
         if (!*loaded || (!scope.is_system_admin() && (**loaded).tenant_id != scope.tenant_id()))
             co_return std::unexpected{error_code::request_not_found};
         co_return std::move(**loaded);

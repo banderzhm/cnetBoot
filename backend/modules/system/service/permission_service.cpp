@@ -10,47 +10,52 @@ import cnetboot.system.service.service_failure;
 namespace cnetboot::system {
 namespace {
 
-    [[nodiscard]] auto build_menu_level(std::int64_t parent_id,
-        const std::vector<sys_menu>& source, std::set<std::int64_t>& ancestry)
-        -> std::vector<menu_dto>
+[[nodiscard]] auto build_menu_level(
+    std::int64_t parent_id,
+    const std::vector<sys_menu>& source,
+    std::set<std::int64_t>& ancestry) -> std::vector<menu_dto>
+{
+    std::vector<const sys_menu*> children;
+    for (const auto& item : source)
     {
-        std::vector<const sys_menu*> children;
-        for (const auto& item : source)
-        {
-            if (item.parent_id == parent_id && item.menu_type != "F" &&
-                item.visible == 0 && item.status == 0)
-                children.push_back(&item);
-        }
-        std::ranges::sort(children, {}, &sys_menu::order_num);
-
-        std::vector<menu_dto> result;
-        result.reserve(children.size());
-        for (const auto* item : children)
-        {
-            if (!ancestry.insert(item->menu_id).second)
-                continue;
-            menu_dto node{.id = item->menu_id,
-                .parent_id = item->parent_id,
-                .name = item->menu_name,
-                .path = item->path,
-                .component = item->component,
-                .permission = item->permission,
-                .type = item->menu_type,
-                .icon = item->icon,
-                .order = item->order_num};
-            node.children = build_menu_level(item->menu_id, source, ancestry);
-            ancestry.erase(item->menu_id);
-            result.push_back(std::move(node));
-        }
-        return result;
+        if (item.parent_id == parent_id && item.menu_type != "F" && item.visible == 0 && item.status == 0)
+            children.push_back(&item);
     }
+    std::ranges::sort(children, {}, &sys_menu::order_num);
+
+    std::vector<menu_dto> result;
+    result.reserve(children.size());
+    for (const auto* item : children)
+    {
+        if (!ancestry.insert(item->menu_id).second)
+            continue;
+        menu_dto node{
+            .id = item->menu_id,
+            .parent_id = item->parent_id,
+            .name = item->menu_name,
+            .path = item->path,
+            .component = item->component,
+            .permission = item->permission,
+            .type = item->menu_type,
+            .icon = item->icon,
+            .order = item->order_num
+        };
+        node.children = build_menu_level(item->menu_id, source, ancestry);
+        ancestry.erase(item->menu_id);
+        result.push_back(std::move(node));
+    }
+    return result;
+}
 
 } // namespace
 
-permission_service::permission_service(std::shared_ptr<role_mapper> roles,
+permission_service::permission_service(
+    std::shared_ptr<role_mapper> roles,
     std::shared_ptr<menu_mapper> menus,
     std::shared_ptr<department_access_mapper> departments)
-    : roles_{std::move(roles)}, menus_{std::move(menus)}, departments_{std::move(departments)}
+    : roles_{std::move(roles)},
+      menus_{std::move(menus)},
+      departments_{std::move(departments)}
 {
     if (!roles_ || !menus_ || !departments_)
         throw std::invalid_argument{"authorization dependencies are required"};
@@ -98,8 +103,7 @@ auto permission_service::load(std::int64_t user_id)
         if (menu.status == 0 && !menu.permission.empty())
             permissions.insert(menu.permission);
     }
-    response.authorization.permissions.assign(
-        permissions.begin(), permissions.end());
+    response.authorization.permissions.assign(permissions.begin(), permissions.end());
     std::set<std::int64_t> ancestry;
     response.authorization.menus = build_menu_level(0, *menu_rows, ancestry);
     co_return response;
@@ -114,15 +118,15 @@ auto permission_service::visible_departments(
         co_return std::vector<std::int64_t>{};
 
     if (selection == department_selection::subtree && roots.size() != 1)
-        co_return std::unexpected(integrity_failure("visible departments",
-            "department tree requires one root"));
+        co_return std::unexpected(
+            integrity_failure("visible departments", "department tree requires one root"));
     auto ids = co_await departments_->visible_departments(roots, selection);
-    if (!ids) co_return std::unexpected(storage_failure("visible departments", ids.error()));
+    if (!ids)
+        co_return std::unexpected(storage_failure("visible departments", ids.error()));
     co_return std::move(*ids);
 }
 
-auto permission_service::principal(
-    std::int64_t user_id, std::int64_t department_id)
+auto permission_service::principal(std::int64_t user_id, std::int64_t department_id)
     -> cnetmod::task<std::expected<principal_authorization, cnetboot::framework::error::error_code>>
 {
     auto result = co_await load(user_id);
@@ -143,27 +147,26 @@ auto permission_service::principal(
         if (role.data_scope < static_cast<int>(role_data_scope::all) ||
             role.data_scope > static_cast<int>(role_data_scope::self))
             co_return std::unexpected(integrity_failure("principal", "invalid role data scope"));
-        if (role.role_key == "admin" ||
-            role.data_scope == static_cast<int>(role_data_scope::all))
+        if (role.role_key == "admin" || role.data_scope == static_cast<int>(role_data_scope::all))
         {
             scope.unrestricted = true;
             continue;
         }
         switch (static_cast<role_data_scope>(role.data_scope))
         {
-        case role_data_scope::custom:
-            custom_role_ids.push_back(role.role_id);
-            break;
-        case role_data_scope::department:
-            own_department = true;
-            break;
-        case role_data_scope::department_tree:
-            department_tree = true;
-            break;
-        case role_data_scope::self:
-            break;
-        default:
-            co_return std::unexpected(integrity_failure("principal", "invalid role data scope"));
+            case role_data_scope::custom:
+                custom_role_ids.push_back(role.role_id);
+                break;
+            case role_data_scope::department:
+                own_department = true;
+                break;
+            case role_data_scope::department_tree:
+                department_tree = true;
+                break;
+            case role_data_scope::self:
+                break;
+            default:
+                co_return std::unexpected(integrity_failure("principal", "invalid role data scope"));
         }
     }
 
@@ -181,20 +184,17 @@ auto permission_service::principal(
             roots.push_back(department_id);
         if (!roots.empty())
         {
-            auto visible = co_await visible_departments(
-                roots, department_selection::exact);
+            auto visible = co_await visible_departments(roots, department_selection::exact);
             if (!visible)
                 co_return std::unexpected(visible.error());
             scope.partition_ids = std::move(*visible);
         }
         if (department_tree && department_id > 0)
         {
-            auto visible = co_await visible_departments(
-                {department_id}, department_selection::subtree);
+            auto visible = co_await visible_departments({department_id}, department_selection::subtree);
             if (!visible)
                 co_return std::unexpected(visible.error());
-            scope.partition_ids.insert(scope.partition_ids.end(),
-                visible->begin(), visible->end());
+            scope.partition_ids.insert(scope.partition_ids.end(), visible->begin(), visible->end());
         }
         std::ranges::sort(scope.partition_ids);
         const auto unique = std::ranges::unique(scope.partition_ids);

@@ -33,9 +33,9 @@ void platform_module::register_health(app::composition_context& context)
     auto redis = di.shared<cnetmod::redis::redis_template>(std::string{session_cache});
     auto scheduler_ = di.shared<scheduler::distributed_job_scheduler>();
     readiness->add_check(
-        "scheduler", false,
-        [sched = scheduler_]() -> cnetmod::task<health::probe_check_result>
-        {
+        "scheduler",
+        false,
+        [sched = scheduler_]() -> cnetmod::task<health::probe_check_result> {
             if (!sched || !sched->is_started())
             {
                 co_return health::probe_check_result{
@@ -66,23 +66,20 @@ void platform_module::register_health(app::composition_context& context)
             };
         });
 
+    readiness->add_check("mysql", true, [mysql = mysql_]() -> cnetmod::task<health::probe_check_result> {
+        auto conn = co_await mysql->acquire();
+        if (!conn)
+            co_return health::probe_check_result{.healthy = false, .detail = conn.error().message()};
+        const auto ping = co_await (*conn)->ping();
+        co_return health::probe_check_result{
+            .healthy = ping.ok(),
+            .detail = ping.ok() ? "ok" : ping.error_msg,
+        };
+    });
     readiness->add_check(
-        "mysql", true,
-        [mysql = mysql_]() -> cnetmod::task<health::probe_check_result>
-        {
-            auto conn = co_await mysql->acquire();
-            if (!conn)
-                co_return health::probe_check_result{.healthy = false, .detail = conn.error().message()};
-            const auto ping = co_await (*conn)->ping();
-            co_return health::probe_check_result{
-                .healthy = ping.ok(),
-                .detail = ping.ok() ? "ok" : ping.error_msg,
-            };
-        });
-    readiness->add_check(
-        "migrations", true,
-        [state = migration_state_]() -> cnetmod::task<health::probe_check_result>
-        {
+        "migrations",
+        true,
+        [state = migration_state_]() -> cnetmod::task<health::probe_check_result> {
             const bool done = state->completed.load(std::memory_order_acquire);
             const auto ver = state->current_version.load(std::memory_order_acquire);
             co_return health::probe_check_result{
@@ -90,22 +87,19 @@ void platform_module::register_health(app::composition_context& context)
                 .detail = done ? std::format("v{}", ver) : std::string{"pending"},
             };
         });
-    readiness->add_check(
-        "redis", true,
-        [redis]() -> cnetmod::task<health::probe_check_result>
-        {
-            const auto pong = co_await redis->get("cnetboot:health:probe");
-            co_return health::probe_check_result{
-                .healthy = pong.has_value(),
-                .detail = pong ? "ok" : pong.error().message(),
-            };
-        });
+    readiness->add_check("redis", true, [redis]() -> cnetmod::task<health::probe_check_result> {
+        const auto pong = co_await redis->get("cnetboot:health:probe");
+        co_return health::probe_check_result{
+            .healthy = pong.has_value(),
+            .detail = pong ? "ok" : pong.error().message(),
+        };
+    });
     if (!kernel_only_)
     {
         readiness->add_check(
-            "outbox_dlq", false,
-            [store = outbox_store]() -> cnetmod::task<health::probe_check_result>
-            {
+            "outbox_dlq",
+            false,
+            [store = outbox_store]() -> cnetmod::task<health::probe_check_result> {
                 const auto dlq = co_await store->count_by_status(outbox::outbox_status::dead_letter);
                 if (!dlq)
                     co_return health::probe_check_result{.healthy = false, .detail = dlq.error()};

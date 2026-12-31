@@ -43,19 +43,37 @@ struct catalog
         std::istringstream lines(schema_for(routes));
         for (std::string line; std::getline(lines, line);)
         {
-            if (line.starts_with("message ")) current = line.substr(8, line.size() - 10);
-            if (line == "  oneof selection {") { choices.insert(current); continue; }
-            if (line == "  }") continue;
+            if (line.starts_with("message "))
+                current = line.substr(8, line.size() - 10);
+            if (line == "  oneof selection {")
+            {
+                choices.insert(current);
+                continue;
+            }
+            if (line == "  }")
+                continue;
             normalized += line + "\n";
         }
         auto file = proto::parse_schema(normalized);
-        if (!file) throw std::logic_error("invalid runtime gRPC schema");
-        auto qualify = [&](const auto& name) { return "." + file->package + "." + name; };
+        if (!file)
+            throw std::logic_error("invalid runtime gRPC schema");
+        auto qualify = [&](const auto& name) {
+            return "." + file->package + "." + name;
+        };
         append_string(descriptor, 1, "cnetboot.proto");
         append_string(descriptor, 2, file->package);
         append_string(descriptor, 12, "proto3");
-        const std::map<std::string, unsigned> types{{"double",1},{"float",2},{"int64",3},
-            {"uint64",4},{"int32",5},{"bool",8},{"string",9},{"bytes",12},{"uint32",13}};
+        const std::map<std::string, unsigned> types{
+            {"double", 1},
+            {"float", 2},
+            {"int64", 3},
+            {"uint64", 4},
+            {"int32", 5},
+            {"bool", 8},
+            {"string", 9},
+            {"bytes", 12},
+            {"uint32", 13}
+        };
         for (const auto& message : file->messages)
         {
             buffer msg;
@@ -74,13 +92,15 @@ struct catalog
                 append_string(field, 1, f.name);
                 append_uint64(field, 3, f.number);
                 append_uint64(field, 4, f.label == "repeated" ? 3 : 1);
-                if (auto it = types.find(f.type); it != types.end()) append_uint64(field, 5, it->second);
+                if (auto it = types.find(f.type); it != types.end())
+                    append_uint64(field, 5, it->second);
                 else
                 {
                     append_uint64(field, 5, 11);
                     append_string(field, 6, qualify(f.type));
                 }
-                if (choices.contains(message.name)) append_uint64(field, 9, 0);
+                if (choices.contains(message.name))
+                    append_uint64(field, 9, 0);
                 else if (f.label == "optional")
                 {
                     buffer oneof;
@@ -120,8 +140,10 @@ struct catalog
                 append_string(rpc, 1, method.name);
                 append_string(rpc, 2, qualify(method.request_type));
                 append_string(rpc, 3, qualify(method.response_type));
-                if (method.client_streaming) append_uint64(rpc, 5, 1);
-                if (method.server_streaming) append_uint64(rpc, 6, 1);
+                if (method.client_streaming)
+                    append_uint64(rpc, 5, 1);
+                if (method.server_streaming)
+                    append_uint64(rpc, 6, 1);
                 append_bytes(entry, 2, rpc);
 #ifdef CNETMOD_GRPC_NATIVE_STREAMS
                 duplex_symbols.insert(stream_service + "." + method.name);
@@ -147,57 +169,81 @@ struct runtime
     auto reflect_one(const buffer& request) -> std::expected<buffer, grpc::status>
     {
         auto parsed = reflection::decode_request(request);
-        if (!parsed) return std::unexpected(parsed.error());
+        if (!parsed)
+            return std::unexpected(parsed.error());
         using enum reflection::request_kind;
         buffer reply;
         const bool stream = !schema->duplex.empty() &&
             ((parsed->kind == file_by_filename && parsed->value == "duplex.proto") ||
-             (parsed->kind == file_containing_symbol && schema->duplex_symbols.contains(parsed->value)));
+                (parsed->kind == file_containing_symbol && schema->duplex_symbols.contains(parsed->value)));
         if (parsed->kind == list_services)
             reply = reflection::encode_list_services_response(request, schema->services);
         else if (stream || (parsed->kind == file_by_filename && parsed->value == "cnetboot.proto") ||
-                 (parsed->kind == file_containing_symbol && schema->symbols.contains(parsed->value)))
+            (parsed->kind == file_containing_symbol && schema->symbols.contains(parsed->value)))
         {
             buffer file;
-            if (stream) append_bytes(file, 1, schema->duplex);
+            if (stream)
+                append_bytes(file, 1, schema->duplex);
             append_bytes(file, 1, schema->descriptor);
             append_bytes(reply, 2, request);
             append_bytes(reply, 4, file);
         }
-        else reply = reflection::encode_error_response(request,
-            grpc::status_code::not_found, "Unknown descriptor");
+        else
+            reply = reflection::encode_error_response(
+                request,
+                grpc::status_code::not_found,
+                "Unknown descriptor");
         return reply;
     }
 
     runtime(std::function<bool()> serving, bool reflect)
     {
-        server.add_unary_sync("grpc.health.v1.Health", "Check",
-            [this, serving = std::move(serving)](std::span<const std::byte> raw)
-                -> std::expected<buffer, grpc::status> {
+        server.add_unary_sync(
+            "grpc.health.v1.Health",
+            "Check",
+            [this, serving = std::move(serving)](
+                std::span<const std::byte> raw) -> std::expected<buffer, grpc::status> {
                 auto name = grpc::health::decode_request(raw);
-                if (!name) return std::unexpected(name.error());
+                if (!name)
+                    return std::unexpected(name.error());
                 if (!name->empty() && !std::ranges::contains(schema->services, *name))
-                    return std::unexpected(grpc::make_status(grpc::status_code::not_found, "Unknown service"));
-                return grpc::health::encode_response(serving() ? grpc::health::serving_status::serving
-                                                              : grpc::health::serving_status::not_serving);
+                    return std::unexpected(
+                        grpc::make_status(grpc::status_code::not_found, "Unknown service"));
+                return grpc::health::encode_response(
+                    serving() ? grpc::health::serving_status::serving
+                              : grpc::health::serving_status::not_serving);
             });
-        if (!reflect) return;
+        if (!reflect)
+            return;
         for (auto name : {reflection::v1_service, reflection::v1alpha_service})
 #ifdef CNETMOD_GRPC_NATIVE_STREAMS
-            server.add_duplex(std::string(name), "ServerReflectionInfo",
+            server.add_duplex(
+                std::string(name),
+                "ServerReflectionInfo",
                 [this](grpc::stream_reader& read, const grpc::call_context&) -> grpc::response_stream {
                     std::size_t budget = grpc::default_max_message_bytes;
                     for (unsigned count = 0;; ++count)
                     {
                         auto request = co_await read();
-                        if (!request) { co_yield std::unexpected(request.error()); co_return; }
-                        if (!*request) co_return;
+                        if (!request)
+                        {
+                            co_yield std::unexpected(request.error());
+                            co_return;
+                        }
+                        if (!*request)
+                            co_return;
                         auto reply = reflect_one(**request);
-                        if (!reply) { co_yield std::unexpected(reply.error()); co_return; }
+                        if (!reply)
+                        {
+                            co_yield std::unexpected(reply.error());
+                            co_return;
+                        }
                         if (count >= 128 || reply->size() > budget)
                         {
-                            co_yield std::unexpected(grpc::make_status(
-                                grpc::status_code::resource_exhausted, "Reflection limit"));
+                            co_yield std::unexpected(
+                                grpc::make_status(
+                                    grpc::status_code::resource_exhausted,
+                                    "Reflection limit"));
                             co_return;
                         }
                         budget -= reply->size();
@@ -205,7 +251,9 @@ struct runtime
                     }
                 });
 #else
-            server.add_bidi_streaming(std::string(name), "ServerReflectionInfo",
+            server.add_bidi_streaming(
+                std::string(name),
+                "ServerReflectionInfo",
                 [this](std::span<const buffer> requests, const grpc::call_context&)
                     -> cnetmod::task<std::expected<std::vector<buffer>, grpc::status>> {
                     std::vector<buffer> responses;
@@ -213,10 +261,14 @@ struct runtime
                     for (const auto& request : requests)
                     {
                         auto result = reflect_one(request);
-                        if (!result) co_return std::unexpected(result.error());
+                        if (!result)
+                            co_return std::unexpected(result.error());
                         auto& reply = *result;
                         if (reply.size() > budget || responses.size() >= 128)
-                            co_return std::unexpected(grpc::make_status(grpc::status_code::resource_exhausted, "Reflection limit"));
+                            co_return std::unexpected(
+                                grpc::make_status(
+                                    grpc::status_code::resource_exhausted,
+                                    "Reflection limit"));
                         budget -= reply.size();
                         responses.push_back(std::move(reply));
                     }
@@ -234,8 +286,8 @@ auto stream_name(std::string_view path) -> std::string
     constexpr std::string_view prefix = "/cnetboot.v1.";
     auto slash = path.rfind('/');
     if (path.starts_with(prefix) && slash > prefix.size() && slash != path.npos)
-        return "/cnetboot.duplex.v1." + std::string(path.substr(prefix.size(), slash - prefix.size()))
-            + "Duplex" + std::string(path.substr(slash));
+        return "/cnetboot.duplex.v1." + std::string(path.substr(prefix.size(), slash - prefix.size())) +
+            "Duplex" + std::string(path.substr(slash));
 #endif
     return {};
 }
@@ -246,7 +298,8 @@ struct stream_metrics
 {
     std::atomic_uint64_t active{}, messages{}, failed{}, cancelled{}, first_us{}, first_count{};
 };
-cnetboot::framework::concurrency::published_state<std::map<std::string, std::shared_ptr<stream_metrics>>> streams;
+cnetboot::framework::concurrency::published_state<std::map<std::string, std::shared_ptr<stream_metrics>>>
+    streams;
 struct stream_target
 {
     std::string path;
@@ -257,8 +310,10 @@ struct stream_target
 
     auto run(http::request_context& req, std::size_t index = 0) const -> cnetmod::task<void>
     {
-        if (index == chain->size()) co_await handler(req);
-        else co_await (*chain)[index](req, [this, &req, index] { return run(req, index + 1); });
+        if (index == chain->size())
+            co_await handler(req);
+        else
+            co_await (*chain)[index](req, [this, &req, index] { return run(req, index + 1); });
     }
 };
 
@@ -278,7 +333,12 @@ struct stream_session
         {
             stream_metrics& meter;
             bool finished{};
-            ~lease() { --meter.active; if (!finished) ++meter.cancelled; }
+            ~lease()
+            {
+                --meter.active;
+                if (!finished)
+                    ++meter.cancelled;
+            }
         } guard{meter};
         bool first = true;
         for (;;)
@@ -294,8 +354,13 @@ struct stream_session
                 co_yield std::unexpected(input.error());
                 co_return;
             }
-            if (!*input) { guard.finished = true; co_return; }
-            if (body->error()) co_return;
+            if (!*input)
+            {
+                guard.finished = true;
+                co_return;
+            }
+            if (body->error())
+                co_return;
             if (outer.deadline_exceeded())
             {
                 ++meter.failed;
@@ -305,17 +370,21 @@ struct stream_session
             }
             // The decoded message owns these bytes until the entire chain completes.
             auto& bytes = **input;
-            std::string_view raw = bytes.empty() ? std::string_view{} :
-                std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            std::string_view raw = bytes.empty()
+                ? std::string_view{}
+                : std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size());
             http::response response(http::status::ok, http::http_version::http_2);
-            http::request_context req(io, socket, "POST", target->path, headers, raw, response, target->params);
+            http::request_context
+                req(io, socket, "POST", target->path, headers, raw, response, target->params);
             req.scope().bind(std::make_shared<stream_message>());
             auto parent = std::make_shared<call>(current_call(req));
             parent->stream = body;
-            if (outer.timeout.count() > 0) parent->deadline = outer.started + outer.timeout;
+            if (outer.timeout.count() > 0)
+                parent->deadline = outer.started + outer.timeout;
             req.scope().bind(parent);
             co_await target->run(req);
-            if (body->error()) co_return;
+            if (body->error())
+                co_return;
             if (response.status_code() >= 300 || parent->cancelled())
             {
                 guard.finished = true;
@@ -330,7 +399,8 @@ struct stream_session
                 first = false;
                 ++meter.first_count;
                 meter.first_us += std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now() - outer.started).count();
+                    std::chrono::steady_clock::now() - outer.started)
+                                      .count();
             }
             co_yield buffer(data.begin(), data.end());
         }
@@ -345,7 +415,8 @@ void finalize_streams(http::router& routes, std::vector<http::middleware_fn>& mi
     auto chain = std::make_shared<std::vector<http::middleware_fn>>();
     for (auto& layer : middleware)
     {
-        if (!layer) throw std::logic_error("Empty middleware");
+        if (!layer)
+            throw std::logic_error("Empty middleware");
         auto shared = std::make_shared<http::middleware_fn>(std::move(layer));
         layer = [shared](http::request_context& ctx, http::next_fn next) {
             return (*shared)(ctx, std::move(next));
@@ -355,7 +426,8 @@ void finalize_streams(http::router& routes, std::vector<http::middleware_fn>& mi
     for (auto& ep : routes.endpoints())
     {
         auto entry = ep->metadata.find<std::shared_ptr<stream_target>>();
-        if (!entry) continue;
+        if (!entry)
+            continue;
         auto& target = **entry;
         auto match = routes.match("POST", target.path);
         if (!match || !match->handler || match->request_stream || !match->params.matched ||
@@ -371,33 +443,47 @@ void finalize_streams(http::router& routes, std::vector<http::middleware_fn>& mi
 #endif
 }
 
-void mount_stream(http::router& routes, const std::string& target, http::endpoint_metadata meta, std::size_t limit)
+void mount_stream(
+    http::router& routes,
+    const std::string& target,
+    http::endpoint_metadata meta,
+    std::size_t limit)
 {
 #if defined(CNETBOOT_WITH_GRPC) && defined(CNETMOD_GRPC_NATIVE_STREAMS)
     auto path = stream_name(target);
-    if (path.empty()) return;
+    if (path.empty())
+        return;
     auto entry = std::make_shared<stream_target>();
     entry->path = target;
     meta.add(entry);
-    routes.stream_post(path, [path, limit, entry](http::request_context& ctx) -> cnetmod::task<void> {
-        if (!entry->chain || !ctx.has_body_stream())
-        {
-            ctx.resp() = grpc::make_status_response(grpc::make_status(
-                grpc::status_code::failed_precondition, "HTTP/2 and initialized stream registry required"));
-            co_return;
-        }
-        stream_session session{entry, ctx.io_ctx(), ctx.raw_socket(), ctx.headers(), ctx.share_body_stream()};
-        for (auto key : {"content-length", "grpc-encoding", "grpc-accept-encoding", "grpc-timeout"})
-            session.headers.erase(key);
-        grpc::service_router router(grpc::server_options{.max_receive_message_bytes = limit});
-        auto slash = path.rfind('/');
-        router.add_duplex(path.substr(1, slash - 1), path.substr(slash + 1),
-            [session = std::move(session)](grpc::stream_reader& read, const grpc::call_context& call) {
-                return session.relay(read, call);
-            });
-        auto handle = router.make_http_handler();
-        co_await handle(ctx);
-    }, {}, std::move(meta));
+    routes.stream_post(
+        path,
+        [path, limit, entry](http::request_context& ctx) -> cnetmod::task<void> {
+            if (!entry->chain || !ctx.has_body_stream())
+            {
+                ctx.resp() = grpc::make_status_response(
+                    grpc::make_status(
+                        grpc::status_code::failed_precondition,
+                        "HTTP/2 and initialized stream registry required"));
+                co_return;
+            }
+            stream_session
+                session{entry, ctx.io_ctx(), ctx.raw_socket(), ctx.headers(), ctx.share_body_stream()};
+            for (auto key : {"content-length", "grpc-encoding", "grpc-accept-encoding", "grpc-timeout"})
+                session.headers.erase(key);
+            grpc::service_router router(grpc::server_options{.max_receive_message_bytes = limit});
+            auto slash = path.rfind('/');
+            router.add_duplex(
+                path.substr(1, slash - 1),
+                path.substr(slash + 1),
+                [session = std::move(session)](grpc::stream_reader& read, const grpc::call_context& call) {
+                    return session.relay(read, call);
+                });
+            auto handle = router.make_http_handler();
+            co_await handle(ctx);
+        },
+        {},
+        std::move(meta));
 #endif
 }
 
@@ -418,11 +504,12 @@ auto install_runtime(http::router& routes, std::function<bool()> serving, bool r
 {
     auto all = std::make_shared<bindings>();
     for (const auto& ep : routes.endpoints())
-        if (auto* c = ep->metadata.find<contract>(); c && c->rpc_path == ep->pattern) all->push_back(*c);
+        if (auto* c = ep->metadata.find<contract>(); c && c->rpc_path == ep->pattern)
+            all->push_back(*c);
 #ifdef CNETBOOT_WITH_GRPC
     auto state = std::make_shared<runtime>(std::move(serving), reflect);
-    auto handler = [state, all, dispatch = state->server.make_http_handler()]
-        (http::request_context& req) -> cnetmod::task<void> {
+    auto handler = [state, all, dispatch = state->server.make_http_handler()](
+                       http::request_context& req) -> cnetmod::task<void> {
         std::call_once(state->once, [&] { state->schema.emplace(*all); });
         co_await dispatch(req);
     };
@@ -445,7 +532,9 @@ auto observe(std::string_view path) -> std::function<void(bool)>
 {
 #ifdef CNETBOOT_WITH_GRPC
     auto slash = path.rfind('/');
-    auto item = stats.for_method(std::string(path.substr(1, slash - 1)), std::string(path.substr(slash + 1)));
+    auto item = stats.for_method(
+        std::string(path.substr(1, slash - 1)),
+        std::string(path.substr(slash + 1)));
     item->record_started();
     return [item, start = std::chrono::steady_clock::now()](bool failed) {
         item->record_completed(std::chrono::steady_clock::now() - start, failed);
@@ -471,21 +560,43 @@ auto prometheus(const bindings& routes) -> std::string
             if (auto it = snapshot->find(c->rpc_path); it != snapshot->end())
             {
                 const auto& m = *it->second;
-                out += std::format("cnetboot_rpc_stream_active{} {}\ncnetboot_rpc_stream_messages_total{} {}\n"
+                out += std::format(
+                    "cnetboot_rpc_stream_active{} {}\ncnetboot_rpc_stream_messages_total{} {}\n"
                     "cnetboot_rpc_stream_failures_total{} {}\ncnetboot_rpc_stream_cancelled_total{} {}\n"
-                    "cnetboot_rpc_stream_first_reply_seconds_sum{} {}\ncnetboot_rpc_stream_first_reply_seconds_count{} {}\n",
-                    labels, m.active.load(), labels, m.messages.load(), labels, m.failed.load(),
-                    labels, m.cancelled.load(), labels, m.first_us.load() / 1e6, labels, m.first_count.load());
+                    "cnetboot_rpc_stream_first_reply_seconds_sum{} "
+                    "{}\ncnetboot_rpc_stream_first_reply_seconds_count{} {}\n",
+                    labels,
+                    m.active.load(),
+                    labels,
+                    m.messages.load(),
+                    labels,
+                    m.failed.load(),
+                    labels,
+                    m.cancelled.load(),
+                    labels,
+                    m.first_us.load() / 1e6,
+                    labels,
+                    m.first_count.load());
             }
         }
 #endif
         auto sample = stats.snapshot(service, method);
-        if (!sample) continue;
-        out += std::format("cnetboot_rpc_completed_total{} {}\ncnetboot_rpc_failed_total{} {}\n"
+        if (!sample)
+            continue;
+        out += std::format(
+            "cnetboot_rpc_completed_total{} {}\ncnetboot_rpc_failed_total{} {}\n"
             "cnetboot_rpc_in_flight{} {}\ncnetboot_rpc_duration_seconds_sum{} {}\n"
-            "cnetboot_rpc_duration_seconds_count{} {}\n", labels, sample->completed, labels, sample->failed,
-            labels, sample->in_flight, labels, std::chrono::duration<double>(sample->latency_sum).count(),
-            labels, sample->latency_count);
+            "cnetboot_rpc_duration_seconds_count{} {}\n",
+            labels,
+            sample->completed,
+            labels,
+            sample->failed,
+            labels,
+            sample->in_flight,
+            labels,
+            std::chrono::duration<double>(sample->latency_sum).count(),
+            labels,
+            sample->latency_count);
     }
 #endif
     return out;

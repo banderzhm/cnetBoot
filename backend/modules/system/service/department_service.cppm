@@ -29,8 +29,8 @@ public:
         -> cnetmod::task<std::expected<std::optional<sys_dept>, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto list(std::string_view name = {})
         -> cnetmod::task<std::expected<std::vector<sys_dept>, cnetboot::framework::error::error_code>>;
-    [[nodiscard]] auto tree(std::string_view name = {})
-        -> cnetmod::task<std::expected<std::vector<department_node>, cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto tree(std::string_view name = {}) -> cnetmod::task<
+        std::expected<std::vector<department_node>, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto create(sys_dept department)
         -> cnetmod::task<std::expected<sys_dept, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto update(sys_dept department)

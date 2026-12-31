@@ -36,14 +36,13 @@ struct outbound_http_response
 };
 
 using outbound_http_override = std::function<
-    cnetmod::task<std::expected<outbound_http_response, std::string>>(
-        const outbound_http_request&)>;
+    cnetmod::task<std::expected<outbound_http_response, std::string>>(const outbound_http_request&)>;
 
 /// Validates an outbound HTTP(S) URL and blocks SSRF targets (loopback, RFC1918,
 /// cloud metadata 169.254.x.x, IPv6 ULA/link-local, non-HTTP schemes) unless
 /// allow_private_network is explicitly enabled for trusted internal endpoints.
-[[nodiscard]] auto validate_outbound_url(std::string_view url,
-    bool allow_private_network = false) -> std::expected<void, std::string>;
+[[nodiscard]] auto validate_outbound_url(std::string_view url, bool allow_private_network = false)
+    -> std::expected<void, std::string>;
 
 /// Unified outbound HTTP/HTTPS client built on cnetmod's native async HTTP client.
 /// Powers S3/MinIO, signed webhooks, payment rails (Stripe/Alipay/WeChat Pay),
@@ -51,7 +50,8 @@ using outbound_http_override = std::function<
 class outbound_http_client
 {
 public:
-    explicit outbound_http_client(cnetmod::io_context* fallback_io = nullptr,
+    explicit outbound_http_client(
+        cnetmod::io_context* fallback_io = nullptr,
         outbound_http_options options = {},
         outbound_http_override override_transport = {}) noexcept;
 

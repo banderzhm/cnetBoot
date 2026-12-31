@@ -21,9 +21,7 @@ struct sample_response
 
 } // namespace cnetboot::testing
 
-CNETMOD_JSON(cnetboot::testing::sample_response,
-    CNETMOD_JSON_FIELD(answer),
-    CNETMOD_JSON_FIELD(cached))
+CNETMOD_JSON(cnetboot::testing::sample_response, CNETMOD_JSON_FIELD(answer), CNETMOD_JSON_FIELD(cached))
 
 namespace cnetboot::testing {
 
@@ -34,8 +32,8 @@ namespace cnetboot::testing {
     cnetmod::http::response response;
     cnetmod::http::header_map headers;
     cnetmod::http::route_params params;
-    cnetmod::http::request_context request{*io, peer, "GET", "/typed",
-        headers, {}, response, std::move(params)};
+    cnetmod::http::request_context
+        request{*io, peer, "GET", "/typed", headers, {}, response, std::move(params)};
     cnetboot::framework::web::respond_json(request, body);
     return {response.status_code(), std::string{response.body()}};
 }
@@ -44,18 +42,14 @@ namespace cnetboot::testing {
 
 auto main() -> int
 {
-    const auto [plain_status, plain] =
-        cnetboot::testing::render(
-            cnetboot::testing::sample_response{.answer = "sample"});
-    if (plain_status != cnetmod::http::status::ok ||
-        plain != R"({"answer":"sample"})")
+    const auto [plain_status, plain] = cnetboot::testing::render(
+        cnetboot::testing::sample_response{.answer = "sample"});
+    if (plain_status != cnetmod::http::status::ok || plain != R"({"answer":"sample"})")
         return 1;
 
-    const auto [cached_status, cached] =
-        cnetboot::testing::render(cnetboot::testing::sample_response{
-            .answer = "sample", .cached = true});
-    if (cached_status != cnetmod::http::status::ok ||
-        cached != R"({"answer":"sample","cached":true})")
+    const auto [cached_status, cached] = cnetboot::testing::render(
+        cnetboot::testing::sample_response{.answer = "sample", .cached = true});
+    if (cached_status != cnetmod::http::status::ok || cached != R"({"answer":"sample","cached":true})")
         return 2;
     return 0;
 }

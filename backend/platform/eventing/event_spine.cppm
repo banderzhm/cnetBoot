@@ -8,7 +8,6 @@ import cnetboot.framework.saas.tenant_capsule;
 
 export namespace cnetboot::framework::saas {
 
-
 struct tenant_event
 {
     std::string event_id;
@@ -18,15 +17,13 @@ struct tenant_event
     std::string aggregate_id;
     std::string actor_id;
     std::string payload_json;
-    std::string before_json;    ///< Optional pre-change snapshot for audit diff.
-    std::string after_json;     ///< Optional post-change snapshot for audit diff.
+    std::string before_json; ///< Optional pre-change snapshot for audit diff.
+    std::string after_json;  ///< Optional post-change snapshot for audit diff.
     std::int64_t occurred_at_ms{};
     bool outbox_committed{};
 };
 
-
 using reactor_handler = std::function<cnetmod::task<bool>(const tenant_event&)>;
-
 
 struct event_reactor
 {
@@ -35,14 +32,12 @@ struct event_reactor
     reactor_handler handler;
 };
 
-
 struct fanout_report
 {
     std::size_t matched_reactors{};
     std::size_t succeeded{};
     std::vector<std::string> failed_reactors;
 };
-
 
 /**
  * @brief Unified tenant-scoped event spine fanning out one business event to

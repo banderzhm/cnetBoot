@@ -45,8 +45,8 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
             if (view.subscription && view.product)
             {
                 auto next_sub = *view.subscription;
-                const auto period_ms =
-                    static_cast<std::int64_t>(view.product->interval_days) * 86'400'000LL;
+                const auto period_ms = static_cast<std::int64_t>(view.product->interval_days) *
+                    86'400'000LL;
                 next_sub.status = subscription_status::active;
                 next_sub.current_period_start_ms = now;
                 next_sub.current_period_end_ms = now + period_ms;
@@ -70,8 +70,11 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
                 .event_type = "billing.invoice.paid",
                 .aggregate_type = "invoice",
                 .aggregate_id = next_inv.invoice_id,
-                .payload_json = std::format(R"({{"invoiceId":"{}","amountMinor":{},"rail":"{}"}})",
-                    next_inv.invoice_id, captured, fact.rail_name),
+                .payload_json = std::format(
+                    R"({{"invoiceId":"{}","amountMinor":{},"rail":"{}"}})",
+                    next_inv.invoice_id,
+                    captured,
+                    fact.rail_name),
             };
             plan.applied = true;
         }
@@ -97,18 +100,18 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
             next_ref.status = refund_status::succeeded;
             plan.refund = std::move(next_ref);
             next_inv.pending_refund_minor = std::max<std::int64_t>(
-                0, next_inv.pending_refund_minor - refund_amount);
+                0,
+                next_inv.pending_refund_minor - refund_amount);
         }
 
-        if (refund_amount <= 0 || refund_amount > next_inv.captured_minor - next_inv.refunded_minor -
-            next_inv.pending_refund_minor)
+        if (refund_amount <= 0 ||
+            refund_amount >
+                next_inv.captured_minor - next_inv.refunded_minor - next_inv.pending_refund_minor)
             return std::unexpected{error_code::request_idempotency_conflict};
 
         next_inv.refunded_minor += refund_amount;
         const bool fully_refunded = (next_inv.refunded_minor >= next_inv.captured_minor);
-        next_inv.status = fully_refunded
-            ? invoice_status::refunded
-            : invoice_status::partially_refunded;
+        next_inv.status = fully_refunded ? invoice_status::refunded : invoice_status::partially_refunded;
         plan.invoice = next_inv;
 
         plan.journal = journal_entry{
@@ -153,8 +156,11 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
             .event_type = "billing.refund.succeeded",
             .aggregate_type = "refund",
             .aggregate_id = fact.refund_id,
-            .payload_json = std::format(R"({{"invoiceId":"{}","refundMinor":{},"fullyRefunded":{}}})",
-                next_inv.invoice_id, refund_amount, fully_refunded ? "true" : "false"),
+            .payload_json = std::format(
+                R"({{"invoiceId":"{}","refundMinor":{},"fullyRefunded":{}}})",
+                next_inv.invoice_id,
+                refund_amount,
+                fully_refunded ? "true" : "false"),
         };
         plan.applied = true;
     }
@@ -169,7 +175,8 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
             {
                 auto next_inv = *view.invoice;
                 next_inv.pending_refund_minor = std::max<std::int64_t>(
-                    0, next_inv.pending_refund_minor - next_ref.amount.minor);
+                    0,
+                    next_inv.pending_refund_minor - next_ref.amount.minor);
                 plan.invoice = std::move(next_inv);
             }
             plan.applied = true;
@@ -186,7 +193,8 @@ auto plan_settlement(const payment_fact& fact, settlement_view view, std::int64_
         }
     }
     if (plan.event)
-        plan.event->event_id = std::format("billing:{}:{}:{}", fact.rail_name.size(), fact.rail_name, fact.provider_event_id);
+        plan.event->event_id =
+            std::format("billing:{}:{}:{}", fact.rail_name.size(), fact.rail_name, fact.provider_event_id);
     return plan;
 }
 

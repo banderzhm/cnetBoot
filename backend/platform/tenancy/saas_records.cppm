@@ -29,7 +29,9 @@ struct tenant_capsule_record
 
 } // namespace cnetboot::framework::saas
 
-CNETMOD_MODEL(cnetboot::framework::saas::tenant_capsule_record, "saas_tenant_capsule",
+CNETMOD_MODEL(
+    cnetboot::framework::saas::tenant_capsule_record,
+    "saas_tenant_capsule",
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar, PK),
     CNETMOD_FIELD(plan, "plan", varchar),
     CNETMOD_FIELD(version, "version", bigint),

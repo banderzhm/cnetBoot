@@ -16,12 +16,10 @@ auto user_page_spec() -> cnetboot::framework::web::api_route_spec;
 
 export namespace cnetboot::system {
 
-template<class Resolve>
+template <class Resolve>
 void bind_users(cnetboot::framework::web::service_api<user_service, Resolve> service)
 {
-    service.template page<user_page_response>(
-        detail::user_page_spec(),
-        "userName", to_user_page_response);
+    service.template page<user_page_response>(detail::user_page_spec(), "userName", to_user_page_response);
 }
 
 } // namespace cnetboot::system

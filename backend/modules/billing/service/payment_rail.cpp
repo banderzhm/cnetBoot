@@ -4,8 +4,7 @@ import std;
 
 namespace cnetboot::billing {
 
-auto payment_rail::find_header(const header_table& headers, std::string_view target)
-    -> std::string_view
+auto payment_rail::find_header(const header_table& headers, std::string_view target) -> std::string_view
 {
     for (const auto& [k, v] : headers)
     {
@@ -33,15 +32,19 @@ void payment_rail_registry::register_rail(std::shared_ptr<payment_rail> rail)
         return;
     const std::string name{rail->name()};
     auto current = std::atomic_load(&rails_);
-    do {
+    do
+    {
         auto next = std::make_shared<rail_table>(*current);
         next->insert_or_assign(name, rail);
-        if (std::atomic_compare_exchange_weak(&rails_, &current, std::shared_ptr<const rail_table>{std::move(next)})) return;
+        if (std::atomic_compare_exchange_weak(
+                &rails_,
+                &current,
+                std::shared_ptr<const rail_table>{std::move(next)}))
+            return;
     } while (true);
 }
 
-auto payment_rail_registry::find(std::string_view name) const
-    -> std::shared_ptr<payment_rail>
+auto payment_rail_registry::find(std::string_view name) const -> std::shared_ptr<payment_rail>
 {
     const auto rails = std::atomic_load(&rails_);
     const auto it = rails->find(name);

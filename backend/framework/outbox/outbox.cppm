@@ -80,13 +80,15 @@ public:
         -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto mark_retry(
-        const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
-        std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> = 0;
+        const outbox_event& claim,
+        int retry_count,
+        std::int64_t next_attempt_at_ms,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto mark_dead_letter(
-        const outbox_event& claim, int retry_count, std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> = 0;
+        const outbox_event& claim,
+        int retry_count,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> = 0;
 
     [[nodiscard]] virtual auto replay_dead_letter(std::int64_t id, std::int64_t now_ms)
         -> cnetmod::task<std::expected<bool, std::string>> = 0;
@@ -117,13 +119,15 @@ public:
         -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_retry(
-        const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
-        std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> override;
+        const outbox_event& claim,
+        int retry_count,
+        std::int64_t next_attempt_at_ms,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_dead_letter(
-        const outbox_event& claim, int retry_count, std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> override;
+        const outbox_event& claim,
+        int retry_count,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto replay_dead_letter(std::int64_t id, std::int64_t now_ms)
         -> cnetmod::task<std::expected<bool, std::string>> override;
@@ -145,8 +149,7 @@ using outbox_handler_fn =
 class outbox_relay
 {
 public:
-    outbox_relay(std::shared_ptr<outbox_store> store,
-        outbox_relay_options options = {}) noexcept;
+    outbox_relay(std::shared_ptr<outbox_store> store, outbox_relay_options options = {}) noexcept;
 
     void register_handler(std::string event_type, outbox_handler_fn handler);
 

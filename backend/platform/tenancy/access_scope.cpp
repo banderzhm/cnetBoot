@@ -20,31 +20,41 @@ using cnetboot::framework::now_ms;
 access_scope::access_scope(tenant_scope tenant, workspace_membership membership) noexcept
     : tenant_{std::move(tenant)},
       membership_{std::move(membership)}
+{}
+
+auto access_scope::tenant() const noexcept -> const tenant_scope&
 {
+    return tenant_;
+}
+auto access_scope::tenant_id() const noexcept -> std::string_view
+{
+    return tenant_.tenant_id();
+}
+auto access_scope::membership() const noexcept -> const workspace_membership&
+{
+    return membership_;
+}
+auto access_scope::user_id() const noexcept -> std::uint64_t
+{
+    return membership_.user_id;
 }
 
-auto access_scope::tenant() const noexcept -> const tenant_scope& { return tenant_; }
-auto access_scope::tenant_id() const noexcept -> std::string_view { return tenant_.tenant_id(); }
-auto access_scope::membership() const noexcept -> const workspace_membership& { return membership_; }
-auto access_scope::user_id() const noexcept -> std::uint64_t { return membership_.user_id; }
-
-auto access_scope::can_access_row(std::uint64_t row_owner_id,
-    std::uint64_t row_dept_id) const noexcept -> bool
+auto access_scope::can_access_row(std::uint64_t row_owner_id, std::uint64_t row_dept_id) const noexcept
+    -> bool
 {
     if (tenant_.is_system_admin())
         return true;
 
     switch (membership_.data_scope)
     {
-    case data_scope_kind::all:
-        return true;
-    case data_scope_kind::dept_tree:
-        return row_dept_id == membership_.dept_id ||
-            membership_.allowed_dept_ids.contains(row_dept_id);
-    case data_scope_kind::dept_only:
-        return row_dept_id != 0 && row_dept_id == membership_.dept_id;
-    case data_scope_kind::self_only:
-        return row_owner_id != 0 && row_owner_id == membership_.user_id;
+        case data_scope_kind::all:
+            return true;
+        case data_scope_kind::dept_tree:
+            return row_dept_id == membership_.dept_id || membership_.allowed_dept_ids.contains(row_dept_id);
+        case data_scope_kind::dept_only:
+            return row_dept_id != 0 && row_dept_id == membership_.dept_id;
+        case data_scope_kind::self_only:
+            return row_owner_id != 0 && row_owner_id == membership_.user_id;
     }
     return false;
 }
@@ -93,9 +103,10 @@ auto workspace_directory::list_user_workspaces(std::uint64_t user_id) const
     co_return result;
 }
 
-auto workspace_directory::resolve_access(const tenant_capsule_store& capsules,
-    std::uint64_t user_id, std::string_view tenant_id) const
-    -> cnetmod::task<std::expected<access_scope, error_code>>
+auto workspace_directory::resolve_access(
+    const tenant_capsule_store& capsules,
+    std::uint64_t user_id,
+    std::string_view tenant_id) const -> cnetmod::task<std::expected<access_scope, error_code>>
 {
     auto scope = tenant_scope_issuer::issue_from_store(capsules, tenant_id);
     if (!scope)
@@ -119,8 +130,8 @@ auto workspace_directory::link_oidc(std::uint64_t user_id, oidc_identity identit
     oidc_links_[std::pair{std::move(identity.provider), std::move(identity.subject)}] = user_id;
 }
 
-auto workspace_directory::find_user_by_oidc(std::string_view provider,
-    std::string_view subject) const -> cnetmod::task<std::optional<std::uint64_t>>
+auto workspace_directory::find_user_by_oidc(std::string_view provider, std::string_view subject) const
+    -> cnetmod::task<std::optional<std::uint64_t>>
 {
     co_await state_.lock_shared();
     cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
@@ -128,8 +139,12 @@ auto workspace_directory::find_user_by_oidc(std::string_view provider,
     co_return it != oidc_links_.end() ? std::optional{it->second} : std::nullopt;
 }
 
-auto workspace_directory::prepare_create_invite(const tenant_scope& scope, std::string email,
-    std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+auto workspace_directory::prepare_create_invite(
+    const tenant_scope& scope,
+    std::string email,
+    std::string role,
+    std::uint64_t dept_id,
+    std::int64_t ttl_ms,
     std::int64_t now_ms) -> workspace_invite
 {
     const auto now = now_ms > 0 ? now_ms : cnetboot::framework::now_ms();
@@ -144,8 +159,12 @@ auto workspace_directory::prepare_create_invite(const tenant_scope& scope, std::
     return invite;
 }
 
-auto workspace_directory::create_invite(const tenant_scope& scope, std::string email,
-    std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+auto workspace_directory::create_invite(
+    const tenant_scope& scope,
+    std::string email,
+    std::string role,
+    std::uint64_t dept_id,
+    std::int64_t ttl_ms,
     std::int64_t now_ms) -> cnetmod::task<workspace_invite>
 {
     auto invite = prepare_create_invite(scope, std::move(email), std::move(role), dept_id, ttl_ms, now_ms);
@@ -153,8 +172,8 @@ auto workspace_directory::create_invite(const tenant_scope& scope, std::string e
     co_return invite;
 }
 
-auto workspace_directory::accept_invite(std::string_view token, std::uint64_t user_id,
-    std::int64_t now_ms) -> cnetmod::task<std::expected<workspace_membership, error_code>>
+auto workspace_directory::accept_invite(std::string_view token, std::uint64_t user_id, std::int64_t now_ms)
+    -> cnetmod::task<std::expected<workspace_membership, error_code>>
 {
     if (user_id == 0 || token.empty())
         co_return std::unexpected{error_code::request_invalid_argument};

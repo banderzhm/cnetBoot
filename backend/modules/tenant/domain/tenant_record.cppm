@@ -50,7 +50,9 @@ struct saas_workspace_invite_record
 
 } // namespace cnetboot::tenant
 
-CNETMOD_MODEL(cnetboot::tenant::saas_api_key_record, "saas_api_key",
+CNETMOD_MODEL(
+    cnetboot::tenant::saas_api_key_record,
+    "saas_api_key",
     CNETMOD_FIELD(key_id, "key_id", varchar, PK),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar, TENANT_ID),
     CNETMOD_FIELD(name, "name", varchar),
@@ -61,7 +63,9 @@ CNETMOD_MODEL(cnetboot::tenant::saas_api_key_record, "saas_api_key",
     CNETMOD_FIELD(revoked, "revoked", int_),
     CNETMOD_FIELD(created_at_ms, "created_at_ms", bigint))
 
-CNETMOD_MODEL(cnetboot::tenant::saas_webhook_record, "saas_webhook_subscription",
+CNETMOD_MODEL(
+    cnetboot::tenant::saas_webhook_record,
+    "saas_webhook_subscription",
     CNETMOD_FIELD(subscription_id, "subscription_id", varchar, PK),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar, TENANT_ID),
     CNETMOD_FIELD(endpoint_url, "endpoint_url", varchar),
@@ -70,7 +74,9 @@ CNETMOD_MODEL(cnetboot::tenant::saas_webhook_record, "saas_webhook_subscription"
     CNETMOD_FIELD(enabled, "enabled", int_),
     CNETMOD_FIELD(created_at, "created_at", bigint))
 
-CNETMOD_MODEL(cnetboot::tenant::saas_workspace_invite_record, "saas_workspace_invite",
+CNETMOD_MODEL(
+    cnetboot::tenant::saas_workspace_invite_record,
+    "saas_workspace_invite",
     CNETMOD_FIELD(token, "token", varchar, PK),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar, TENANT_ID),
     CNETMOD_FIELD(email, "email", varchar),

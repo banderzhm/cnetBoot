@@ -11,8 +11,7 @@ namespace {
 [[nodiscard]] auto lower_ascii(std::string_view value) -> std::string
 {
     std::string out(value.size(), '\0');
-    std::ranges::transform(value, out.begin(), [](char ch)
-    {
+    std::ranges::transform(value, out.begin(), [](char ch) {
         return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     });
     return out;
@@ -31,8 +30,7 @@ namespace {
 [[nodiscard]] auto normalize_service_tier(std::string_view tier) -> std::string
 {
     const auto v = lower_ascii(tier);
-    if (v == "fast" || v == "priority" || v == "flex" ||
-        v == "standard" || v == "default" || v == "auto")
+    if (v == "fast" || v == "priority" || v == "flex" || v == "standard" || v == "default" || v == "auto")
         return v;
     return {};
 }
@@ -50,8 +48,7 @@ namespace {
 
 // --- OpenAI ---
 
-auto describe_openai(std::string_view provider_type, std::string_view model)
-    -> llm_model_capabilities
+auto describe_openai(std::string_view provider_type, std::string_view model) -> llm_model_capabilities
 {
     return {
         .model = std::string{model},
@@ -65,12 +62,12 @@ auto describe_openai(std::string_view provider_type, std::string_view model)
     };
 }
 
-void adapt_openai(const llm_model_capabilities&, const llm_request& req,
-    cnetmod::ai::chat_request& wire)
+void adapt_openai(const llm_model_capabilities&, const llm_request& req, cnetmod::ai::chat_request& wire)
 {
     if (const auto tier = normalize_service_tier(req.service_tier); !tier.empty())
     {
-        wire.set_extra_text("service_tier",
+        wire.set_extra_text(
+            "service_tier",
             tier == "fast" ? "priority" : (tier == "standard" ? "default" : tier));
     }
 
@@ -98,23 +95,23 @@ void adapt_openai(const llm_model_capabilities&, const llm_request& req,
 
 // --- DeepSeek ---
 
-auto describe_deepseek(std::string_view provider_type, std::string_view model)
-    -> llm_model_capabilities
+auto describe_deepseek(std::string_view provider_type, std::string_view model) -> llm_model_capabilities
 {
     const bool always_reason = lower_ascii(model).contains("reasoner");
     return {
         .model = std::string{model},
         .provider_type = std::string{provider_type},
-        .protocol = always_reason
-            ? thinking_protocol::deepseek_reasoner
-            : thinking_protocol::deepseek_toggle,
+        .protocol = always_reason ? thinking_protocol::deepseek_reasoner
+                                  : thinking_protocol::deepseek_toggle,
         .supports_thinking = true,
         .thinking_always_on = always_reason,
         .supports_temperature = !always_reason,
     };
 }
 
-void adapt_deepseek(const llm_model_capabilities& caps, const llm_request& req,
+void adapt_deepseek(
+    const llm_model_capabilities& caps,
+    const llm_request& req,
     cnetmod::ai::chat_request& wire)
 {
     if (caps.protocol == thinking_protocol::deepseek_reasoner)
@@ -137,8 +134,7 @@ void adapt_deepseek(const llm_model_capabilities& caps, const llm_request& req,
 
 // --- Gemini ---
 
-auto describe_gemini(std::string_view provider_type, std::string_view model)
-    -> llm_model_capabilities
+auto describe_gemini(std::string_view provider_type, std::string_view model) -> llm_model_capabilities
 {
     return {
         .model = std::string{model},
@@ -155,22 +151,25 @@ auto describe_gemini(std::string_view provider_type, std::string_view model)
     };
 }
 
-void adapt_gemini(const llm_model_capabilities& caps, const llm_request& req,
+void adapt_gemini(
+    const llm_model_capabilities& caps,
+    const llm_request& req,
     cnetmod::ai::chat_request& wire)
 {
     if (const auto tier = normalize_service_tier(req.service_tier); !tier.empty())
     {
-        wire.set_extra_text("service_tier",
+        wire.set_extra_text(
+            "service_tier",
             tier == "fast" ? "priority" : (tier == "standard" ? "default" : tier));
     }
 
-    auto set_budget = [&](int budget)
-    {
+    auto set_budget = [&](int budget) {
         wire.extra_body["google"] = cnetmod::json::object({
-            {"thinking_config", cnetmod::json::object({
-                {"thinking_budget", budget},
-                {"include_thoughts", budget != 0},
-            })},
+            {"thinking_config",
+                cnetmod::json::object({
+                    {"thinking_budget", budget},
+                    {"include_thoughts", budget != 0},
+                })},
         });
     };
 
@@ -186,8 +185,7 @@ void adapt_gemini(const llm_model_capabilities& caps, const llm_request& req,
 
 // --- Claude ---
 
-auto describe_claude(std::string_view provider_type, std::string_view model)
-    -> llm_model_capabilities
+auto describe_claude(std::string_view provider_type, std::string_view model) -> llm_model_capabilities
 {
     return {
         .model = std::string{model},
@@ -205,7 +203,9 @@ auto describe_claude(std::string_view provider_type, std::string_view model)
     };
 }
 
-void adapt_claude(const llm_model_capabilities& caps, const llm_request& req,
+void adapt_claude(
+    const llm_model_capabilities& caps,
+    const llm_request& req,
     cnetmod::ai::chat_request& wire)
 {
     if (const auto tier = normalize_service_tier(req.service_tier); !tier.empty())
@@ -219,8 +219,9 @@ void adapt_claude(const llm_model_capabilities& caps, const llm_request& req,
     const auto effort = normalize_effort(req.reasoning_effort);
     const bool disabled = req.thinking_enabled == false || effort == "none" ||
         (req.thinking_budget && *req.thinking_budget <= 0);
-    const bool enabled = !disabled && (req.thinking_enabled == true ||
-        (req.thinking_budget && *req.thinking_budget > 0) || !effort.empty());
+    const bool enabled = !disabled &&
+        (req.thinking_enabled == true || (req.thinking_budget && *req.thinking_budget > 0) ||
+            !effort.empty());
 
     if (disabled)
     {
@@ -231,8 +232,9 @@ void adapt_claude(const llm_model_capabilities& caps, const llm_request& req,
         return;
 
     const int raw_budget = req.thinking_budget.value_or(
-        effort == "minimal" || effort == "low" ? 1024 :
-        effort == "high" ? 16384 : caps.default_thinking_budget);
+        effort == "minimal" || effort == "low" ? 1024
+            : effort == "high"                 ? 16384
+                                               : caps.default_thinking_budget);
     const int budget = std::clamp(raw_budget, caps.min_thinking_budget, caps.max_thinking_budget);
 
     wire.extra_body["thinking"] = cnetmod::json::object({
@@ -245,8 +247,7 @@ void adapt_claude(const llm_model_capabilities& caps, const llm_request& req,
 
 // --- Generic OpenAI-compatible fallback ---
 
-auto describe_passthrough(std::string_view provider_type, std::string_view model)
-    -> llm_model_capabilities
+auto describe_passthrough(std::string_view provider_type, std::string_view model) -> llm_model_capabilities
 {
     return {
         .model = std::string{model},
@@ -257,7 +258,9 @@ auto describe_passthrough(std::string_view provider_type, std::string_view model
     };
 }
 
-void adapt_passthrough(const llm_model_capabilities&, const llm_request& req,
+void adapt_passthrough(
+    const llm_model_capabilities&,
+    const llm_request& req,
     cnetmod::ai::chat_request& wire)
 {
     if (!req.reasoning_effort.empty())
@@ -298,14 +301,15 @@ public:
             for (const auto& alias : entry->aliases)
                 if (!alias.empty())
                     next->lookup[alias] = entry;
-            if (std::atomic_compare_exchange_weak(&tables_, &current,
+            if (std::atomic_compare_exchange_weak(
+                    &tables_,
+                    &current,
                     std::shared_ptr<const tables>{std::move(next)}))
                 return;
         }
     }
 
-    [[nodiscard]] auto resolve(std::string_view type) const
-        -> std::shared_ptr<const llm_provider_dialect>
+    [[nodiscard]] auto resolve(std::string_view type) const -> std::shared_ptr<const llm_provider_dialect>
     {
         const auto snapshot = std::atomic_load(&tables_);
         const auto it = snapshot->lookup.find(lower_ascii(type));
@@ -326,15 +330,20 @@ private:
     dialect_registry()
     {
         fallback_ = std::make_shared<llm_provider_dialect>(llm_provider_dialect{
-            "openai_compatible", {"compatible", "custom"}, describe_passthrough, adapt_passthrough});
+            "openai_compatible",
+            {"compatible", "custom"},
+            describe_passthrough,
+            adapt_passthrough
+        });
         add(*fallback_);
-        add({"openai",   {"gpt"},       describe_openai,   adapt_openai});
-        add({"deepseek", {},            describe_deepseek, adapt_deepseek});
-        add({"gemini",   {"google"},    describe_gemini,   adapt_gemini});
-        add({"claude",   {"anthropic"}, describe_claude,   adapt_claude});
+        add({"openai", {"gpt"}, describe_openai, adapt_openai});
+        add({"deepseek", {}, describe_deepseek, adapt_deepseek});
+        add({"gemini", {"google"}, describe_gemini, adapt_gemini});
+        add({"claude", {"anthropic"}, describe_claude, adapt_claude});
     }
 
-    struct tables {
+    struct tables
+    {
         std::map<std::string, std::shared_ptr<const llm_provider_dialect>, std::less<>> canonical, lookup;
     };
     std::shared_ptr<const tables> tables_{std::make_shared<const tables>()};
@@ -363,8 +372,8 @@ auto describe_model_capabilities(std::string_view provider_type, std::string_vie
         : llm_model_capabilities{.model = std::string{model}, .provider_type = type};
 }
 
-auto adapt_chat_request(std::string_view provider_type, std::string_view model,
-    const llm_request& request) -> cnetmod::ai::chat_request
+auto adapt_chat_request(std::string_view provider_type, std::string_view model, const llm_request& request)
+    -> cnetmod::ai::chat_request
 {
     const auto type = provider_type.empty() ? std::string{"openai"} : lower_ascii(provider_type);
     const auto dialect = dialect_registry::instance().resolve(type);

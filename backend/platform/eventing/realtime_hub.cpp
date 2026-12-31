@@ -11,10 +11,11 @@ namespace cnetboot::framework::saas {
 
 realtime_hub::realtime_hub(cluster_broadcast_fn cluster_broadcast) noexcept
     : cluster_broadcast_{std::move(cluster_broadcast)}
-{
-}
+{}
 
-auto realtime_hub::subscribe(const tenant_scope& scope, std::string channel,
+auto realtime_hub::subscribe(
+    const tenant_scope& scope,
+    std::string channel,
     realtime_subscriber_fn callback) -> cnetmod::task<subscription_handle>
 {
     auto entry = std::make_shared<subscriber_entry>();
@@ -35,8 +36,7 @@ auto realtime_hub::subscribe(const tenant_scope& scope, std::string channel,
     co_return subscription_handle{std::move(entry)};
 }
 
-auto realtime_hub::deliver_local(const realtime_message& message)
-    -> cnetmod::task<std::size_t>
+auto realtime_hub::deliver_local(const realtime_message& message) -> cnetmod::task<std::size_t>
 {
     std::vector<std::weak_ptr<subscriber_entry>> matched;
     {
@@ -55,7 +55,8 @@ auto realtime_hub::deliver_local(const realtime_message& message)
     for (const auto& weak : matched)
     {
         auto sub = weak.lock();
-        if (!sub || !sub->active) continue;
+        if (!sub || !sub->active)
+            continue;
         auto callback = sub->callback;
         sub.reset();
         if (callback && co_await callback(message))
@@ -66,8 +67,11 @@ auto realtime_hub::deliver_local(const realtime_message& message)
     co_return delivered;
 }
 
-auto realtime_hub::publish_local(const tenant_scope& scope, std::string channel,
-    std::string event_type, std::string payload_json) -> cnetmod::task<std::size_t>
+auto realtime_hub::publish_local(
+    const tenant_scope& scope,
+    std::string channel,
+    std::string event_type,
+    std::string payload_json) -> cnetmod::task<std::size_t>
 {
     realtime_message msg{
         .tenant_id = std::string{scope.tenant_id()},
@@ -82,8 +86,7 @@ auto realtime_hub::publish_local(const tenant_scope& scope, std::string channel,
     co_return delivered;
 }
 
-auto realtime_hub::ingest_remote(const realtime_message& message)
-    -> cnetmod::task<std::size_t>
+auto realtime_hub::ingest_remote(const realtime_message& message) -> cnetmod::task<std::size_t>
 {
     co_return co_await deliver_local(message);
 }
@@ -92,22 +95,19 @@ auto realtime_hub::subscriber_count(std::string_view tenant_id) const -> cnetmod
 {
     co_await state_.lock_shared();
     cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
-    co_return static_cast<std::size_t>(std::ranges::count_if(subscribers_,
-        [tenant_id](const auto& weak) {
-            auto entry = weak.lock();
-            return entry && entry->active && entry->tenant_id == tenant_id;
-        }));
+    co_return static_cast<std::size_t>(std::ranges::count_if(subscribers_, [tenant_id](const auto& weak) {
+        auto entry = weak.lock();
+        return entry && entry->active && entry->tenant_id == tenant_id;
+    }));
 }
 
-auto make_realtime_reactor(realtime_hub& hub, std::string channel,
-    std::string topic_pattern) -> event_reactor
+auto make_realtime_reactor(realtime_hub& hub, std::string channel, std::string topic_pattern)
+    -> event_reactor
 {
     return event_reactor{
         .name = "realtime_hub",
         .topic_pattern = std::move(topic_pattern),
-        .handler = [&hub, channel = std::move(channel)](
-            const tenant_event& ev) -> cnetmod::task<bool>
-        {
+        .handler = [&hub, channel = std::move(channel)](const tenant_event& ev) -> cnetmod::task<bool> {
             realtime_message msg{
                 .tenant_id = ev.tenant_id,
                 .channel = channel,

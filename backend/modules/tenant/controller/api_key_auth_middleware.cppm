@@ -6,7 +6,6 @@ import cnetboot.tenant.service.api_key_service;
 
 export namespace cnetboot::tenant {
 
-
 /**
  * @brief Authenticates requests carrying X-API-Key (or Authorization: ApiKey ...).
  *

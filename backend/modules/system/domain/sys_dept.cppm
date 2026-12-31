@@ -27,7 +27,9 @@ struct sys_dept
 
 } // namespace cnetboot::system
 
-CNETMOD_MODEL(cnetboot::system::sys_dept, "sys_dept",
+CNETMOD_MODEL(
+    cnetboot::system::sys_dept,
+    "sys_dept",
     CNETMOD_FIELD(dept_id, "dept_id", bigint, PK | AUTO_INC),
     CNETMOD_FIELD(parent_id, "parent_id", bigint),
     CNETMOD_FIELD(dept_name, "dept_name", varchar),

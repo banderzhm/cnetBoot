@@ -57,9 +57,12 @@ auto estimate_tokens(std::string_view text) noexcept -> std::size_t
     return text.size() / 3 + 1;
 }
 
-auto build_chat_context(const chat_session& session, std::span<const chat_message> history,
-    std::string_view reference_context, std::string_view pending_user_content, const chat_context_options& options)
-    -> chat_context
+auto build_chat_context(
+    const chat_session& session,
+    std::span<const chat_message> history,
+    std::string_view reference_context,
+    std::string_view pending_user_content,
+    const chat_context_options& options) -> chat_context
 {
     std::vector<context_message> window;
     window.reserve(history.size());
@@ -67,23 +70,22 @@ auto build_chat_context(const chat_session& session, std::span<const chat_messag
         window.push_back(context_message{.role = message.role, .content = message.content});
 
     context_trim_result trim;
-    const auto total_tokens = [&window]
-    {
+    const auto total_tokens = [&window] {
         std::size_t total = 0;
         for (const auto& message : window)
             total += estimate_tokens(message.content);
         return total;
     };
-    const auto over_limit = [&]
-    {
+    const auto over_limit = [&] {
         return (options.history_limit > 0 && window.size() > options.history_limit) ||
             (options.token_budget > 0 && total_tokens() > options.token_budget);
     };
     while (window.size() > 1 && over_limit())
     {
-        const auto removable = std::ranges::find_if(window.begin(), window.end() - 1,
-            [](const context_message& message)
-            {
+        const auto removable = std::ranges::find_if(
+            window.begin(),
+            window.end() - 1,
+            [](const context_message& message) {
                 return message.role != role_system && message.role != "developer";
             });
         if (removable == window.end() - 1)
@@ -106,10 +108,13 @@ auto build_chat_context(const chat_session& session, std::span<const chat_messag
         std::string content{reference_context_prefix};
         content += '\n';
         content.append(reference_context);
-        messages.push_back(context_message{.role = std::string{role_system}, .content = std::move(content)});
+        messages.push_back(
+            context_message{.role = std::string{role_system}, .content = std::move(content)});
     }
 
-    messages.insert(messages.end(), std::make_move_iterator(window.begin()),
+    messages.insert(
+        messages.end(),
+        std::make_move_iterator(window.begin()),
         std::make_move_iterator(window.end()));
 
     if (!pending_user_content.empty())
@@ -125,12 +130,15 @@ auto validated_message::make(send_message_command request) -> std::expected<vali
         return std::unexpected{std::string{"content must not be empty"}};
     const auto size = count_characters(request.content);
     if (size > max_message_characters)
-        return std::unexpected{std::format("content is too long ({} characters; maximum {})",
-            size, max_message_characters)};
+        return std::unexpected{
+            std::format("content is too long ({} characters; maximum {})", size, max_message_characters)
+        };
     const auto context_size = count_characters(request.reference_context);
     if (context_size > max_reference_context_characters)
-        return std::unexpected{std::format("reference context is too long ({} characters; maximum {})",
-            context_size, max_reference_context_characters)};
+        return std::unexpected{std::format(
+            "reference context is too long ({} characters; maximum {})",
+            context_size,
+            max_reference_context_characters)};
     return validated_message{std::move(request)};
 }
 

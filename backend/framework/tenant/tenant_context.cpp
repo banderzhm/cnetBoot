@@ -12,16 +12,12 @@ auto is_valid_tenant_id(std::string_view tenant_id) noexcept -> bool
 {
     if (tenant_id.empty() || tenant_id.size() > 64U)
         return false;
-    return std::ranges::all_of(tenant_id, [](unsigned char ch)
-    {
-        return (ch >= 'a' && ch <= 'z') ||
-            (ch >= '0' && ch <= '9') ||
-            ch == '-' || ch == '_';
+    return std::ranges::all_of(tenant_id, [](unsigned char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
     });
 }
 
-auto validate_tenant_options(const tenant_options& options)
-    -> std::expected<void, std::string>
+auto validate_tenant_options(const tenant_options& options) -> std::expected<void, std::string>
 {
     if (options.header_name.find_first_not_of(" \t\r\n") == std::string::npos)
         return std::unexpected{"tenant.header_name must not be empty"};
@@ -47,8 +43,7 @@ auto tenant_middleware(tenant_options options) -> cnetmod::http::middleware_fn
 {
     return [opts = std::move(options)](
                cnetmod::http::request_context& request,
-               cnetmod::http::next_fn next) -> cnetmod::task<void>
-    {
+               cnetmod::http::next_fn next) -> cnetmod::task<void> {
         if (!opts.enabled)
         {
             co_await next();
@@ -61,14 +56,16 @@ auto tenant_middleware(tenant_options options) -> cnetmod::http::middleware_fn
             if (opts.require_header)
             {
                 cnetboot::framework::web::respond_error(
-                    request, cnetboot::framework::error::error_code::tenant_invalid,
+                    request,
+                    cnetboot::framework::error::error_code::tenant_invalid,
                     "X-Tenant-ID header is required");
                 co_return;
             }
-            request.scope().bind(std::make_shared<tenant_context>(tenant_context{
-                .tenant_id = opts.default_tenant,
-                .from_header = false,
-            }));
+            request.scope().bind(
+                std::make_shared<tenant_context>(tenant_context{
+                    .tenant_id = opts.default_tenant,
+                    .from_header = false,
+                }));
             request.resp().set_header(opts.header_name, opts.default_tenant);
             co_await next();
             co_return;
@@ -77,14 +74,16 @@ auto tenant_middleware(tenant_options options) -> cnetmod::http::middleware_fn
         if (!is_valid_tenant_id(header_val))
         {
             cnetboot::framework::web::respond_error(
-                request, cnetboot::framework::error::error_code::tenant_invalid);
+                request,
+                cnetboot::framework::error::error_code::tenant_invalid);
             co_return;
         }
 
-        request.scope().bind(std::make_shared<tenant_context>(tenant_context{
-            .tenant_id = std::string{header_val},
-            .from_header = true,
-        }));
+        request.scope().bind(
+            std::make_shared<tenant_context>(tenant_context{
+                .tenant_id = std::string{header_val},
+                .from_header = true,
+            }));
         request.resp().set_header(opts.header_name, header_val);
         co_await next();
     };

@@ -18,34 +18,50 @@ export namespace cnetboot::framework::web {
 namespace detail {
 
 template <typename T>
-struct is_optional : std::false_type {};
+struct is_optional : std::false_type
+{};
 
 template <typename U>
-struct is_optional<std::optional<U>> : std::true_type {};
+struct is_optional<std::optional<U>> : std::true_type
+{};
 
 template <typename T>
 inline constexpr bool is_optional_v = is_optional<std::remove_cvref_t<T>>::value;
 
 template <typename T>
-struct is_vector : std::false_type {};
+struct is_vector : std::false_type
+{};
 
 template <typename U, typename Alloc>
-struct is_vector<std::vector<U, Alloc>> : std::true_type {};
+struct is_vector<std::vector<U, Alloc>> : std::true_type
+{};
 
 template <typename T>
 inline constexpr bool is_vector_v = is_vector<std::remove_cvref_t<T>>::value;
 
 template <typename T>
-struct unwrap_optional { using type = T; };
+struct unwrap_optional
+{
+    using type = T;
+};
 
 template <typename U>
-struct unwrap_optional<std::optional<U>> { using type = U; };
+struct unwrap_optional<std::optional<U>>
+{
+    using type = U;
+};
 
 template <typename T>
-struct unwrap_vector { using type = T; };
+struct unwrap_vector
+{
+    using type = T;
+};
 
 template <typename U, typename Alloc>
-struct unwrap_vector<std::vector<U, Alloc>> { using type = U; };
+struct unwrap_vector<std::vector<U, Alloc>>
+{
+    using type = U;
+};
 
 } // namespace detail
 
@@ -65,13 +81,14 @@ template <typename T>
         return json_schema_for<typename detail::unwrap_optional<Clean>::type>(depth);
     }
     else if constexpr (std::same_as<Clean, wire::decimal> || wire::codec::uuid_like<Clean> ||
-                       std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
+        std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
         return cnetmod::json::object({{"type", "string"}});
     else if constexpr (std::is_enum_v<Clean> || wire::codec::timestamp<Clean>)
         return cnetmod::json::object({{"type", "integer"}});
     else if constexpr (wire::codec::mapping<Clean>)
-        return cnetmod::json::object({{"type", "object"},
-            {"additionalProperties", json_schema_for<typename Clean::mapped_type>(depth + 1)}});
+        return cnetmod::json::object(
+            {{"type", "object"},
+                {"additionalProperties", json_schema_for<typename Clean::mapped_type>(depth + 1)}});
     else if constexpr (wire::codec::choice<Clean>::value)
     {
         auto choices = cnetmod::json::array();
@@ -84,9 +101,11 @@ template <typename T>
                 branch["required"] = cnetmod::json::array();
                 branch["required"].get_array().emplace_back(name);
                 branch["properties"] = cnetmod::json::object();
-                branch["properties"][name] = json_schema_for<std::variant_alternative_t<I, Clean>>(depth + 1);
+                branch["properties"][name] = json_schema_for<std::variant_alternative_t<I, Clean>>(
+                    depth + 1);
                 choices.get_array().push_back(std::move(branch));
-            }()), ...);
+            }()),
+                ...);
         }(std::make_index_sequence<std::variant_size_v<Clean>>{});
         return cnetmod::json::object({{"oneOf", std::move(choices)}});
     }
@@ -102,8 +121,7 @@ template <typename T>
     {
         return cnetmod::json::object({{"type", "number"}});
     }
-    else if constexpr (std::same_as<Clean, std::string> ||
-        std::same_as<Clean, std::string_view>)
+    else if constexpr (std::same_as<Clean, std::string> || std::same_as<Clean, std::string_view>)
     {
         return cnetmod::json::object({{"type", "string"}});
     }
@@ -123,11 +141,11 @@ template <typename T>
         auto properties = cnetmod::json::object();
         auto required = cnetmod::json::array();
 
-        const auto add_field = [&]<typename TField>(std::string_view field)
-        {
+        const auto add_field = [&]<typename TField>(std::string_view field) {
             using Field = std::remove_cvref_t<TField>;
             if constexpr (requires { Clean::protobuf_name(field); })
-                if (std::string_view{Clean::protobuf_name(field)}.empty()) return;
+                if (std::string_view{Clean::protobuf_name(field)}.empty())
+                    return;
             const std::string name{field};
             properties[name] = json_schema_for<Field>(depth + 1);
             if constexpr (!detail::is_optional_v<Field>)
@@ -137,21 +155,21 @@ template <typename T>
         // Prefer the wire names used by the JSON reader and writer.
         if constexpr (requires { cnetmod::json::document_traits<Clean>::fields(); })
         {
-            const auto visit = [&](const auto& descriptor)
-            {
+            const auto visit = [&](const auto& descriptor) {
                 using Member = decltype(std::declval<Clean&>().*descriptor.member);
                 add_field.template operator()<Member>(descriptor.name);
             };
-            std::apply([&](const auto&... fields) { (visit(fields), ...); },
+            std::apply(
+                [&](const auto&... fields) { (visit(fields), ...); },
                 cnetmod::json::document_traits<Clean>::fields());
         }
         else
         {
             constexpr std::size_t count = boost::pfr::tuple_size_v<Clean>;
-            [&]<std::size_t... Is>(std::index_sequence<Is...>)
-            {
+            [&]<std::size_t... Is>(std::index_sequence<Is...>) {
                 (add_field.template operator()<boost::pfr::tuple_element_t<Is, Clean>>(
-                    boost::pfr::get_name<Is, Clean>()), ...);
+                     boost::pfr::get_name<Is, Clean>()),
+                    ...);
             }(std::make_index_sequence<count>{});
         }
 
@@ -195,52 +213,63 @@ template <typename FieldT>
         return true;
     }
     else if constexpr (std::same_as<Clean, wire::decimal> || wire::codec::uuid_like<Clean> ||
-                       std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
+        std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
     {
-        if (!node.is_string()) return false;
+        if (!node.is_string())
+            return false;
         auto text = node.get<std::string>();
         if constexpr (std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
         {
             auto bin = cnetboot::framework::from_hex(text);
-            if (!bin) return false;
+            if (!bin)
+                return false;
             text.assign(bin->begin(), bin->end());
         }
         auto result = wire::codec::read<Clean>(text, 0);
-        if (!result) return false;
+        if (!result)
+            return false;
         target = std::move(*result);
         return true;
     }
     else if constexpr (wire::codec::timestamp<Clean>)
     {
         auto ticks = cnetmod::json::from_document<typename Clean::rep>(node);
-        if (!ticks) return false;
+        if (!ticks)
+            return false;
         target = Clean{typename Clean::duration{*ticks}};
         return true;
     }
     else if constexpr (wire::codec::mapping<Clean>)
     {
-        if (!node.is_object()) return false;
+        if (!node.is_object())
+            return false;
         target.clear();
         for (const auto& [name, child] : node.get_object())
         {
             typename Clean::key_type key{};
-            if constexpr (std::same_as<typename Clean::key_type, std::string>) key = name;
+            if constexpr (std::same_as<typename Clean::key_type, std::string>)
+                key = name;
             else
             {
                 auto parsed = std::from_chars(name.data(), name.data() + name.size(), key);
-                if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size()) return false;
+                if (parsed.ec != std::errc{} || parsed.ptr != name.data() + name.size())
+                    return false;
             }
-            if (!decode_pfr_field(target[key], child)) return false;
+            if (!decode_pfr_field(target[key], child))
+                return false;
         }
         return true;
     }
     else if constexpr (wire::codec::choice<Clean>::value)
     {
-        if (!node.is_object() || node.get_object().size() != 1) return false;
+        if (!node.is_object() || node.get_object().size() != 1)
+            return false;
         const auto& [name, child] = *node.get_object().begin();
         return [&]<std::size_t... I>(std::index_sequence<I...>) {
-            return ((name == "value_" + std::to_string(I + 1) &&
-                decode_pfr_field(target.template emplace<I>(), child)) || ...);
+            return (
+                (name == "value_" + std::to_string(I + 1) &&
+                    decode_pfr_field(target.template emplace<I>(), child)) ||
+                ...);
         }(std::make_index_sequence<std::variant_size_v<Clean>>{});
     }
     else if constexpr (is_vector_v<Clean>)
@@ -259,8 +288,8 @@ template <typename FieldT>
         }
         return true;
     }
-    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> ||
-        std::floating_point<Clean> || std::same_as<Clean, std::string>)
+    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> || std::floating_point<Clean> ||
+        std::same_as<Clean, std::string>)
     {
         auto parsed = cnetmod::json::from_document<Clean>(node);
         if (!parsed)
@@ -274,16 +303,15 @@ template <typename FieldT>
             return false;
         bool ok = true;
         constexpr std::size_t count = boost::pfr::tuple_size_v<Clean>;
-        [&]<std::size_t... Is>(std::index_sequence<Is...>)
-        {
-            (([&]
-            {
+        [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+            (([&] {
                 if (!ok)
                     return;
                 using SubT = std::remove_cvref_t<boost::pfr::tuple_element_t<Is, Clean>>;
                 const std::string name{boost::pfr::get_name<Is, Clean>()};
                 if constexpr (requires { Clean::protobuf_name(name); })
-                    if (std::string_view{Clean::protobuf_name(name)}.empty()) return;
+                    if (std::string_view{Clean::protobuf_name(name)}.empty())
+                        return;
                 if (!node.contains(name))
                 {
                     if constexpr (!is_optional_v<SubT>)
@@ -291,7 +319,8 @@ template <typename FieldT>
                     return;
                 }
                 ok = decode_pfr_field(boost::pfr::get<Is>(target), node[name]);
-            }()), ...);
+            }()),
+                ...);
         }(std::make_index_sequence<count>{});
         return ok;
     }
@@ -350,24 +379,33 @@ template <typename FieldT>
         return value;
     }
     else if constexpr (std::same_as<Clean, wire::bytes> || std::same_as<Clean, wire::uuid>)
-        return cnetmod::json::document(cnetboot::framework::to_hex(
-            std::span<const std::uint8_t>{reinterpret_cast<const std::uint8_t*>(value.data()), value.size()}));
+        return cnetmod::json::document(
+            cnetboot::framework::to_hex(
+                std::span<const std::uint8_t>{
+                    reinterpret_cast<const std::uint8_t*>(value.data()),
+                    value.size()
+                }));
     else if constexpr (std::same_as<Clean, wire::decimal>)
         return cnetmod::json::document(value.value);
-    else if constexpr (wire::codec::uuid_like<Clean>) return cnetmod::json::document(value.to_string());
-    else if constexpr (wire::codec::timestamp<Clean>) return cnetmod::json::document(value.time_since_epoch().count());
-    else if constexpr (std::is_enum_v<Clean>) return cnetmod::json::document(std::to_underlying(value));
+    else if constexpr (wire::codec::uuid_like<Clean>)
+        return cnetmod::json::document(value.to_string());
+    else if constexpr (wire::codec::timestamp<Clean>)
+        return cnetmod::json::document(value.time_since_epoch().count());
+    else if constexpr (std::is_enum_v<Clean>)
+        return cnetmod::json::document(std::to_underlying(value));
     else if constexpr (wire::codec::mapping<Clean>)
     {
         auto obj = cnetmod::json::object();
-        for (const auto& [key, child] : value) obj[std::format("{}", key)] = encode_pfr_field(child);
+        for (const auto& [key, child] : value)
+            obj[std::format("{}", key)] = encode_pfr_field(child);
         return obj;
     }
     else if constexpr (wire::codec::choice<Clean>::value)
     {
         auto obj = cnetmod::json::object();
-        obj["value_" + std::to_string(value.index() + 1)] =
-            std::visit([](const auto& v) { return encode_pfr_field(v); }, value);
+        obj["value_" + std::to_string(value.index() + 1)] = std::visit(
+            [](const auto& v) { return encode_pfr_field(v); },
+            value);
         return obj;
     }
     else if constexpr (is_vector_v<Clean>)
@@ -378,8 +416,8 @@ template <typename FieldT>
             arr.get_array().push_back(encode_pfr_field(item));
         return arr;
     }
-    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> ||
-        std::floating_point<Clean> || std::same_as<Clean, std::string>)
+    else if constexpr (std::same_as<Clean, bool> || std::integral<Clean> || std::floating_point<Clean> ||
+        std::same_as<Clean, std::string>)
     {
         return cnetmod::json::document(value);
     }
@@ -387,14 +425,15 @@ template <typename FieldT>
     {
         auto obj = cnetmod::json::object();
         constexpr std::size_t count = boost::pfr::tuple_size_v<Clean>;
-        [&]<std::size_t... Is>(std::index_sequence<Is...>)
-        {
+        [&]<std::size_t... Is>(std::index_sequence<Is...>) {
             (([&] {
                 auto key = boost::pfr::get_name<Is, Clean>();
                 if constexpr (requires { Clean::protobuf_name(key); })
-                    if (std::string_view{Clean::protobuf_name(key)}.empty()) return;
+                    if (std::string_view{Clean::protobuf_name(key)}.empty())
+                        return;
                 obj[std::string{key}] = encode_pfr_field(boost::pfr::get<Is>(value));
-            }()), ...);
+            }()),
+                ...);
         }(std::make_index_sequence<count>{});
         return obj;
     }
@@ -413,13 +452,14 @@ template <typename RespDto>
     return detail::encode_pfr_field(value);
 }
 
-template<class T>
+template <class T>
 auto encode_typed_json(const T& obj) -> std::expected<std::string, std::error_code>
 {
     if constexpr (requires { cnetmod::json::document_traits<T>::fields(); })
         return cnetmod::json::write(obj);
     else if constexpr (!requires { T::protobuf_name(std::string_view{}); })
-        if (auto result = cnetmod::json::write(obj)) return result;
+        if (auto result = cnetmod::json::write(obj))
+            return result;
     return cnetmod::json::write(encode_response_body(obj));
 }
 

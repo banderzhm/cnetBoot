@@ -13,14 +13,15 @@ import cnetboot.bootstrap.kernel;
 export namespace cnetboot::bootstrap {
 
 template <typename... Ts>
-struct type_list {};
+struct type_list
+{};
 
 /// Declarative alias for module dependency lists:
 ///   using dependencies = cnetboot::bootstrap::requires_modules<tenant_module>;
 template <typename... Ts>
 using requires_modules = type_list<Ts...>;
 
-template<class... Types>
+template <class... Types>
 auto module_types(type_list<Types...>) -> std::vector<std::type_index>
 {
     return {std::type_index{typeid(Types)}...};
@@ -45,39 +46,48 @@ class module_builder
 
 public:
     explicit module_builder(const offline_contract_context& ctx)
-        : routes_{ctx.routes}, openapi_{ctx.openapi} {}
+        : routes_{ctx.routes},
+          openapi_{ctx.openapi}
+    {}
     module_builder(cnetmod::http::router& routes, std::shared_ptr<schema> api, const container& di)
-        : components_{&di}, routes_{routes}, openapi_{std::move(api)} {}
+        : components_{&di},
+          routes_{routes},
+          openapi_{std::move(api)}
+    {}
     explicit module_builder(composition& ctx)
-        : module_builder(ctx.routes, ctx.components.shared<schema>(), ctx.components) {}
+        : module_builder(ctx.routes, ctx.components.shared<schema>(), ctx.components)
+    {}
 
-    template<class T>
+    template <class T>
     auto options(std::string_view section) const -> std::shared_ptr<const T>
     {
-        if (!components_) return {};
+        if (!components_)
+            return {};
         return components_->get<cnetmod::application::options_monitor<T>>(section).current();
     }
 
-    template<class T>
+    template <class T>
     auto service() const -> cnetboot::framework::web::service_api<T>
     {
         using api = cnetboot::framework::web::service_api<T>;
-        if (!components_) return api::offline(routes_, openapi_);
+        if (!components_)
+            return api::offline(routes_, openapi_);
         return api{router(), components_->shared<T>()};
     }
 
-    template<class T, class Make>
+    template <class T, class Make>
     auto scoped_service(Make make) const
     {
         using api = cnetboot::framework::web::service_api<T>;
         using factory = std::invoke_result_t<Make, const container&>;
         using resolver = cnetboot::framework::web::request_factory<factory>;
-        if (!components_) return api::scoped(router(), resolver::offline());
+        if (!components_)
+            return api::scoped(router(), resolver::offline());
         return api::scoped(router(), resolver{std::make_shared<factory>(make(*components_))});
     }
 };
 
-template<class Service, class... Dependencies>
+template <class Service, class... Dependencies>
 struct inject
 {
     static void install(cnetmod::application::component_collection& components)
@@ -87,23 +97,29 @@ struct inject
 };
 
 namespace detail {
-template<class T>
-struct registration : inject<T> {};
-template<class T, class... Dependencies>
-struct registration<inject<T, Dependencies...>> : inject<T, Dependencies...> {};
+template <class T>
+struct registration : inject<T>
+{};
+template <class T, class... Dependencies>
+struct registration<inject<T, Dependencies...>> : inject<T, Dependencies...>
+{};
 } // namespace detail
 
 /// The service list supplies default factories. Explicit host overrides win.
-template<class Derived, class... Services>
+template <class Derived, class... Services>
 class module : public cnetboot_module
 {
 public:
-    auto name() const -> std::string_view final { return Derived::module_name; }
+    auto name() const -> std::string_view final
+    {
+        return Derived::module_name;
+    }
     auto requirements() const -> std::vector<std::type_index> final
     {
         if constexpr (requires { typename Derived::dependencies; })
             return module_types(typename Derived::dependencies{});
-        else return {};
+        else
+            return {};
     }
 
     static void install(cnetmod::application::component_collection& components)
@@ -122,15 +138,15 @@ public:
         return {};
     }
 
-    auto compose(cnetmod::application::composition_context& ctx)
-        -> std::expected<void, std::string> final
+    auto compose(cnetmod::application::composition_context& ctx) -> std::expected<void, std::string> final
     {
         try
         {
             auto& derived = static_cast<Derived&>(*this);
             if constexpr (requires { derived.prepare(ctx); })
             {
-                if (auto ready = derived.prepare(ctx); !ready) return ready;
+                if (auto ready = derived.prepare(ctx); !ready)
+                    return ready;
             }
             module_builder builder{ctx};
             Derived::bind(builder);

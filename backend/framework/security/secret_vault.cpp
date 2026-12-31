@@ -22,14 +22,17 @@ using cnetboot::framework::to_hex;
 
 struct evp_ctx_deleter
 {
-    void operator()(EVP_CIPHER_CTX* ctx) const noexcept { EVP_CIPHER_CTX_free(ctx); }
+    void operator()(EVP_CIPHER_CTX* ctx) const noexcept
+    {
+        EVP_CIPHER_CTX_free(ctx);
+    }
 };
 using evp_ctx_ptr = std::unique_ptr<EVP_CIPHER_CTX, evp_ctx_deleter>;
 
 } // namespace
 
-auto secret_vault::add_key(std::string key_id, std::span<const std::byte> key_bytes,
-    bool make_primary) -> std::expected<void, std::string>
+auto secret_vault::add_key(std::string key_id, std::span<const std::byte> key_bytes, bool make_primary)
+    -> std::expected<void, std::string>
 {
     if (key_id.empty() || key_id.contains(':'))
         return std::unexpected{"key_id must be non-empty and must not contain ':'"};
@@ -42,13 +45,14 @@ auto secret_vault::add_key(std::string key_id, std::span<const std::byte> key_by
 
     ring_.update([&](key_ring& next) {
         next.keys[key_id] = mat;
-        if (make_primary || next.primary.empty()) next.primary = key_id;
+        if (make_primary || next.primary.empty())
+            next.primary = key_id;
     });
     return {};
 }
 
-auto secret_vault::add_passphrase_key(std::string key_id, std::string_view secret,
-    bool make_primary) -> std::expected<void, std::string>
+auto secret_vault::add_passphrase_key(std::string key_id, std::string_view secret, bool make_primary)
+    -> std::expected<void, std::string>
 {
     if (secret.empty())
         return std::unexpected{"passphrase secret must not be empty"};
@@ -56,7 +60,8 @@ auto secret_vault::add_passphrase_key(std::string key_id, std::string_view secre
     return add_key(std::move(key_id), std::as_bytes(std::span{digest}), make_primary);
 }
 
-auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,
+auto secret_vault::seal(
+    const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view plaintext) const -> std::expected<std::string, error_code>
 {
     std::string key_id;
@@ -85,7 +90,10 @@ auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,
     const auto aad = scope.tenant_id();
     int len = 0;
     if (!aad.empty() &&
-        EVP_EncryptUpdate(ctx.get(), nullptr, &len,
+        EVP_EncryptUpdate(
+            ctx.get(),
+            nullptr,
+            &len,
             reinterpret_cast<const unsigned char*>(aad.data()),
             static_cast<int>(aad.size())) != 1)
         return std::unexpected{error_code::system_internal_error};
@@ -93,7 +101,10 @@ auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,
     std::vector<std::uint8_t> ciphertext(plaintext.size());
     int out_len = 0;
     if (!plaintext.empty() &&
-        EVP_EncryptUpdate(ctx.get(), ciphertext.data(), &out_len,
+        EVP_EncryptUpdate(
+            ctx.get(),
+            ciphertext.data(),
+            &out_len,
             reinterpret_cast<const unsigned char*>(plaintext.data()),
             static_cast<int>(plaintext.size())) != 1)
         return std::unexpected{error_code::system_internal_error};
@@ -110,7 +121,8 @@ auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,
     return std::format("v1:{}:{}:{}:{}", key_id, to_hex(iv), to_hex(ciphertext), to_hex(tag));
 }
 
-auto secret_vault::unseal(const cnetboot::framework::saas::tenant_scope& scope,
+auto secret_vault::unseal(
+    const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view envelope) const -> std::expected<std::string, error_code>
 {
     // Parse "v1:<key_id>:<iv_hex>:<ct_hex>:<tag_hex>"
@@ -148,14 +160,18 @@ auto secret_vault::unseal(const cnetboot::framework::saas::tenant_scope& scope,
         return std::unexpected{error_code::system_internal_error};
 
     if (EVP_DecryptInit_ex(ctx.get(), EVP_aes_256_gcm(), nullptr, nullptr, nullptr) != 1 ||
-        EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv->size()), nullptr) != 1 ||
+        EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, static_cast<int>(iv->size()), nullptr) !=
+            1 ||
         EVP_DecryptInit_ex(ctx.get(), nullptr, nullptr, key.data(), iv->data()) != 1)
         return std::unexpected{error_code::system_internal_error};
 
     const auto aad = scope.tenant_id();
     int len = 0;
     if (!aad.empty() &&
-        EVP_DecryptUpdate(ctx.get(), nullptr, &len,
+        EVP_DecryptUpdate(
+            ctx.get(),
+            nullptr,
+            &len,
             reinterpret_cast<const unsigned char*>(aad.data()),
             static_cast<int>(aad.size())) != 1)
         return std::unexpected{error_code::system_internal_error};
@@ -163,25 +179,35 @@ auto secret_vault::unseal(const cnetboot::framework::saas::tenant_scope& scope,
     std::string plaintext(ct->size(), '\0');
     int out_len = 0;
     if (!ct->empty() &&
-        EVP_DecryptUpdate(ctx.get(), reinterpret_cast<unsigned char*>(plaintext.data()), &out_len,
-            ct->data(), static_cast<int>(ct->size())) != 1)
+        EVP_DecryptUpdate(
+            ctx.get(),
+            reinterpret_cast<unsigned char*>(plaintext.data()),
+            &out_len,
+            ct->data(),
+            static_cast<int>(ct->size())) != 1)
         return std::unexpected{error_code::auth_forbidden};
 
     auto mutable_tag = *tag;
-    if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_TAG,
-            static_cast<int>(mutable_tag.size()), mutable_tag.data()) != 1)
+    if (EVP_CIPHER_CTX_ctrl(
+            ctx.get(),
+            EVP_CTRL_GCM_SET_TAG,
+            static_cast<int>(mutable_tag.size()),
+            mutable_tag.data()) != 1)
         return std::unexpected{error_code::system_internal_error};
 
     int final_len = 0;
-    if (EVP_DecryptFinal_ex(ctx.get(),
-            reinterpret_cast<unsigned char*>(plaintext.data()) + out_len, &final_len) != 1)
+    if (EVP_DecryptFinal_ex(
+            ctx.get(),
+            reinterpret_cast<unsigned char*>(plaintext.data()) + out_len,
+            &final_len) != 1)
         return std::unexpected{error_code::auth_forbidden};
 
     plaintext.resize(static_cast<std::size_t>(out_len + final_len));
     return plaintext;
 }
 
-auto secret_vault::rewrap(const cnetboot::framework::saas::tenant_scope& scope,
+auto secret_vault::rewrap(
+    const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view envelope) const -> std::expected<std::string, error_code>
 {
     auto plain = unseal(scope, envelope);

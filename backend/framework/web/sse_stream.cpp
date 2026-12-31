@@ -15,22 +15,23 @@ import cnetboot.framework.web.query;
 
 namespace cnetboot::framework::web::dto {
 
-    struct sse_delta_dto
-    {
-        std::string text;
-    };
+struct sse_delta_dto
+{
+    std::string text;
+};
 
 } // namespace cnetboot::framework::web::dto
 
-CNETMOD_JSON(cnetboot::framework::web::dto::sse_delta_dto,
-    CNETMOD_JSON_FIELD(text))
-CNETMOD_JSON(cnetboot::framework::web::sse_tool_started_dto,
+CNETMOD_JSON(cnetboot::framework::web::dto::sse_delta_dto, CNETMOD_JSON_FIELD(text))
+CNETMOD_JSON(
+    cnetboot::framework::web::sse_tool_started_dto,
     CNETMOD_JSON_FIELD(callId),
     CNETMOD_JSON_FIELD(toolName),
     CNETMOD_JSON_FIELD(sequence),
     CNETMOD_JSON_FIELD(iteration),
     CNETMOD_JSON_FIELD(arguments))
-CNETMOD_JSON(cnetboot::framework::web::sse_tool_finished_dto,
+CNETMOD_JSON(
+    cnetboot::framework::web::sse_tool_finished_dto,
     CNETMOD_JSON_FIELD(callId),
     CNETMOD_JSON_FIELD(toolName),
     CNETMOD_JSON_FIELD(sequence),
@@ -51,26 +52,40 @@ void format_sse_delta_into(std::string& out, std::string_view text)
     {
         switch (ch)
         {
-        case '"':  out.append("\\\""); break;
-        case '\\': out.append("\\\\"); break;
-        case '\b': out.append("\\b"); break;
-        case '\f': out.append("\\f"); break;
-        case '\n': out.append("\\n"); break;
-        case '\r': out.append("\\r"); break;
-        case '\t': out.append("\\t"); break;
-        default:
-            if (ch < 0x20U)
-            {
-                constexpr char hex[] = "0123456789abcdef";
-                out.append("\\u00");
-                out.push_back(hex[(ch >> 4U) & 0x0FU]);
-                out.push_back(hex[ch & 0x0FU]);
-            }
-            else
-            {
-                out.push_back(static_cast<char>(ch));
-            }
-            break;
+            case '"':
+                out.append("\\\"");
+                break;
+            case '\\':
+                out.append("\\\\");
+                break;
+            case '\b':
+                out.append("\\b");
+                break;
+            case '\f':
+                out.append("\\f");
+                break;
+            case '\n':
+                out.append("\\n");
+                break;
+            case '\r':
+                out.append("\\r");
+                break;
+            case '\t':
+                out.append("\\t");
+                break;
+            default:
+                if (ch < 0x20U)
+                {
+                    constexpr char hex[] = "0123456789abcdef";
+                    out.append("\\u00");
+                    out.push_back(hex[(ch >> 4U) & 0x0FU]);
+                    out.push_back(hex[ch & 0x0FU]);
+                }
+                else
+                {
+                    out.push_back(static_cast<char>(ch));
+                }
+                break;
         }
     }
     out.append("\"}");
@@ -89,7 +104,8 @@ auto sse_error_payload(cnetboot::framework::error::error_code code) -> std::stri
 }
 
 sse_writer::sse_writer(cnetmod::http::sse_stream& stream) noexcept
-    : stream_{&stream} {}
+    : stream_{&stream}
+{}
 
 auto sse_writer::started() const noexcept -> bool
 {

@@ -11,19 +11,21 @@ import cnetboot.framework.web.wire;
 
 export namespace cnetboot::bootstrap {
 
-template<class Module>
+template <class Module>
 class module_test_context
 {
     std::unique_ptr<cnetmod::application::component_container> container_;
     cnetmod::http::router routes_;
     std::shared_ptr<cnetboot::framework::web::openapi_builder> schema_;
+
 public:
     explicit module_test_context(cnetmod::application::component_collection overrides = {})
         : schema_{std::make_shared<cnetboot::framework::web::openapi_builder>()}
     {
         Module::install(overrides);
         auto built = cnetmod::application::component_container::build(std::move(overrides));
-        if (!built) throw std::runtime_error(built.error().describe());
+        if (!built)
+            throw std::runtime_error(built.error().describe());
         container_ = std::move(*built);
         module_builder builder{routes_, schema_, *container_};
         Module::bind(builder);

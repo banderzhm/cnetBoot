@@ -26,8 +26,7 @@ struct multipart_init_request
 
     void validate(cnetboot::framework::web::validator& v) const
     {
-        v.required("key", key.value_or(""))
-            .length("key", key.value_or(""), 1, 512);
+        v.required("key", key.value_or("")).length("key", key.value_or(""), 1, 512);
     }
 };
 

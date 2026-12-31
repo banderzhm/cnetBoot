@@ -24,9 +24,7 @@ public:
     [[nodiscard]] auto get(std::int64_t user_id)
         -> cnetmod::task<std::expected<std::optional<user_dto>, cnetboot::framework::error::error_code>>;
 
-    [[nodiscard]] auto page(
-        cnetboot::framework::pagination::page_request page,
-        std::string_view user_name)
+    [[nodiscard]] auto page(cnetboot::framework::pagination::page_request page, std::string_view user_name)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<user_dto>,
             cnetboot::framework::error::error_code>>;

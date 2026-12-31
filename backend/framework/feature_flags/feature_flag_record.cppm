@@ -21,7 +21,9 @@ struct feature_flag_record
 
 } // namespace cnetboot::framework::feature_flags
 
-CNETMOD_MODEL(cnetboot::framework::feature_flags::feature_flag_record, "sys_feature_flag",
+CNETMOD_MODEL(
+    cnetboot::framework::feature_flags::feature_flag_record,
+    "sys_feature_flag",
     CNETMOD_FIELD(flag_key, "flag_key", varchar, PK),
     CNETMOD_FIELD(enabled, "enabled", tinyint),
     CNETMOD_FIELD(rollout_percentage, "rollout_percentage", int_),

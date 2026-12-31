@@ -86,9 +86,8 @@ auto tenant_module::configure_components(app::registration_context& context)
             owned_repository<tenant_mod::saas_workspace_invite_record>(r));
     });
 
-    di.singleton<saas::tenant_capsule_store>([](app::component_resolver&) {
-        return std::make_shared<saas::tenant_capsule_store>();
-    });
+    di.singleton<saas::tenant_capsule_store>(
+        [](app::component_resolver&) { return std::make_shared<saas::tenant_capsule_store>(); });
 
     di.singleton<saas::mysql_tenant_capsule_sync>([](app::component_resolver& r) {
         return std::make_shared<saas::mysql_tenant_capsule_sync>(
@@ -118,39 +117,38 @@ auto tenant_module::configure_components(app::registration_context& context)
             .name = "outbox-durable-sink",
             .topic_pattern = "*",
             .handler = [store](const saas::tenant_event& ev) -> cnetmod::task<bool> {
-                if (ev.outbox_committed) co_return true;
-                const auto saved = co_await store->append(outbox::outbox_event{
-                    .tenant_id = ev.tenant_id,
-                    .aggregate_type = ev.aggregate_type,
-                    .aggregate_id = ev.aggregate_id,
-                    .event_type = ev.event_type,
-                    .payload_json = ev.payload_json,
-                    .next_attempt_at_ms = ev.occurred_at_ms,
-                });
+                if (ev.outbox_committed)
+                    co_return true;
+                const auto saved = co_await store->append(
+                    outbox::outbox_event{
+                        .tenant_id = ev.tenant_id,
+                        .aggregate_type = ev.aggregate_type,
+                        .aggregate_id = ev.aggregate_id,
+                        .event_type = ev.event_type,
+                        .payload_json = ev.payload_json,
+                        .next_attempt_at_ms = ev.occurred_at_ms,
+                    });
                 co_return saved.has_value();
             },
         });
         return spine;
     });
 
-    di.singleton<saas::hierarchy_directory>([](app::component_resolver&) {
-        return std::make_shared<saas::hierarchy_directory>();
-    });
+    di.singleton<saas::hierarchy_directory>(
+        [](app::component_resolver&) { return std::make_shared<saas::hierarchy_directory>(); });
 
     di.singleton<tenant_mod::webhook_resource_store>([](app::component_resolver& r) {
-        return std::make_shared<tenant_mod::webhook_resource_store>(
-            r.shared<tenant_mod::tenant_mapper>());
+        return std::make_shared<tenant_mod::webhook_resource_store>(r.shared<tenant_mod::tenant_mapper>());
     });
 
     const auto jwt_secret = context.configuration.security.jwt.secret;
     di.singleton<cnetboot::security::secret_vault>([jwt_secret](app::component_resolver&) {
         auto vault = std::make_shared<cnetboot::security::secret_vault>();
         const auto* env_key = std::getenv("CNETBOOT_VAULT_KEY");
-        const std::string_view material =
-            (env_key != nullptr && *env_key != '\0')
-                ? std::string_view{env_key}
-                : (!jwt_secret.empty() ? std::string_view{jwt_secret}
-                                       : std::string_view{"cnetboot-dev-vault-key"});
+        const std::string_view material = (env_key != nullptr && *env_key != '\0')
+            ? std::string_view{env_key}
+            : (!jwt_secret.empty() ? std::string_view{jwt_secret}
+                                   : std::string_view{"cnetboot-dev-vault-key"});
         (void)vault->add_passphrase_key("v1", material, true);
         return vault;
     });
@@ -163,12 +161,10 @@ auto tenant_module::configure_components(app::registration_context& context)
     return {};
 }
 
-auto tenant_module::prepare(app::composition_context& context)
-    -> std::expected<void, std::string>
+auto tenant_module::prepare(app::composition_context& context) -> std::expected<void, std::string>
 {
     auto& di = context.components;
-    const auto tenant_opts =
-        di.get<app::options_monitor<tenant_ctx::tenant_options>>("tenant").current();
+    const auto tenant_opts = di.get<app::options_monitor<tenant_ctx::tenant_options>>("tenant").current();
 
     auto capsules = di.shared<saas::tenant_capsule_store>();
     capsules->put({
@@ -207,7 +203,8 @@ auto tenant_module::prepare(app::composition_context& context)
     vault_ = vault;
     mq_ = di.shared<cnetboot::framework::mq::message_queue>();
     mq_options_ = *di.get<app::options_monitor<cnetboot::framework::config::mq_options>>(
-        cnetboot::framework::config::mq_section_name).current();
+                         cnetboot::framework::config::mq_section_name)
+                       .current();
 
     if (auto jobs = configure_jobs(context); !jobs)
         return std::unexpected{jobs.error()};

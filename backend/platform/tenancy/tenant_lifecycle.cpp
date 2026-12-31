@@ -49,10 +49,10 @@ auto tenant_lifecycle_coordinator::stream_export(const tenant_scope& scope) cons
     }
 }
 
-auto tenant_lifecycle_coordinator::export_to_storage(const tenant_scope& scope,
+auto tenant_lifecycle_coordinator::export_to_storage(
+    const tenant_scope& scope,
     cnetboot::framework::storage::object_storage& storage,
-    std::string_view object_key) const
-    -> cnetmod::task<std::expected<export_summary, error_code>>
+    std::string_view object_key) const -> cnetmod::task<std::expected<export_summary, error_code>>
 {
     std::string ndjson;
     std::size_t count = 0;
@@ -60,12 +60,13 @@ auto tenant_lifecycle_coordinator::export_to_storage(const tenant_scope& scope,
     auto records = stream_export(scope);
     while (auto rec = co_await records.next())
     {
-        auto line = cnetmod::json::write_document(cnetmod::json::object({
-            {"module", rec->module_name},
-            {"entity", rec->entity_type},
-            {"id", rec->record_id},
-            {"payload", rec->json_payload},
-        }));
+        auto line = cnetmod::json::write_document(
+            cnetmod::json::object({
+                {"module", rec->module_name},
+                {"entity", rec->entity_type},
+                {"id", rec->record_id},
+                {"payload", rec->json_payload},
+            }));
         if (!line)
             co_return std::unexpected{error_code::system_internal_error};
         ndjson += *line;

@@ -13,8 +13,7 @@ struct create_api_key_request
 
     void validate(cnetboot::framework::web::validator& v) const
     {
-        v.required("name", name.value_or(""))
-            .length("name", name.value_or(""), 1, 128);
+        v.required("name", name.value_or("")).length("name", name.value_or(""), 1, 128);
     }
 };
 

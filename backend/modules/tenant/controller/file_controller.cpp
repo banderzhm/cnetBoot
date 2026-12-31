@@ -21,7 +21,8 @@ void bind_file(web::service_api<file_service> operations)
     auto& api = operations.router();
     const web::file_transfer transfer{operations.instance(), api.capsules()};
 
-    api.stream_put<dto::file_upload_response>({
+    api.stream_put<dto::file_upload_response>(
+        {
             .path = "/api/v1/files",
             .summary = "Upload a tenant-scoped file to local or S3 object storage (?key=<path>)",
             .operation_id = "uploadTenantFile",
@@ -34,28 +35,29 @@ void bind_file(web::service_api<file_service> operations)
         },
         transfer.upload<dto::file_upload_response>());
 
-    api.raw_get({
+    api.raw_get(
+        {
             .path = "/api/v1/files",
             .summary = "Stream or Range-download a tenant-scoped file (?key=<path>, supports HTTP Range)",
             .operation_id = "downloadTenantFile",
             .tag = "files",
             .permission = "saas:file:read",
-            .parameters = {{.name = "key", .required = true},
-                           {.name = "Range", .in = "header"}},
+            .parameters = {{.name = "key", .required = true}, {.name = "Range", .in = "header"}},
             .binary_response = true,
         },
         transfer.download());
 
     operations.del<&file_service::remove>({
-            .path = "/api/v1/files",
-            .summary = "Delete a tenant-scoped file from local or S3 object storage (?key=<path>)",
-            .operation_id = "deleteTenantFile",
-            .tag = "files",
-            .permission = "saas:file:delete",
-            .parameters = {{.name = "key", .required = true}},
-        });
+        .path = "/api/v1/files",
+        .summary = "Delete a tenant-scoped file from local or S3 object storage (?key=<path>)",
+        .operation_id = "deleteTenantFile",
+        .tag = "files",
+        .permission = "saas:file:delete",
+        .parameters = {{.name = "key", .required = true}},
+    });
 
-    api.raw_head({
+    api.raw_head(
+        {
             .path = "/api/v1/files",
             .summary = "Inspect tenant-scoped file metadata and Accept-Ranges capability (?key=<path>)",
             .operation_id = "headTenantFile",
@@ -66,15 +68,16 @@ void bind_file(web::service_api<file_service> operations)
         transfer.download(true));
 
     operations.post<&file_service::begin>({
-            .path = "/api/v1/files/multipart/init",
-            .summary = "Initiate a resumable multipart file upload",
-            .operation_id = "initMultipartFileUpload",
-            .tag = "files",
-            .permission = "saas:file:write",
-            .success_status = 201,
-        });
+        .path = "/api/v1/files/multipart/init",
+        .summary = "Initiate a resumable multipart file upload",
+        .operation_id = "initMultipartFileUpload",
+        .tag = "files",
+        .permission = "saas:file:write",
+        .success_status = 201,
+    });
 
-    api.stream_put<dto::multipart_part_response>({
+    api.stream_put<dto::multipart_part_response>(
+        {
             .path = "/api/v1/files/multipart/:uploadId/parts/:partNumber",
             .summary = "Upload or overwrite one numbered part of a multipart upload",
             .operation_id = "uploadMultipartFilePart",
@@ -85,7 +88,8 @@ void bind_file(web::service_api<file_service> operations)
         },
         transfer.part<dto::multipart_part_response>());
 
-    api.raw_post<void, dto::file_upload_response>({
+    api.raw_post<void, dto::file_upload_response>(
+        {
             .path = "/api/v1/files/multipart/:uploadId/complete",
             .summary = "Stream-merge all uploaded parts into the final tenant file",
             .operation_id = "completeMultipartFileUpload",
@@ -96,12 +100,12 @@ void bind_file(web::service_api<file_service> operations)
         transfer.complete<dto::file_upload_response>());
 
     operations.del<&file_service::abort>({
-            .path = "/api/v1/files/multipart/:uploadId",
-            .summary = "Abort a multipart upload and purge temporary part files",
-            .operation_id = "abortMultipartFileUpload",
-            .tag = "files",
-            .permission = "saas:file:write",
-        });
+        .path = "/api/v1/files/multipart/:uploadId",
+        .summary = "Abort a multipart upload and purge temporary part files",
+        .operation_id = "abortMultipartFileUpload",
+        .tag = "files",
+        .permission = "saas:file:write",
+    });
 }
 
 } // namespace cnetboot::tenant

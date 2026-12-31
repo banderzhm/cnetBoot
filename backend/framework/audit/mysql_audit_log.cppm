@@ -10,19 +10,21 @@ import cnetboot.framework.error;
 
 export namespace cnetboot::framework {
 
-class mysql_audit_log_service final : public audit_log_service {
+class mysql_audit_log_service final : public audit_log_service
+{
 public:
-  explicit mysql_audit_log_service(
-      cnetmod::application::managed_repository<audit_log_record>
-          audit) noexcept;
+    explicit mysql_audit_log_service(
+        cnetmod::application::managed_repository<audit_log_record> audit) noexcept;
 
-  [[nodiscard]] auto record(const audit_actor &actor, std::string_view action,
-                            std::string_view resource, int status_code,
-                            std::string detail)
-      -> cnetmod::task<std::expected<void, error::error_code>> override;
+    [[nodiscard]] auto record(
+        const audit_actor& actor,
+        std::string_view action,
+        std::string_view resource,
+        int status_code,
+        std::string detail) -> cnetmod::task<std::expected<void, error::error_code>> override;
 
 private:
-  cnetmod::application::managed_repository<audit_log_record> audit_;
+    cnetmod::application::managed_repository<audit_log_record> audit_;
 };
 
 } // namespace cnetboot::framework

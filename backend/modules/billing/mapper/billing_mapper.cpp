@@ -27,8 +27,7 @@ billing_mapper::billing_mapper(
       refunds_{std::move(refunds)},
       journals_{std::move(journals)},
       payment_facts_{std::move(payment_facts)}
-{
-}
+{}
 
 auto billing_mapper::save_invoice(const invoice_record& inv)
     -> cnetmod::task<std::expected<void, std::string>>

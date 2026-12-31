@@ -17,15 +17,19 @@ class user_mapper
 {
 public:
     virtual ~user_mapper() = default;
-    [[nodiscard]] virtual auto find_page(std::size_t page_number, std::size_t page_size,
-        std::string_view user_name)
-        -> cnetmod::task<std::expected<user_query_page, std::string>> = 0;
+    [[nodiscard]] virtual auto find_page(
+        std::size_t page_number,
+        std::size_t page_size,
+        std::string_view user_name) -> cnetmod::task<std::expected<user_query_page, std::string>> = 0;
 
     [[nodiscard]] virtual auto find(std::int64_t id)
         -> cnetmod::task<std::expected<std::optional<sys_user>, std::string>> = 0;
-    [[nodiscard]] virtual auto create(sys_user& user) -> cnetmod::task<std::expected<void, std::string>> = 0;
-    [[nodiscard]] virtual auto update(sys_user& user) -> cnetmod::task<std::expected<void, std::string>> = 0;
-    [[nodiscard]] virtual auto remove(std::int64_t id) -> cnetmod::task<std::expected<void, std::string>> = 0;
+    [[nodiscard]] virtual auto create(sys_user& user)
+        -> cnetmod::task<std::expected<void, std::string>> = 0;
+    [[nodiscard]] virtual auto update(sys_user& user)
+        -> cnetmod::task<std::expected<void, std::string>> = 0;
+    [[nodiscard]] virtual auto remove(std::int64_t id)
+        -> cnetmod::task<std::expected<void, std::string>> = 0;
 };
 
 } // namespace cnetboot::system

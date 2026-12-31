@@ -25,17 +25,17 @@ void bind_oidc(web::service_api<oidc_auth_service> api)
 {
     api.get<&authorize>(
         {.path = "/api/v1/auth/oidc/:provider/authorize",
-         .summary = "Generate enterprise OIDC/SSO authorization redirect URL",
-         .operation_id = "oidcAuthorize",
-         .tag = "auth",
-         .is_anonymous = true});
+            .summary = "Generate enterprise OIDC/SSO authorization redirect URL",
+            .operation_id = "oidcAuthorize",
+            .tag = "auth",
+            .is_anonymous = true});
 
     api.post<&oidc_auth_service::callback>(
         {.path = "/api/v1/auth/oidc/:provider/callback",
-         .summary = "Complete enterprise OIDC/SSO login and resolve user workspaces",
-         .operation_id = "oidcCallback",
-         .tag = "auth",
-         .is_anonymous = true});
+            .summary = "Complete enterprise OIDC/SSO login and resolve user workspaces",
+            .operation_id = "oidcCallback",
+            .tag = "auth",
+            .is_anonymous = true});
 }
 
 } // namespace cnetboot::tenant

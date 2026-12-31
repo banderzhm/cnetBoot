@@ -18,7 +18,8 @@ struct outcome
     std::string body;
 };
 
-auto invoke(const cnetmod::http::middleware_fn& middleware,
+auto invoke(
+    const cnetmod::http::middleware_fn& middleware,
     std::optional<cnetmod::http::endpoint_metadata> metadata) -> outcome
 {
     auto io = cnetmod::make_io_context();
@@ -34,15 +35,13 @@ auto invoke(const cnetmod::http::middleware_fn& middleware,
         matched->metadata = std::move(*metadata);
         params.matched = &*matched;
     }
-    cnetmod::http::request_context request{*io, peer, "POST", "/limited", headers, {},
-        response, std::move(params)};
+    cnetmod::http::request_context
+        request{*io, peer, "POST", "/limited", headers, {}, response, std::move(params)};
     outcome result;
-    cnetmod::sync_wait(middleware(request,
-        [&result]() -> cnetmod::task<void>
-        {
-            result.reached = true;
-            co_return;
-        }));
+    cnetmod::sync_wait(middleware(request, [&result]() -> cnetmod::task<void> {
+        result.reached = true;
+        co_return;
+    }));
     result.status = response.status_code();
     result.body = std::string{response.body()};
     return result;
@@ -53,8 +52,7 @@ auto invoke(const cnetmod::http::middleware_fn& middleware,
 auto main() -> int
 {
     int failures = 0;
-    const auto check = [&failures](bool condition, std::string_view what)
-    {
+    const auto check = [&failures](bool condition, std::string_view what) {
         if (!condition)
         {
             ++failures;
@@ -67,26 +65,24 @@ auto main() -> int
     check(web::validate_edge_options(options).has_value(), "valid options pass");
     auto middleware = web::rate_limit_middleware(options);
 
-    const auto ai = web::with_rate_limit(web::optional_identity(),
-        web::rate_limit_policy::ai);
+    const auto ai = web::with_rate_limit(web::optional_identity(), web::rate_limit_policy::ai);
     const auto first = invoke(middleware, ai);
     const auto second = invoke(middleware, ai);
     check(first.reached, "the first request within burst reaches the handler");
-    check(!second.reached && second.status == 429 &&
-            second.body.contains("REQUEST.RATE_LIMITED"),
+    check(
+        !second.reached && second.status == 429 && second.body.contains("REQUEST.RATE_LIMITED"),
         "the request over budget answers REQUEST.RATE_LIMITED");
-
 
     const auto spoofed = invoke(middleware, ai);
     check(!spoofed.reached, "a spoofed forwarding header does not reset the budget");
 
-    const auto login = invoke(middleware,
+    const auto login = invoke(
+        middleware,
         web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login));
     check(login.reached, "policies keep independent budgets");
 
     for (int index = 0; index < 50; ++index)
-        check(invoke(middleware, web::anonymous()).reached,
-            "routes without a policy are never limited");
+        check(invoke(middleware, web::anonymous()).reached, "routes without a policy are never limited");
     check(invoke(middleware, std::nullopt).reached, "unmatched requests are not limited");
 
     web::edge_options broken;

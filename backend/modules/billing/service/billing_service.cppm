@@ -16,14 +16,16 @@ export namespace cnetboot::billing {
 class billing_service
 {
     using error = framework::error::error_code;
-    template<class T> using result = cnetmod::task<std::expected<T, error>>;
+    template <class T>
+    using result = cnetmod::task<std::expected<T, error>>;
     std::shared_ptr<billing_engine> engine_;
 
 public:
     explicit billing_service(std::shared_ptr<billing_engine> engine);
 
-    [[nodiscard]] auto checkout(const framework::saas::tenant_scope& scope, const dto::checkout_request& body)
-        -> result<dto::checkout_response>;
+    [[nodiscard]] auto checkout(
+        const framework::saas::tenant_scope& scope,
+        const dto::checkout_request& body) -> result<dto::checkout_response>;
 
     [[nodiscard]] auto refund(const framework::saas::tenant_scope& scope, const dto::refund_request& body)
         -> result<dto::refund_response>;

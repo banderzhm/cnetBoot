@@ -18,7 +18,10 @@ namespace web = cnetboot::framework::web;
 class dummy_base_module final : public boot::cnetboot_module
 {
 public:
-    [[nodiscard]] auto name() const -> std::string_view override { return "dummy_base"; }
+    [[nodiscard]] auto name() const -> std::string_view override
+    {
+        return "dummy_base";
+    }
 };
 
 class dummy_feature_module final : public boot::cnetboot_module
@@ -26,12 +29,17 @@ class dummy_feature_module final : public boot::cnetboot_module
 public:
     using dependencies = boot::type_list<dummy_base_module>;
 
-    [[nodiscard]] auto name() const -> std::string_view override { return "dummy_feature"; }
+    [[nodiscard]] auto name() const -> std::string_view override
+    {
+        return "dummy_feature";
+    }
 };
 
-static_assert(boot::all_module_dependencies_satisfied_v<dummy_base_module, dummy_feature_module>,
+static_assert(
+    boot::all_module_dependencies_satisfied_v<dummy_base_module, dummy_feature_module>,
     "satisfied compile-time dependency list must pass");
-static_assert(!boot::all_module_dependencies_satisfied_v<dummy_feature_module>,
+static_assert(
+    !boot::all_module_dependencies_satisfied_v<dummy_feature_module>,
     "missing compile-time dependency must be rejected");
 
 } // namespace
@@ -62,13 +70,14 @@ auto main() -> int
     auto& store = *store_ptr;
     for (int i = 0; i < 64; ++i)
     {
-        store.put(saas::tenant_capsule{
-            .tenant_id = std::format("tenant-{}", i),
-            .plan = "pro",
-            .allow_thinking = true,
-            .allow_fast_mode = true,
-            .max_concurrent_streams = 16,
-        });
+        store.put(
+            saas::tenant_capsule{
+                .tenant_id = std::format("tenant-{}", i),
+                .plan = "pro",
+                .allow_thinking = true,
+                .allow_fast_mode = true,
+                .max_concurrent_streams = 16,
+            });
     }
 
     constexpr int threads = 4;
@@ -81,8 +90,7 @@ auto main() -> int
         workers.reserve(threads);
         for (int t = 0; t < threads; ++t)
         {
-            workers.emplace_back([&, t]()
-            {
+            workers.emplace_back([&, t]() {
                 std::uint64_t local = 0;
                 const auto key = std::format("tenant-{}", t % 8);
                 for (int i = 0; i < iters_per_thread; ++i)
@@ -95,14 +103,15 @@ auto main() -> int
         }
     }
     const auto t1 = std::chrono::steady_clock::now();
-    const auto tenant_ns =
-        std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+    const auto tenant_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
     const double tenant_total_ops = static_cast<double>(threads) * iters_per_thread;
     const double tenant_ns_per_op = static_cast<double>(tenant_ns) / tenant_total_ops;
-    const double tenant_mops = (tenant_total_ops * 1e3) / static_cast<double>(std::max<std::int64_t>(1, tenant_ns));
+    const double tenant_mops = (tenant_total_ops * 1e3) /
+        static_cast<double>(std::max<std::int64_t>(1, tenant_ns));
 
     // Verify immediate visibility of COW update & invalidation on the same thread.
-    store.put(saas::tenant_capsule{.tenant_id = "tenant-0", .plan = "enterprise", .max_concurrent_streams = 99});
+    store.put(
+        saas::tenant_capsule{.tenant_id = "tenant-0", .plan = "enterprise", .max_concurrent_streams = 99});
     if (const auto updated = store.find("tenant-0"); !updated || updated->plan != "enterprise")
     {
         logger::error{"FAILED: COW tenant_capsule_store update not immediately visible"};
@@ -120,23 +129,26 @@ auto main() -> int
     bulk_3k.reserve(3000);
     for (int i = 0; i < 3000; ++i)
     {
-        bulk_3k.push_back(saas::tenant_capsule{
-            .tenant_id = std::format("bulk-tenant-{}", i),
+        bulk_3k.push_back(
+            saas::tenant_capsule{
+                .tenant_id = std::format("bulk-tenant-{}", i),
+                .plan = "pro",
+                .max_concurrent_streams = 8,
+            });
+    }
+    bulk_3k.push_back(
+        saas::tenant_capsule{
+            .tenant_id = "default",
             .plan = "pro",
             .max_concurrent_streams = 8,
         });
-    }
-    bulk_3k.push_back(saas::tenant_capsule{
-        .tenant_id = "default",
-        .plan = "pro",
-        .max_concurrent_streams = 8,
-    });
     const auto base_ver = store.snapshot_version();
     const auto r0 = std::chrono::steady_clock::now();
     store.replace_all(std::move(bulk_3k), base_ver);
     const auto r1 = std::chrono::steady_clock::now();
     const double replace_3k_ms =
-        static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(r1 - r0).count()) / 1000.0;
+        static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(r1 - r0).count()) /
+        1000.0;
     if (store.find("bulk-tenant-2999") == nullptr || store.find("tenant-1") != nullptr)
     {
         logger::error{"FAILED: replace_all did not atomically swap active tenant snapshot"};
@@ -165,22 +177,21 @@ auto main() -> int
     const auto s1 = std::chrono::steady_clock::now();
     const auto sse_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(s1 - s0).count();
     const double sse_ns_per_op = static_cast<double>(sse_ns) / static_cast<double>(sse_iters);
-    const double sse_mops = (static_cast<double>(sse_iters) * 1e3) / static_cast<double>(std::max<std::int64_t>(1, sse_ns));
+    const double sse_mops = (static_cast<double>(sse_iters) * 1e3) /
+        static_cast<double>(std::max<std::int64_t>(1, sse_ns));
 
     // 4. Same-process HTTP dispatch benchmark: raw cnetmod::http::router vs cnetBoot api_router + DTO + tenant lookup.
     cnetmod::http::router raw_router;
-    raw_router.get("/ping/:id",
-        [](cnetmod::http::request_context& ctx) -> cnetmod::task<void>
-        {
-            const auto id = ctx.param("id");
-            ctx.json(cnetmod::http::status::ok,
-                std::format(R"({{"id":"{}","plan":"pro","ok":true}})", id));
-            co_return;
-        });
+    raw_router.get("/ping/:id", [](cnetmod::http::request_context& ctx) -> cnetmod::task<void> {
+        const auto id = ctx.param("id");
+        ctx.json(cnetmod::http::status::ok, std::format(R"({{"id":"{}","plan":"pro","ok":true}})", id));
+        co_return;
+    });
 
     cnetmod::http::router boot_router;
     web::api_router api{boot_router, nullptr, store_ptr};
-    api.get({
+    api.get(
+        {
             .path = "/ping/:id",
             .summary = "Typed ping benchmark",
             .operation_id = "benchPing",
@@ -188,8 +199,7 @@ auto main() -> int
             .is_anonymous = true,
         },
         [](const saas::tenant_scope& scope, const cnetmod::http::request_context& ctx)
-            -> cnetmod::task<web::typed_api_result<cnetboot_overhead_bench_test::ping_dto>>
-        {
+            -> cnetmod::task<web::typed_api_result<cnetboot_overhead_bench_test::ping_dto>> {
             co_return cnetboot_overhead_bench_test::ping_dto{
                 .id = std::string{ctx.param("id")},
                 .plan = scope.capsule().plan,
@@ -202,8 +212,7 @@ auto main() -> int
     boot_client.with_default_header("X-Tenant-Id", "bulk-tenant-42");
 
     constexpr int http_iters = 20'000;
-    auto run_http_bench = [&](web::test_client& client)
-    {
+    auto run_http_bench = [&](web::test_client& client) {
         std::vector<double> lat_us;
         lat_us.reserve(http_iters);
         // Warmup
@@ -219,13 +228,21 @@ auto main() -> int
             if (resp.status != 200)
                 throw std::runtime_error("unexpected HTTP status in bench");
             lat_us.push_back(
-                static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(r_end - r_start).count()) / 1000.0);
+                static_cast<double>(
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(r_end - r_start).count()) /
+                1000.0);
         }
         const auto h1 = std::chrono::steady_clock::now();
-        const double total_s =
-            static_cast<double>(std::chrono::duration_cast<std::chrono::nanoseconds>(h1 - h0).count()) / 1e9;
+        const double total_s = static_cast<double>(
+                                   std::chrono::duration_cast<std::chrono::nanoseconds>(h1 - h0).count()) /
+            1e9;
         std::ranges::sort(lat_us);
-        struct summary { double qps; double p50_us; double p99_us; };
+        struct summary
+        {
+            double qps;
+            double p50_us;
+            double p99_us;
+        };
         return summary{
             .qps = static_cast<double>(http_iters) / std::max(1e-9, total_s),
             .p50_us = lat_us[lat_us.size() / 2],
@@ -239,18 +256,28 @@ auto main() -> int
 
     std::println(
         "[cnetboot-bench] tenant_capsule_store (4T COW read): {:.1f} ns/op ({:.2f} M ops/s, sink={})",
-        tenant_ns_per_op, tenant_mops, sink.load());
+        tenant_ns_per_op,
+        tenant_mops,
+        sink.load());
     std::println(
         "[cnetboot-bench] tenant_capsule_store::replace_all fast-path (3,000 tenants): {:.3f} ms",
         replace_3k_ms);
     std::println(
         "[cnetboot-bench] format_sse_delta_into (reusable buf): {:.1f} ns/op ({:.2f} M chunks/s, bytes={})",
-        sse_ns_per_op, sse_mops, total_bytes);
+        sse_ns_per_op,
+        sse_mops,
+        total_bytes);
     std::println(
         "[cnetboot-bench] raw cnetmod::http::router    : {:.0f} req/s | P50={:.2f} us | P99={:.2f} us",
-        raw_stats.qps, raw_stats.p50_us, raw_stats.p99_us);
+        raw_stats.qps,
+        raw_stats.p50_us,
+        raw_stats.p99_us);
     std::println(
-        "[cnetboot-bench] cnetBoot api_router+DTO+COW  : {:.0f} req/s | P50={:.2f} us | P99={:.2f} us ({:.1f}% of raw)",
-        boot_stats.qps, boot_stats.p50_us, boot_stats.p99_us, retention_pct);
+        "[cnetboot-bench] cnetBoot api_router+DTO+COW  : {:.0f} req/s | P50={:.2f} us | P99={:.2f} us "
+        "({:.1f}% of raw)",
+        boot_stats.qps,
+        boot_stats.p50_us,
+        boot_stats.p99_us,
+        retention_pct);
     return 0;
 }

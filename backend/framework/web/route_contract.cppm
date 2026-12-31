@@ -16,11 +16,11 @@ export namespace cnetboot::framework::web {
 
 struct api_route_spec
 {
-    std::string path;         ///< Express/cnetmod style, e.g. "/api/v1/billing/invoices/:id"
+    std::string path; ///< Express/cnetmod style, e.g. "/api/v1/billing/invoices/:id"
     std::string summary;
     std::string operation_id;
     std::string tag;
-    std::string permission;   ///< Non-empty attaches RBAC required_permissions + OpenAPI x-permission.
+    std::string permission; ///< Non-empty attaches RBAC required_permissions + OpenAPI x-permission.
     std::size_t max_body_bytes{4 * 1024 * 1024};
     bool is_anonymous{false}; ///< True attaches allow_anonymous + OpenAPI requires_auth=false.
     int success_status{200};
@@ -70,8 +70,7 @@ namespace detail {
     return out;
 }
 
-[[nodiscard]] inline auto build_metadata(const api_route_spec& spec)
-    -> cnetmod::http::endpoint_metadata
+[[nodiscard]] inline auto build_metadata(const api_route_spec& spec) -> cnetmod::http::endpoint_metadata
 {
     cnetmod::http::endpoint_metadata meta;
     if (spec.metadata)
@@ -80,22 +79,24 @@ namespace detail {
         meta = anonymous();
     else if (!spec.permission.empty())
         meta = cnetmod::http::endpoint_metadata{
-            cnetmod::http::required_permissions{.all_of = {spec.permission}}};
+            cnetmod::http::required_permissions{.all_of = {spec.permission}}
+        };
 
     if (spec.repeat_submit_seconds > 0)
         meta = with_repeat_submit(std::move(meta), spec.repeat_submit_seconds);
     if (spec.idempotency_ttl_seconds > 0 || spec.require_idempotency_key)
     {
-        const auto ttl = spec.idempotency_ttl_seconds > 0
-            ? spec.idempotency_ttl_seconds
-            : 86400;
+        const auto ttl = spec.idempotency_ttl_seconds > 0 ? spec.idempotency_ttl_seconds : 86400;
         meta = with_idempotency(std::move(meta), ttl, spec.require_idempotency_key);
     }
     return meta;
 }
 
 template <typename ReqDto, typename RespDto>
-void record_openapi(const std::shared_ptr<openapi_builder>& openapi, std::string_view method, const api_route_spec& spec,
+void record_openapi(
+    const std::shared_ptr<openapi_builder>& openapi,
+    std::string_view method,
+    const api_route_spec& spec,
     std::string_view rpc_path = {})
 {
     if (!openapi)
@@ -133,8 +134,10 @@ void record_openapi(const std::shared_ptr<openapi_builder>& openapi, std::string
     if constexpr (!std::same_as<RespDto, void> &&
         !std::same_as<std::remove_cvref_t<RespDto>, cnetmod::json::document>)
         op.response_schema = json_schema_for<RespDto>();
-    if (spec.request_schema) op.request_schema = spec.request_schema;
-    if (spec.response_schema) op.response_schema = spec.response_schema;
+    if (spec.request_schema)
+        op.request_schema = spec.request_schema;
+    if (spec.response_schema)
+        op.response_schema = spec.response_schema;
     openapi->add_operation(std::move(op));
 }
 

@@ -63,25 +63,28 @@ struct logout_response
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::email_registration_request,
+CNETMOD_JSON(
+    cnetboot::system::email_registration_request,
     CNETMOD_JSON_FIELD(email),
     CNETMOD_JSON_FIELD(password))
 
-CNETMOD_JSON(cnetboot::system::email_registration_response,
+CNETMOD_JSON(
+    cnetboot::system::email_registration_response,
     CNETMOD_JSON_FIELD(email),
     ::cnetmod::json::field("emailVerified", &_cnetmod_json_type::email_verified))
 
-CNETMOD_JSON(cnetboot::system::refresh_request,
+CNETMOD_JSON(
+    cnetboot::system::refresh_request,
     ::cnetmod::json::field("refreshToken", &_cnetmod_json_type::refresh_token))
 
-CNETMOD_JSON(cnetboot::system::token_response,
+CNETMOD_JSON(
+    cnetboot::system::token_response,
     ::cnetmod::json::field("accessToken", &_cnetmod_json_type::access_token),
     ::cnetmod::json::field("tokenType", &_cnetmod_json_type::token_type),
     ::cnetmod::json::field("refreshToken", &_cnetmod_json_type::refresh_token),
     ::cnetmod::json::field("expiresIn", &_cnetmod_json_type::expires_in))
 
-CNETMOD_JSON(cnetboot::system::logout_response,
-    CNETMOD_JSON_FIELD(revoked))
+CNETMOD_JSON(cnetboot::system::logout_response, CNETMOD_JSON_FIELD(revoked))
 
 export namespace cnetboot::system {
 
@@ -125,12 +128,14 @@ struct authorization_dto
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::role_dto,
+CNETMOD_JSON(
+    cnetboot::system::role_dto,
     CNETMOD_JSON_FIELD(id),
     CNETMOD_JSON_FIELD(name),
     CNETMOD_JSON_FIELD(key))
 
-CNETMOD_JSON(cnetboot::system::menu_dto,
+CNETMOD_JSON(
+    cnetboot::system::menu_dto,
     CNETMOD_JSON_FIELD(id),
     ::cnetmod::json::field("parentId", &_cnetmod_json_type::parent_id),
     CNETMOD_JSON_FIELD(name),
@@ -142,7 +147,8 @@ CNETMOD_JSON(cnetboot::system::menu_dto,
     CNETMOD_JSON_FIELD(order),
     CNETMOD_JSON_FIELD(children))
 
-CNETMOD_JSON(cnetboot::system::authorization_dto,
+CNETMOD_JSON(
+    cnetboot::system::authorization_dto,
     ::cnetmod::json::field("userId", &_cnetmod_json_type::user_id),
     CNETMOD_JSON_FIELD(roles),
     CNETMOD_JSON_FIELD(permissions),

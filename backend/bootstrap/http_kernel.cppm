@@ -44,24 +44,39 @@ public:
     {
         if (!options_.default_tenant_id.empty())
         {
-            capsules_->put(cnetboot::framework::saas::tenant_capsule{
-                .tenant_id = options_.default_tenant_id,
-                .plan = options_.default_plan,
-                .version = 1,
-            });
+            capsules_->put(
+                cnetboot::framework::saas::tenant_capsule{
+                    .tenant_id = options_.default_tenant_id,
+                    .plan = options_.default_plan,
+                    .version = 1,
+                });
         }
     }
 
-    [[nodiscard]] auto raw_router() noexcept -> cnetmod::http::router& { return router_; }
-    [[nodiscard]] auto api() noexcept -> cnetboot::framework::web::api_router& { return api_; }
+    [[nodiscard]] auto raw_router() noexcept -> cnetmod::http::router&
+    {
+        return router_;
+    }
+    [[nodiscard]] auto api() noexcept -> cnetboot::framework::web::api_router&
+    {
+        return api_;
+    }
     [[nodiscard]] auto openapi() const noexcept
-        -> const std::shared_ptr<cnetboot::framework::web::openapi_builder>& { return openapi_; }
+        -> const std::shared_ptr<cnetboot::framework::web::openapi_builder>&
+    {
+        return openapi_;
+    }
     [[nodiscard]] auto capsules() const noexcept
-        -> const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& { return capsules_; }
-    [[nodiscard]] auto drain() noexcept -> cnetboot::framework::saas::drain_tracker& { return drain_; }
+        -> const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>&
+    {
+        return capsules_;
+    }
+    [[nodiscard]] auto drain() noexcept -> cnetboot::framework::saas::drain_tracker&
+    {
+        return drain_;
+    }
 
-    [[nodiscard]] auto make_test_client(
-        std::vector<cnetmod::http::middleware_fn> middleware = {})
+    [[nodiscard]] auto make_test_client(std::vector<cnetmod::http::middleware_fn> middleware = {})
         -> cnetboot::framework::web::test_client
     {
         return cnetboot::framework::web::test_client{router_, std::move(middleware)};

@@ -38,8 +38,7 @@ namespace {
         return std::unexpected{std::format("migration filename missing '__': {}", filename)};
     const auto ver_text = filename.substr(1U, sep - 1U);
     std::int64_t version{};
-    const auto [ptr, ec] = std::from_chars(
-        ver_text.data(), ver_text.data() + ver_text.size(), version);
+    const auto [ptr, ec] = std::from_chars(ver_text.data(), ver_text.data() + ver_text.size(), version);
     if (ec != std::errc{} || ptr != ver_text.data() + ver_text.size() || version <= 0)
         return std::unexpected{std::format("invalid migration version in: {}", filename)};
     const auto desc = filename.substr(sep + 2U, filename.size() - (sep + 2U) - 4U);
@@ -50,8 +49,7 @@ namespace {
 
 } // namespace
 
-auto validate_migration_options(const migration_options& options)
-    -> std::expected<void, std::string>
+auto validate_migration_options(const migration_options& options) -> std::expected<void, std::string>
 {
     if (options.directory.find_first_not_of(" \t\r\n") == std::string::npos)
         return std::unexpected{"migration.directory must not be empty"};
@@ -155,8 +153,7 @@ auto load_migration_scripts(const std::filesystem::path& directory)
     -> std::expected<std::vector<migration_script>, std::string>
 {
     std::error_code ec;
-    if (!std::filesystem::exists(directory, ec) ||
-        !std::filesystem::is_directory(directory, ec))
+    if (!std::filesystem::exists(directory, ec) || !std::filesystem::is_directory(directory, ec))
         return std::unexpected{std::format("migration directory not found: {}", directory.string())};
 
     std::vector<migration_script> scripts;
@@ -176,13 +173,14 @@ auto load_migration_scripts(const std::filesystem::path& directory)
             return std::unexpected{std::format("failed to read migration file: {}", filename)};
         std::string sql{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
         auto checksum = compute_checksum(sql);
-        scripts.push_back(migration_script{
-            .version = parsed->first,
-            .description = std::move(parsed->second),
-            .filename = filename,
-            .sql = std::move(sql),
-            .checksum = std::move(checksum),
-        });
+        scripts.push_back(
+            migration_script{
+                .version = parsed->first,
+                .description = std::move(parsed->second),
+                .filename = filename,
+                .sql = std::move(sql),
+                .checksum = std::move(checksum),
+            });
     }
 
     std::ranges::sort(scripts, {}, &migration_script::version);
@@ -191,19 +189,19 @@ auto load_migration_scripts(const std::filesystem::path& directory)
         if (scripts[i].version == scripts[i - 1U].version)
             return std::unexpected{std::format(
                 "duplicate migration version V{}: '{}' and '{}'",
-                scripts[i].version, scripts[i - 1U].filename, scripts[i].filename)};
+                scripts[i].version,
+                scripts[i - 1U].filename,
+                scripts[i].filename)};
     }
     return scripts;
 }
 
-schema_migrator::schema_migrator(
-    migration_executor& executor, migration_options options) noexcept
-    : executor_{&executor}, options_{std::move(options)}
-{
-}
+schema_migrator::schema_migrator(migration_executor& executor, migration_options options) noexcept
+    : executor_{&executor},
+      options_{std::move(options)}
+{}
 
-auto schema_migrator::migrate()
-    -> cnetmod::task<std::expected<migration_summary, std::string>>
+auto schema_migrator::migrate() -> cnetmod::task<std::expected<migration_summary, std::string>>
 {
     if (!options_.enabled)
         co_return migration_summary{};
@@ -219,13 +217,11 @@ auto schema_migrator::migrate_scripts(std::span<const migration_script> scripts)
     if (!options_.enabled)
         co_return migration_summary{};
 
-    const auto locked = co_await executor_->acquire_lock(
-        options_.lock_name, options_.lock_timeout_seconds);
+    const auto locked = co_await executor_->acquire_lock(options_.lock_name, options_.lock_timeout_seconds);
     if (!locked)
         co_return std::unexpected{locked.error()};
 
-    auto finish = [&]() -> cnetmod::task<void>
-    {
+    auto finish = [&]() -> cnetmod::task<void> {
         co_await executor_->release_lock(options_.lock_name);
     };
 
@@ -260,7 +256,10 @@ auto schema_migrator::migrate_scripts(std::span<const migration_script> scripts)
                 co_await finish();
                 co_return std::unexpected{std::format(
                     "checksum mismatch for applied migration V{} ({}): expected {}, found {}",
-                    script.version, script.filename, it->second.checksum, script.checksum)};
+                    script.version,
+                    script.filename,
+                    it->second.checksum,
+                    script.checksum)};
             }
             ++summary.already_applied;
             continue;
@@ -279,7 +278,9 @@ auto schema_migrator::migrate_scripts(std::span<const migration_script> scripts)
             co_await finish();
             co_return std::unexpected{std::format(
                 "failed to apply migration V{} ({}): {}",
-                script.version, script.filename, applied.error())};
+                script.version,
+                script.filename,
+                applied.error())};
         }
         ++summary.newly_applied;
         summary.current_version = std::max(summary.current_version, script.version);

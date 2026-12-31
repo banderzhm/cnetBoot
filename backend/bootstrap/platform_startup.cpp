@@ -36,14 +36,14 @@ auto platform_module::on_started(app::application_runtime& runtime)
             .profile = profile_,
             .jwt_secret = jwt_secret_,
             .cors_allow_origins = cors_allow_origins_,
-            .durable_saas_store =
-                wiring_state_ && wiring_state_->durable_saas_store.load(std::memory_order_acquire),
-            .durable_billing_store =
-                wiring_state_ && wiring_state_->durable_billing_store.load(std::memory_order_acquire),
-            .durable_gas_bank =
-                wiring_state_ && wiring_state_->durable_gas_bank.load(std::memory_order_acquire),
-            .durable_object_storage =
-                wiring_state_ && wiring_state_->durable_object_storage.load(std::memory_order_acquire),
+            .durable_saas_store = wiring_state_ &&
+                wiring_state_->durable_saas_store.load(std::memory_order_acquire),
+            .durable_billing_store = wiring_state_ &&
+                wiring_state_->durable_billing_store.load(std::memory_order_acquire),
+            .durable_gas_bank = wiring_state_ &&
+                wiring_state_->durable_gas_bank.load(std::memory_order_acquire),
+            .durable_object_storage = wiring_state_ &&
+                wiring_state_->durable_object_storage.load(std::memory_order_acquire),
             .routes = routes_,
         });
         if (!preflight.ok())
@@ -51,8 +51,11 @@ auto platform_module::on_started(app::application_runtime& runtime)
             logger::critical{"cnetboot: preflight check failed:\n{}", preflight.to_text()};
             co_return std::unexpected{std::make_error_code(std::errc::operation_not_permitted)};
         }
-        logger::info{"cnetboot: preflight BIT passed (profile={}, checks={})",
-                     health::to_string(profile_), preflight.items.size()};
+        logger::info{
+            "cnetboot: preflight BIT passed (profile={}, checks={})",
+            health::to_string(profile_),
+            preflight.items.size()
+        };
     }
 
     // 2. Schema migrations
@@ -70,7 +73,8 @@ auto platform_module::on_started(app::application_runtime& runtime)
 #include "model_probes.inc"
             };
             auto conn = co_await mysql_->acquire();
-            if (!conn) co_return std::unexpected(conn.error());
+            if (!conn)
+                co_return std::unexpected(conn.error());
             for (auto sql : probes)
             {
                 const auto checked = co_await (*conn)->execute(sql);
@@ -84,19 +88,20 @@ auto platform_module::on_started(app::application_runtime& runtime)
         }
         if (migration_state_)
         {
-            migration_state_->current_version.store(migrated->current_version,
-                                                    std::memory_order_release);
+            migration_state_->current_version.store(migrated->current_version, std::memory_order_release);
             migration_state_->completed.store(true, std::memory_order_release);
         }
-        logger::info{"cnetboot: schema migrations ready (v{}, applied={}, skipped={})",
-                     migrated->current_version, migrated->newly_applied,
-                     migrated->already_applied};
+        logger::info{
+            "cnetboot: schema migrations ready (v{}, applied={}, skipped={})",
+            migrated->current_version,
+            migrated->newly_applied,
+            migrated->already_applied
+        };
     }
 
     if (kernel_only_)
     {
-        logger::info{"cnetboot: kernel host ready (profile={})",
-                     health::to_string(profile_)};
+        logger::info{"cnetboot: kernel host ready (profile={})", health::to_string(profile_)};
         co_return std::expected<void, std::error_code>{};
     }
 
@@ -122,9 +127,8 @@ auto platform_module::on_started(app::application_runtime& runtime)
         auto& exec = runtime.executor();
         const auto spawned = runtime.spawn_managed(
             "cnetboot-feature-flags-sync",
-            [loader, &exec](cnetmod::cancel_token& token)
-                -> cnetmod::task<std::expected<void, std::error_code>>
-            {
+            [loader, &exec](
+                cnetmod::cancel_token& token) -> cnetmod::task<std::expected<void, std::error_code>> {
                 while (!token.is_cancelled())
                 {
                     if (!co_await exec.sleep(std::chrono::seconds{30}, token))
@@ -133,15 +137,18 @@ auto platform_module::on_started(app::application_runtime& runtime)
                     {
                         logger::warn{
                             "cnetboot: feature flag sync failed (retaining last snapshot): {}",
-                            synced.error()};
+                            synced.error()
+                        };
                     }
                 }
                 co_return std::expected<void, std::error_code>{};
             });
         if (!spawned)
         {
-            logger::error{"cnetboot: failed to start feature-flags-sync task: {}",
-                spawned.error().message()};
+            logger::error{
+                "cnetboot: failed to start feature-flags-sync task: {}",
+                spawned.error().message()
+            };
             co_return std::unexpected{spawned.error()};
         }
     }

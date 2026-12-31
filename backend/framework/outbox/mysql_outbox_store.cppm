@@ -21,8 +21,7 @@ public:
     [[nodiscard]] auto backlog(std::int64_t now_ms)
         -> cnetmod::task<std::expected<outbox_backlog, std::string>> override;
 
-    [[nodiscard]] static auto append_on(
-        cnetmod::mysql::client& conn, const outbox_event& event)
+    [[nodiscard]] static auto append_on(cnetmod::mysql::client& conn, const outbox_event& event)
         -> cnetmod::task<std::expected<std::int64_t, std::string>>;
 
     [[nodiscard]] auto append(outbox_event event)
@@ -41,13 +40,15 @@ public:
         -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_retry(
-        const outbox_event& claim, int retry_count, std::int64_t next_attempt_at_ms,
-        std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> override;
+        const outbox_event& claim,
+        int retry_count,
+        std::int64_t next_attempt_at_ms,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto mark_dead_letter(
-        const outbox_event& claim, int retry_count, std::string_view error_message)
-        -> cnetmod::task<std::expected<void, std::string>> override;
+        const outbox_event& claim,
+        int retry_count,
+        std::string_view error_message) -> cnetmod::task<std::expected<void, std::string>> override;
 
     [[nodiscard]] auto replay_dead_letter(std::int64_t id, std::int64_t now_ms)
         -> cnetmod::task<std::expected<bool, std::string>> override;

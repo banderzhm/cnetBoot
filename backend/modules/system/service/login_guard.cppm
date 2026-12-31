@@ -26,8 +26,7 @@ struct login_protection_options
 class login_guard
 {
 public:
-    login_guard(std::shared_ptr<login_attempt_mapper> store,
-        login_protection_options options);
+    login_guard(std::shared_ptr<login_attempt_mapper> store, login_protection_options options);
 
     [[nodiscard]] auto admit(std::string_view username, std::string_view client)
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
@@ -47,7 +46,8 @@ private:
 
 } // namespace cnetboot::system
 
-CNETMOD_JSON(cnetboot::system::login_protection_options,
+CNETMOD_JSON(
+    cnetboot::system::login_protection_options,
     CNETMOD_JSON_FIELD(max_account_failures),
     CNETMOD_JSON_FIELD(max_client_failures),
     CNETMOD_JSON_FIELD(window_seconds),

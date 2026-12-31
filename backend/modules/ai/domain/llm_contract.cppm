@@ -5,13 +5,11 @@ import cnetboot.framework.error;
 
 export namespace cnetboot::ai {
 
-
 struct llm_message
 {
-    std::string role;    ///< system / user / assistant
+    std::string role; ///< system / user / assistant
     std::string content;
 };
-
 
 struct llm_request
 {
@@ -27,7 +25,6 @@ struct llm_request
     std::string service_tier;
 };
 
-
 struct llm_completion
 {
     std::string content;
@@ -35,7 +32,6 @@ struct llm_completion
     int tokens_in{};
     int tokens_out{};
 };
-
 
 enum class thinking_protocol
 {
@@ -48,23 +44,27 @@ enum class thinking_protocol
     passthrough,
 };
 
-
-[[nodiscard]] constexpr auto to_string(thinking_protocol protocol) noexcept
-    -> std::string_view
+[[nodiscard]] constexpr auto to_string(thinking_protocol protocol) noexcept -> std::string_view
 {
     switch (protocol)
     {
-    case thinking_protocol::none:              return "none";
-    case thinking_protocol::openai_reasoning:  return "openai_reasoning";
-    case thinking_protocol::deepseek_reasoner: return "deepseek_reasoner";
-    case thinking_protocol::deepseek_toggle:   return "deepseek_toggle";
-    case thinking_protocol::gemini_thinking:   return "gemini_thinking";
-    case thinking_protocol::claude_thinking:   return "claude_thinking";
-    case thinking_protocol::passthrough:       return "passthrough";
+        case thinking_protocol::none:
+            return "none";
+        case thinking_protocol::openai_reasoning:
+            return "openai_reasoning";
+        case thinking_protocol::deepseek_reasoner:
+            return "deepseek_reasoner";
+        case thinking_protocol::deepseek_toggle:
+            return "deepseek_toggle";
+        case thinking_protocol::gemini_thinking:
+            return "gemini_thinking";
+        case thinking_protocol::claude_thinking:
+            return "claude_thinking";
+        case thinking_protocol::passthrough:
+            return "passthrough";
     }
     return "none";
 }
-
 
 struct llm_model_capabilities
 {
@@ -83,29 +83,21 @@ struct llm_model_capabilities
     int max_thinking_budget{0};
 };
 
-
 struct reasoning_delta
 {
     std::string text;
 };
-
 
 struct content_delta
 {
     std::string text;
 };
 
-
 struct stream_error
 {
     cnetboot::framework::error::error_code code;
 };
 
-
-using llm_stream_event = std::variant<
-    reasoning_delta,
-    content_delta,
-    llm_completion,
-    stream_error>;
+using llm_stream_event = std::variant<reasoning_delta, content_delta, llm_completion, stream_error>;
 
 } // namespace cnetboot::ai

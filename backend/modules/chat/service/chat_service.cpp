@@ -24,20 +24,32 @@ auto too_long(std::string_view value, std::size_t limit) noexcept -> bool
 
 auto chat_service::create_command(const dto::chat_session_request& v) -> chat_session_create_request
 {
-    return {.category = v.category.value_or(""), .title = v.title.value_or(""),
-        .system_prompt = v.systemPrompt.value_or(""), .model = v.model.value_or(""),
-        .temperature = v.temperature.value_or(default_temperature), .has_temperature = v.temperature.has_value()};
+    return {
+        .category = v.category.value_or(""),
+        .title = v.title.value_or(""),
+        .system_prompt = v.systemPrompt.value_or(""),
+        .model = v.model.value_or(""),
+        .temperature = v.temperature.value_or(default_temperature),
+        .has_temperature = v.temperature.has_value()
+    };
 }
 
 auto chat_service::patch_command(const dto::chat_session_request& v) -> chat_session_patch
 {
-    return {.has_title = v.title.has_value(), .has_system_prompt = v.systemPrompt.has_value(),
-        .has_model = v.model.has_value(), .has_temperature = v.temperature.has_value(),
-        .title = v.title.value_or(""), .system_prompt = v.systemPrompt.value_or(""),
-        .model = v.model.value_or(""), .temperature = v.temperature.value_or(default_temperature)};
+    return {
+        .has_title = v.title.has_value(),
+        .has_system_prompt = v.systemPrompt.has_value(),
+        .has_model = v.model.has_value(),
+        .has_temperature = v.temperature.has_value(),
+        .title = v.title.value_or(""),
+        .system_prompt = v.systemPrompt.value_or(""),
+        .model = v.model.value_or(""),
+        .temperature = v.temperature.value_or(default_temperature)
+    };
 }
 
-auto chat_service::create_session(const chat_session_create_request& request,
+auto chat_service::create_session(
+    const chat_session_create_request& request,
     const cnetboot::framework::audit_actor& actor)
     -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error_code>>
 {
@@ -49,8 +61,7 @@ auto chat_service::create_session(const chat_session_create_request& request,
     const auto category = cnetboot::chat::normalize_category(request.category);
     if (!category)
         co_return std::unexpected{error_code::category_invalid};
-    if (request.has_temperature &&
-        !cnetboot::chat::normalize_temperature(request.temperature))
+    if (request.has_temperature && !cnetboot::chat::normalize_temperature(request.temperature))
         co_return std::unexpected{error_code::request_invalid_argument};
 
     cnetboot::chat::chat_session value;
@@ -59,15 +70,18 @@ auto chat_service::create_session(const chat_session_create_request& request,
     value.title = request.title.empty() ? std::string{default_session_title} : request.title;
     value.system_prompt = request.system_prompt;
     value.model = request.model;
-    value.temperature =
-        request.has_temperature ? request.temperature : cnetboot::chat::default_temperature;
+    value.temperature = request.has_temperature ? request.temperature : cnetboot::chat::default_temperature;
 
     const auto created = co_await mapper_->create_session(value);
     if (!created)
         co_return std::unexpected{created.error()};
     if (audit_ != nullptr)
-        (void)co_await audit_->record(actor, cnetboot::framework::audit_action_create,
-            "chat_session", 200, std::to_string(created->id));
+        (void)co_await audit_->record(
+            actor,
+            cnetboot::framework::audit_action_create,
+            "chat_session",
+            200,
+            std::to_string(created->id));
     co_return *created;
 }
 
@@ -96,7 +110,9 @@ auto chat_service::find_session(std::uint64_t id)
     co_return **found;
 }
 
-auto chat_service::update_session(std::uint64_t id, const chat_session_patch& patch,
+auto chat_service::update_session(
+    std::uint64_t id,
+    const chat_session_patch& patch,
     const cnetboot::framework::audit_actor& actor)
     -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error_code>>
 {
@@ -137,21 +153,28 @@ auto chat_service::update_session(std::uint64_t id, const chat_session_patch& pa
     if (!updated)
         co_return std::unexpected{updated.error()};
     if (audit_ != nullptr)
-        (void)co_await audit_->record(actor, cnetboot::framework::audit_action_update,
-            "chat_session", 200, std::to_string(id));
+        (void)co_await audit_->record(
+            actor,
+            cnetboot::framework::audit_action_update,
+            "chat_session",
+            200,
+            std::to_string(id));
     co_return *updated;
 }
 
-auto chat_service::remove_session(std::uint64_t id,
-    const cnetboot::framework::audit_actor& actor)
+auto chat_service::remove_session(std::uint64_t id, const cnetboot::framework::audit_actor& actor)
     -> cnetmod::task<std::expected<void, error_code>>
 {
     const auto removed = co_await mapper_->remove_session(id);
     if (!removed)
         co_return std::unexpected{removed.error()};
     if (audit_ != nullptr)
-        (void)co_await audit_->record(actor, cnetboot::framework::audit_action_delete,
-            "chat_session", 200, std::to_string(id));
+        (void)co_await audit_->record(
+            actor,
+            cnetboot::framework::audit_action_delete,
+            "chat_session",
+            200,
+            std::to_string(id));
     co_return std::expected<void, error_code>{};
 }
 
@@ -170,28 +193,37 @@ auto chat_service::message_page(std::uint64_t session_id, pagination::page_reque
     -> cnetmod::task<std::expected<dto::chat_page_response<dto::chat_message_response>, error_code>>
 {
     auto messages = co_await list_messages(session_id, page);
-    if (!messages) co_return std::unexpected{messages.error()};
+    if (!messages)
+        co_return std::unexpected{messages.error()};
     co_return dto::project_chat_page(*messages, [](const chat_message& row) { return dto::project(row); });
 }
 
-auto chat_service::submit_message(std::uint64_t session_id, dto::chat_message_request body,
+auto chat_service::submit_message(
+    std::uint64_t session_id,
+    dto::chat_message_request body,
     framework::audit_actor actor) -> cnetmod::task<std::expected<message_delivery, message_failure>>
 {
     auto command = dto::to_command(body);
     if (!command)
-        co_return std::unexpected{message_failure{error_code::request_invalid_argument, std::move(command.error())}};
+        co_return std::unexpected{
+            message_failure{error_code::request_invalid_argument, std::move(command.error())}
+        };
 
     if (!body.stream.value_or(true))
     {
         auto turn = co_await send_message(session_id, *command, actor);
-        if (!turn) co_return std::unexpected{message_failure{turn.error(), {}}};
+        if (!turn)
+            co_return std::unexpected{message_failure{turn.error(), {}}};
         co_return message_delivery{dto::project(*turn)};
     }
 
     // Resolve the session before returning a lazy generator so errors precede the first event.
     auto session = co_await find_session(session_id);
-    if (!session) co_return std::unexpected{message_failure{session.error(), {}}};
-    co_return message_delivery{stream_events(session_id, std::move(*command), std::move(actor), std::move(*session))};
+    if (!session)
+        co_return std::unexpected{message_failure{session.error(), {}}};
+    co_return message_delivery{
+        stream_events(session_id, std::move(*command), std::move(actor), std::move(*session))
+    };
 }
 
 } // namespace cnetboot::chat

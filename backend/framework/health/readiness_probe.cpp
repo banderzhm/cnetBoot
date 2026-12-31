@@ -16,12 +16,24 @@ namespace {
     {
         switch (ch)
         {
-        case '"': out += "\\\""; break;
-        case '\\': out += "\\\\"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
-        default: out.push_back(ch); break;
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                out.push_back(ch);
+                break;
         }
     }
     return out;
@@ -31,8 +43,7 @@ namespace {
 
 auto readiness_report::to_json() const -> std::string
 {
-    std::string out = std::format(
-        "{{\"status\":\"{}\",\"checks\":[", ready ? "UP" : "DOWN");
+    std::string out = std::format("{{\"status\":\"{}\",\"checks\":[", ready ? "UP" : "DOWN");
     for (std::size_t i = 0; i < checks.size(); ++i)
     {
         if (i != 0U)
@@ -50,8 +61,7 @@ auto readiness_report::to_json() const -> std::string
     return out;
 }
 
-void readiness_aggregator::add_check(
-    std::string name, bool required, probe_check_fn check)
+void readiness_aggregator::add_check(std::string name, bool required, probe_check_fn check)
 {
     entry added{std::move(name), required, std::move(check)};
     checks_.update([&](auto& next) { next.push_back(added); });
@@ -84,7 +94,8 @@ auto readiness_aggregator::evaluate() const -> cnetmod::task<readiness_report>
             res.detail = "unknown probe exception";
         }
         res.latency_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started).count();
+            std::chrono::steady_clock::now() - started)
+                             .count();
         if (res.required && !res.healthy)
             report.ready = false;
         report.checks.push_back(std::move(res));
@@ -171,7 +182,8 @@ auto render_runtime_prometheus_metrics(const runtime_metrics_snapshot& snapshot)
         "# HELP cnetboot_draining Whether the server is in graceful drain mode (1=draining, 0=serving).\n"
         "# TYPE cnetboot_draining gauge\n"
         "cnetboot_draining {}\n"
-        "# HELP cnetboot_outbound_http_idle_connections Idle keep-alive connections across outbound HTTP pools.\n"
+        "# HELP cnetboot_outbound_http_idle_connections Idle keep-alive connections across outbound HTTP "
+        "pools.\n"
         "# TYPE cnetboot_outbound_http_idle_connections gauge\n"
         "cnetboot_outbound_http_idle_connections {}\n",
         CNETBOOT_VERSION_STR,
@@ -187,24 +199,20 @@ auto render_runtime_prometheus_metrics(const runtime_metrics_snapshot& snapshot)
 
 auto liveness_handler() -> cnetmod::http::handler_fn
 {
-    return [](cnetmod::http::request_context& request) -> cnetmod::task<void>
-    {
+    return [](cnetmod::http::request_context& request) -> cnetmod::task<void> {
         request.resp()
             .set_status(cnetmod::http::status::ok)
             .set_header("Content-Type", "application/json")
-            .set_body(std::string_view{
-                "{\"status\":\"UP\",\"version\":\"" CNETBOOT_VERSION_STR
-                "\",\"git_sha\":\"" CNETBOOT_GIT_SHA_STR "\"}"});
+            .set_body(
+                std::string_view{"{\"status\":\"UP\",\"version\":\"" CNETBOOT_VERSION_STR
+                                 "\",\"git_sha\":\"" CNETBOOT_GIT_SHA_STR "\"}"});
         co_return;
     };
 }
 
-auto readiness_handler(std::shared_ptr<readiness_aggregator> aggregator)
-    -> cnetmod::http::handler_fn
+auto readiness_handler(std::shared_ptr<readiness_aggregator> aggregator) -> cnetmod::http::handler_fn
 {
-    return [agg = std::move(aggregator)](
-               cnetmod::http::request_context& request) -> cnetmod::task<void>
-    {
+    return [agg = std::move(aggregator)](cnetmod::http::request_context& request) -> cnetmod::task<void> {
         if (!agg)
         {
             request.resp()
@@ -215,9 +223,8 @@ auto readiness_handler(std::shared_ptr<readiness_aggregator> aggregator)
         }
         const auto report = co_await agg->evaluate();
         request.resp()
-            .set_status(report.ready
-                    ? cnetmod::http::status::ok
-                    : cnetmod::http::status::service_unavailable)
+            .set_status(
+                report.ready ? cnetmod::http::status::ok : cnetmod::http::status::service_unavailable)
             .set_header("Content-Type", "application/json")
             .set_body(report.to_json());
     };

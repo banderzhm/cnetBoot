@@ -15,11 +15,11 @@ export namespace cnetboot::system {
 class mysql_menu_mapper final : public menu_mapper
 {
 public:
-    mysql_menu_mapper(cnetmod::application::managed_repository<sys_menu> menus,
+    mysql_menu_mapper(
+        cnetmod::application::managed_repository<sys_menu> menus,
         std::shared_ptr<system_mapper_registry> registry);
 
-    [[nodiscard]] auto find_by_role_ids(
-        std::span<const std::int64_t> role_ids)
+    [[nodiscard]] auto find_by_role_ids(std::span<const std::int64_t> role_ids)
         -> cnetmod::task<std::expected<std::vector<sys_menu>, std::string>> override;
 
 private:

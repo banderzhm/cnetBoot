@@ -14,13 +14,16 @@ constexpr std::string_view completed_prefix{"DONE|"};
 
 [[nodiscard]] auto encode_completed(const cached_idempotent_response& resp) -> std::string
 {
-    return std::format("{}{}|{}|{}",
-        completed_prefix, resp.status_code, resp.content_type.size(), resp.content_type) +
+    return std::format(
+               "{}{}|{}|{}",
+               completed_prefix,
+               resp.status_code,
+               resp.content_type.size(),
+               resp.content_type) +
         resp.body;
 }
 
-[[nodiscard]] auto decode_completed(std::string_view raw)
-    -> std::optional<cached_idempotent_response>
+[[nodiscard]] auto decode_completed(std::string_view raw) -> std::optional<cached_idempotent_response>
 {
     if (!raw.starts_with(completed_prefix))
         return std::nullopt;
@@ -31,7 +34,9 @@ constexpr std::string_view completed_prefix{"DONE|"};
     int status_code{};
     const auto status_sv = raw.substr(0U, sep1);
     const auto [p1, ec1] = std::from_chars(
-        status_sv.data(), status_sv.data() + status_sv.size(), status_code);
+        status_sv.data(),
+        status_sv.data() + status_sv.size(),
+        status_code);
     if (ec1 != std::errc{} || p1 != status_sv.data() + status_sv.size())
         return std::nullopt;
     raw.remove_prefix(sep1 + 1U);
@@ -41,8 +46,7 @@ constexpr std::string_view completed_prefix{"DONE|"};
         return std::nullopt;
     std::size_t ct_len{};
     const auto len_sv = raw.substr(0U, sep2);
-    const auto [p2, ec2] = std::from_chars(
-        len_sv.data(), len_sv.data() + len_sv.size(), ct_len);
+    const auto [p2, ec2] = std::from_chars(len_sv.data(), len_sv.data() + len_sv.size(), ct_len);
     if (ec2 != std::errc{} || p2 != len_sv.data() + len_sv.size())
         return std::nullopt;
     raw.remove_prefix(sep2 + 1U);
@@ -57,19 +61,18 @@ constexpr std::string_view completed_prefix{"DONE|"};
 
 } // namespace
 
-redis_idempotency_store::redis_idempotency_store(
-    cnetmod::redis::redis_template& redis) noexcept
+redis_idempotency_store::redis_idempotency_store(cnetmod::redis::redis_template& redis) noexcept
     : redis_{&redis}
-{
-}
+{}
 
-auto redis_idempotency_store::claim(
-    std::string_view key, std::chrono::seconds in_progress_ttl)
+auto redis_idempotency_store::claim(std::string_view key, std::chrono::seconds in_progress_ttl)
     -> cnetmod::task<std::expected<idempotency_claim_result, std::string>>
 {
     thread_local std::random_device rd;
     const auto owner = std::format("IN_PROGRESS|{:08x}{:08x}{:08x}{:08x}", rd(), rd(), rd(), rd());
-    const auto acquired = co_await redis_->acquire_lease(key, owner,
+    const auto acquired = co_await redis_->acquire_lease(
+        key,
+        owner,
         std::max(in_progress_ttl, std::chrono::seconds{1}));
     if (!acquired)
         co_return std::unexpected{acquired.error().message()};
@@ -92,20 +95,25 @@ auto redis_idempotency_store::claim(
 
 auto redis_idempotency_store::complete(
     std::string_view key,
-    std::string_view owner, const cached_idempotent_response& response,
-    std::chrono::seconds completed_ttl)
-    -> cnetmod::task<std::expected<void, std::string>>
+    std::string_view owner,
+    const cached_idempotent_response& response,
+    std::chrono::seconds completed_ttl) -> cnetmod::task<std::expected<void, std::string>>
 {
     constexpr cnetmod::redis::integer_script<1, 3> script =
         "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end "
         "if ARGV[3]=='0' then redis.call('SET',KEYS[1],ARGV[2]) "
         "else redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end return 1";
     const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 3> args{std::string{owner}, encode_completed(response),
-        std::to_string(completed_ttl.count())};
+    const std::array<std::string, 3> args{
+        std::string{owner},
+        encode_completed(response),
+        std::to_string(completed_ttl.count())
+    };
     auto saved = co_await redis_->run(script, keys, args);
-    if (!saved) co_return std::unexpected{saved.error().message()};
-    if (*saved != 1) co_return std::unexpected{std::string{"idempotency lease lost"}};
+    if (!saved)
+        co_return std::unexpected{saved.error().message()};
+    if (*saved != 1)
+        co_return std::unexpected{std::string{"idempotency lease lost"}};
     co_return {};
 }
 
@@ -116,20 +124,16 @@ auto redis_idempotency_store::renew(std::string_view key, std::string_view owner
     co_return result && *result;
 }
 
-auto redis_idempotency_store::abandon(std::string_view key, std::string_view owner)
-    -> cnetmod::task<void>
+auto redis_idempotency_store::abandon(std::string_view key, std::string_view owner) -> cnetmod::task<void>
 {
     (void)co_await redis_->release_lease(key, owner);
 }
 
-redis_rate_limit_store::redis_rate_limit_store(
-    cnetmod::redis::redis_template& redis) noexcept
+redis_rate_limit_store::redis_rate_limit_store(cnetmod::redis::redis_template& redis) noexcept
     : redis_{&redis}
-{
-}
+{}
 
-auto redis_rate_limit_store::allow(
-    std::string_view key, double rate_per_second, double burst)
+auto redis_rate_limit_store::allow(std::string_view key, double rate_per_second, double burst)
     -> cnetmod::task<std::expected<rate_limit_decision, std::string>>
 {
     static constexpr cnetmod::redis::integer_script<1, 3> token_bucket_script =
@@ -156,7 +160,8 @@ auto redis_rate_limit_store::allow(
         "return -math.max(1,need) end";
 
     const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now().time_since_epoch()).count();
+        std::chrono::system_clock::now().time_since_epoch())
+                            .count();
     const auto rate_str = std::format("{:.6f}", rate_per_second);
     const auto burst_str = std::format("{:.6f}", burst);
     const auto now_str = std::to_string(now_ms);

@@ -4,7 +4,11 @@ import std;
 
 export namespace cnetboot::system {
 
-enum class login_subject { account, client };
+enum class login_subject
+{
+    account,
+    client
+};
 
 struct failure_rule
 {

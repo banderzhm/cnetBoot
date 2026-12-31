@@ -63,18 +63,17 @@ namespace {
     return {};
 }
 
-[[nodiscard]] auto resolve_effective_profile(std::string_view configured)
-    -> health::runtime_profile
+[[nodiscard]] auto resolve_effective_profile(std::string_view configured) -> health::runtime_profile
 {
     if (const auto* env_profile = std::getenv("CNETBOOT_PROFILE");
         env_profile != nullptr && *env_profile != '\0')
     {
         auto parsed = health::parse_runtime_profile(env_profile);
-        if (!parsed) throw std::invalid_argument("Invalid CNETBOOT_PROFILE: " + parsed.error());
+        if (!parsed)
+            throw std::invalid_argument("Invalid CNETBOOT_PROFILE: " + parsed.error());
         return *parsed;
     }
-    return health::parse_runtime_profile(configured)
-        .value_or(health::runtime_profile::dev_memory);
+    return health::parse_runtime_profile(configured).value_or(health::runtime_profile::dev_memory);
 }
 
 [[nodiscard]] auto load_business_statements(std::string directory)
@@ -88,7 +87,10 @@ namespace {
 
 } // namespace
 
-auto platform_module::name() const -> std::string_view { return "platform"; }
+auto platform_module::name() const -> std::string_view
+{
+    return "platform";
+}
 
 void platform_module::configure_options(app::options_registry& options)
 {
@@ -99,14 +101,12 @@ void platform_module::configure_options(app::options_registry& options)
                 return std::unexpected{"diagnostic thresholds must be positive"};
             return {};
         });
-    options.section<platform_options>("platform")
-        .validate(validate_platform_options);
+    options.section<platform_options>("platform").validate(validate_platform_options);
     if (!kernel_only_)
     {
         options.section<web::edge_options>(std::string{web::edge_section_name})
             .validate(web::validate_edge_options);
-        options.section<tenant_ctx::tenant_options>("tenant")
-            .validate(tenant_ctx::validate_tenant_options);
+        options.section<tenant_ctx::tenant_options>("tenant").validate(tenant_ctx::validate_tenant_options);
     }
     options.section<migration::migration_options>("migration")
         .validate(migration::validate_migration_options);
@@ -122,8 +122,11 @@ auto platform_module::register_components(app::registration_context& context)
 
     profile_ = resolve_effective_profile(options->runtime_profile);
     const auto* override_profile = std::getenv("CNETBOOT_PROFILE");
-    logger::info{"Runtime profile {} from {}", health::to_string(profile_),
-        override_profile && *override_profile ? "CNETBOOT_PROFILE" : "platform.runtime_profile"};
+    logger::info{
+        "Runtime profile {} from {}",
+        health::to_string(profile_),
+        override_profile && *override_profile ? "CNETBOOT_PROFILE" : "platform.runtime_profile"
+    };
     cors_allow_origins_ = options->cors_allow_origins;
     auto_sync_permissions_ = options->auto_sync_permissions;
     jwt_secret_ = context.configuration.security.jwt.secret;
@@ -134,19 +137,17 @@ auto platform_module::register_components(app::registration_context& context)
 
     if (starters_)
     {
-        if (auto configured = starters_(context); !configured) return configured;
+        if (auto configured = starters_(context); !configured)
+            return configured;
     }
     starters defaults{di};
     di.instance<reload_stats>(std::make_shared<reload_stats>());
-    di.singleton<durable_wiring_state>([](app::component_resolver&) {
-        return std::make_shared<durable_wiring_state>();
-    });
-    di.singleton<cnetmod::metrics_collector>([](app::component_resolver&) {
-        return std::make_shared<cnetmod::metrics_collector>();
-    });
-    di.singleton<fw::saas::drain_tracker>([](app::component_resolver&) {
-        return std::make_shared<fw::saas::drain_tracker>();
-    });
+    di.singleton<durable_wiring_state>(
+        [](app::component_resolver&) { return std::make_shared<durable_wiring_state>(); });
+    di.singleton<cnetmod::metrics_collector>(
+        [](app::component_resolver&) { return std::make_shared<cnetmod::metrics_collector>(); });
+    di.singleton<fw::saas::drain_tracker>(
+        [](app::component_resolver&) { return std::make_shared<fw::saas::drain_tracker>(); });
     di.singleton<web::openapi_builder>(
         [title = api_title_, version = api_version_](app::component_resolver&) {
             return std::make_shared<web::openapi_builder>(
@@ -156,15 +157,13 @@ auto platform_module::register_components(app::registration_context& context)
     {
         di.singleton<cnetmod::orm::mapper_registry>(
             std::string{business_statements},
-            [dir = options->mapper_directory](app::component_resolver&) {
-                return load_business_statements(dir);
-            });
+            [dir = options->mapper_directory](
+                app::component_resolver&) { return load_business_statements(dir); });
     }
 
     app::add_repository<fw::audit_log_record>(di, primary_source());
     di.singleton<fw::audit_log_service>([](app::component_resolver& r) {
-        return std::make_shared<fw::mysql_audit_log_service>(
-            owned_repository<fw::audit_log_record>(r));
+        return std::make_shared<fw::mysql_audit_log_service>(owned_repository<fw::audit_log_record>(r));
     });
 
     di.singleton<cnetmod::redis::redis_template>(
@@ -184,8 +183,7 @@ auto platform_module::register_components(app::registration_context& context)
             return std::make_shared<concurrency::redis_lock_store>(redis);
         });
     defaults.provide<concurrency::distributed_lock_manager>([](app::component_resolver& r) {
-        return std::make_shared<concurrency::distributed_lock_manager>(
-            r.shared<concurrency::lock_store>());
+        return std::make_shared<concurrency::distributed_lock_manager>(r.shared<concurrency::lock_store>());
     });
 
     defaults.provide<web::distributed_rate_limit_store>(
@@ -206,12 +204,10 @@ auto platform_module::register_components(app::registration_context& context)
         });
     const auto mig_options = context.options.current<migration::migration_options>("migration");
     di.singleton<migration::schema_migrator>([opts = *mig_options](app::component_resolver& r) {
-        return std::make_shared<migration::schema_migrator>(
-            r.get<migration::migration_executor>(), opts);
+        return std::make_shared<migration::schema_migrator>(r.get<migration::migration_executor>(), opts);
     });
-    di.singleton<startup_migration_state>([](app::component_resolver&) {
-        return std::make_shared<startup_migration_state>();
-    });
+    di.singleton<startup_migration_state>(
+        [](app::component_resolver&) { return std::make_shared<startup_migration_state>(); });
 
     defaults.provide<outbox::outbox_store>(
         [](app::component_resolver& r) -> std::shared_ptr<outbox::outbox_store> {
@@ -226,25 +222,23 @@ auto platform_module::register_components(app::registration_context& context)
         return std::make_shared<scheduler::distributed_job_scheduler>(
             r.shared<concurrency::distributed_lock_manager>());
     });
-    defaults.provide<flags::feature_flag_service>([](app::component_resolver&) {
-        return std::make_shared<flags::feature_flag_service>();
-    });
+    defaults.provide<flags::feature_flag_service>(
+        [](app::component_resolver&) { return std::make_shared<flags::feature_flag_service>(); });
     app::add_repository<flags::feature_flag_record>(di, primary_source());
     defaults.provide<flags::mysql_feature_flag_loader>([](app::component_resolver& r) {
         return std::make_shared<flags::mysql_feature_flag_loader>(
-            owned_repository<flags::feature_flag_record>(r), r.get<flags::feature_flag_service>());
+            owned_repository<flags::feature_flag_record>(r),
+            r.get<flags::feature_flag_service>());
     });
-    defaults.provide<health::readiness_aggregator>([](app::component_resolver&) {
-        return std::make_shared<health::readiness_aggregator>();
-    });
+    defaults.provide<health::readiness_aggregator>(
+        [](app::component_resolver&) { return std::make_shared<health::readiness_aggregator>(); });
     defaults.provide<web::outbound_http_client>([](app::component_resolver& r) {
         auto& exec = r.get<app::execution_context>();
         return std::make_shared<web::outbound_http_client>(&exec.control_event_loop());
     });
     defaults.provide<fw::mq::message_queue>([](app::component_resolver& r) {
         const auto opts =
-            r.get<app::options_monitor<fw::config::mq_options>>(
-                fw::config::mq_section_name).current();
+            r.get<app::options_monitor<fw::config::mq_options>>(fw::config::mq_section_name).current();
         auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
         auto& exec = r.get<app::execution_context>();
         auto mq = fw::mq::make_message_queue(*opts, &redis, &exec.control_event_loop());

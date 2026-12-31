@@ -10,7 +10,6 @@ import cnetboot.framework.saas.records;
 
 export namespace cnetboot::framework::saas {
 
-
 class mysql_tenant_capsule_sync
 {
 public:
@@ -20,12 +19,10 @@ public:
 
     /// Upsert a tenant capsule on a caller-owned MySQL connection (e.g. inside an active
     /// unit_of_work transaction). Single source of truth for saas_tenant_capsule SQL.
-    [[nodiscard]] static auto save_on(
-        cnetmod::mysql::client& conn, const tenant_capsule& capsule)
+    [[nodiscard]] static auto save_on(cnetmod::mysql::client& conn, const tenant_capsule& capsule)
         -> cnetmod::task<std::expected<void, std::string>>;
 
-    [[nodiscard]] auto sync_once()
-        -> cnetmod::task<std::expected<std::size_t, std::string>>;
+    [[nodiscard]] auto sync_once() -> cnetmod::task<std::expected<std::size_t, std::string>>;
 
     [[nodiscard]] auto save(const tenant_capsule& capsule)
         -> cnetmod::task<std::expected<void, std::string>>;

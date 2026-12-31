@@ -39,7 +39,12 @@ void register_default_plans(billing_mod::billing_engine& engine)
         .interval_days = 30,
         .price = {.minor = 0, .currency = "CNY"},
         .included_gas = 5'000,
-        .capsule_template = {.plan = "free", .allow_thinking = false, .allow_fast_mode = false, .max_concurrent_streams = 1},
+        .capsule_template = {
+            .plan = "free",
+            .allow_thinking = false,
+            .allow_fast_mode = false,
+            .max_concurrent_streams = 1
+        },
     });
     engine.register_plan({
         .plan_id = "pro",
@@ -47,7 +52,8 @@ void register_default_plans(billing_mod::billing_engine& engine)
         .interval_days = 30,
         .price = {.minor = 9900, .currency = "CNY"},
         .included_gas = 100'000,
-        .capsule_template = {.plan = "pro", .allow_thinking = true, .allow_fast_mode = true, .max_concurrent_streams = 4},
+        .capsule_template =
+            {.plan = "pro", .allow_thinking = true, .allow_fast_mode = true, .max_concurrent_streams = 4},
     });
     engine.register_plan({
         .plan_id = "enterprise",
@@ -55,7 +61,12 @@ void register_default_plans(billing_mod::billing_engine& engine)
         .interval_days = 30,
         .price = {.minor = 49900, .currency = "CNY"},
         .included_gas = 1'000'000,
-        .capsule_template = {.plan = "enterprise", .allow_thinking = true, .allow_fast_mode = true, .max_concurrent_streams = 16},
+        .capsule_template = {
+            .plan = "enterprise",
+            .allow_thinking = true,
+            .allow_fast_mode = true,
+            .max_concurrent_streams = 16
+        },
     });
 }
 
@@ -92,31 +103,30 @@ auto billing_module::configure_components(app::registration_context& context)
         namespace cfg = cnetboot::framework::config;
         auto registry = std::make_shared<billing_mod::payment_rail_registry>();
         const auto opts =
-            r.get<app::options_monitor<cfg::billing_options>>(
-                cfg::billing_section_name).current();
+            r.get<app::options_monitor<cfg::billing_options>>(cfg::billing_section_name).current();
         auto http = r.shared<web::outbound_http_client>();
         billing_mod::gateway_http_transport gateway_transport =
             [http = std::move(http)](const billing_mod::gateway_http_request& req)
-                -> cnetmod::task<std::expected<billing_mod::gateway_http_response, std::string>>
-            {
-                const auto resp = co_await http->send(web::outbound_http_request{
+            -> cnetmod::task<std::expected<billing_mod::gateway_http_response, std::string>> {
+            const auto resp = co_await http->send(
+                web::outbound_http_request{
                     .method = req.method,
                     .url = req.url,
                     .headers = req.headers,
                     .body = req.body,
                     .allow_private_network = false,
                 });
-                if (!resp)
-                    co_return std::unexpected{resp.error()};
-                co_return billing_mod::gateway_http_response{
-                    .status_code = resp->status_code,
-                    .body = resp->body,
-                };
+            if (!resp)
+                co_return std::unexpected{resp.error()};
+            co_return billing_mod::gateway_http_response{
+                .status_code = resp->status_code,
+                .body = resp->body,
             };
+        };
         if (opts->stripe.enabled)
         {
-            registry->register_rail(std::make_shared<billing_mod::stripe_payment_rail>(
-                billing_mod::stripe_rail_config{
+            registry->register_rail(
+                std::make_shared<billing_mod::stripe_payment_rail>(billing_mod::stripe_rail_config{
                     .api_key = opts->stripe.api_key,
                     .webhook_secret = opts->stripe.webhook_secret,
                     .api_base_url = opts->stripe.api_base_url,
@@ -127,8 +137,8 @@ auto billing_module::configure_components(app::registration_context& context)
         }
         if (opts->alipay.enabled)
         {
-            registry->register_rail(std::make_shared<billing_mod::alipay_payment_rail>(
-                billing_mod::alipay_rail_config{
+            registry->register_rail(
+                std::make_shared<billing_mod::alipay_payment_rail>(billing_mod::alipay_rail_config{
                     .app_id = opts->alipay.app_id,
                     .merchant_private_key_pem = opts->alipay.merchant_private_key_pem,
                     .alipay_public_key_pem = opts->alipay.alipay_public_key_pem,
@@ -139,8 +149,8 @@ auto billing_module::configure_components(app::registration_context& context)
         }
         if (opts->wechat_pay.enabled)
         {
-            registry->register_rail(std::make_shared<billing_mod::wechat_pay_v3_rail>(
-                billing_mod::wechat_pay_v3_config{
+            registry->register_rail(
+                std::make_shared<billing_mod::wechat_pay_v3_rail>(billing_mod::wechat_pay_v3_config{
                     .mch_id = opts->wechat_pay.mch_id,
                     .app_id = opts->wechat_pay.app_id,
                     .api_v3_key = opts->wechat_pay.api_v3_key,
@@ -161,41 +171,45 @@ auto billing_module::configure_components(app::registration_context& context)
         auto& events = r.get<saas::event_spine>();
 
         auto engine = std::make_shared<billing_mod::billing_engine>(
-            rails, &capsules, billing_mod::gas_credit_fn{}, &events,
+            rails,
+            &capsules,
+            billing_mod::gas_credit_fn{},
+            &events,
             r.shared<cnetboot::framework::concurrency::distributed_lock_manager>());
         register_default_plans(*engine);
 
         engine->set_persistence_sink({
-            .commit_checkout = [mapper, mysql](const auto& inv, const auto& sub, const auto& session) {
-                return mapper->commit_checkout_tx(*mysql, inv, sub, session);
-            },
-            .begin_checkout = [mapper, mysql](const auto& inv, std::string_view url, bool replay) {
-                return mapper->begin_checkout(*mysql, inv, url, replay);
-            },
-            .reserve_refund = [mapper, mysql](const auto& ref, const auto& inv) {
-                return mapper->reserve_refund(*mysql, ref, inv);
-            },
-            .attach_receipt = [mapper, mysql](const auto& ref) {
-                return mapper->attach_receipt(*mysql, ref);
-            },
-            .refund_by_key = [mapper, mysql](std::string_view tenant, std::string_view key) {
-                return mapper->refund_by_key(tenant, key);
-            },
-            .commit_atomic = [mapper, mysql](const billing_mod::settlement_commit_bundle& bundle) {
-                return mapper->commit_settlement_tx(*mysql, bundle);
-            },
-            .lookup_checkout = [mapper, mysql](std::string_view tenant, std::string_view key, std::string_view url) {
-                return mapper->lookup_checkout(*mysql, tenant, key, url);
-            },
-            .load_invoice = [mapper](std::string_view invoice_id) {
-                return mapper->find_invoice(invoice_id);
-            },
-            .load_subscription = [mapper](std::string_view subscription_id) {
-                return mapper->find_subscription(subscription_id);
-            },
-            .load_refund = [mapper](std::string_view refund_id) {
-                return mapper->find_refund(refund_id);
-            },
+            .commit_checkout =
+                [mapper, mysql](const auto& inv, const auto& sub, const auto& session) {
+                    return mapper->commit_checkout_tx(*mysql, inv, sub, session);
+                },
+            .begin_checkout =
+                [mapper, mysql](const auto& inv, std::string_view url, bool replay) {
+                    return mapper->begin_checkout(*mysql, inv, url, replay);
+                },
+            .reserve_refund = [mapper, mysql](
+                                  const auto& ref,
+                                  const auto& inv) { return mapper->reserve_refund(*mysql, ref, inv); },
+            .attach_receipt = [mapper, mysql](
+                                  const auto& ref) { return mapper->attach_receipt(*mysql, ref); },
+            .refund_by_key = [mapper, mysql](
+                                 std::string_view tenant,
+                                 std::string_view key) { return mapper->refund_by_key(tenant, key); },
+            .commit_atomic =
+                [mapper, mysql](const billing_mod::settlement_commit_bundle& bundle) {
+                    return mapper->commit_settlement_tx(*mysql, bundle);
+                },
+            .lookup_checkout =
+                [mapper, mysql](std::string_view tenant, std::string_view key, std::string_view url) {
+                    return mapper->lookup_checkout(*mysql, tenant, key, url);
+                },
+            .load_invoice = [mapper](
+                                std::string_view invoice_id) { return mapper->find_invoice(invoice_id); },
+            .load_subscription =
+                [mapper](std::string_view subscription_id) {
+                    return mapper->find_subscription(subscription_id);
+                },
+            .load_refund = [mapper](std::string_view refund_id) { return mapper->find_refund(refund_id); },
         });
         return engine;
     });
@@ -203,8 +217,7 @@ auto billing_module::configure_components(app::registration_context& context)
     return {};
 }
 
-auto billing_module::prepare(app::composition_context& context)
-    -> std::expected<void, std::string>
+auto billing_module::prepare(app::composition_context& context) -> std::expected<void, std::string>
 {
     auto& di = context.components;
     auto engine = di.shared<billing_mod::billing_engine>();
@@ -214,7 +227,9 @@ auto billing_module::prepare(app::composition_context& context)
     engine_ = engine;
     if (auto wiring = di.shared<durable_wiring_state>())
     {
-        wiring->billing_metrics = [engine] { return engine->cache_metrics(); };
+        wiring->billing_metrics = [engine] {
+            return engine->cache_metrics();
+        };
         wiring->durable_billing_store.store(true, std::memory_order_release);
     }
 
@@ -224,23 +239,22 @@ auto billing_module::prepare(app::composition_context& context)
         if (auto reg = scheduler_->register_job({
                 .name = "billing-cache-trim",
                 .interval = std::chrono::seconds{60},
-                .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
-                {
+                .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>> {
                     co_await engine->trim_cache();
                     co_return {};
                 },
                 .local_only = true,
-            }); !reg) return std::unexpected{reg.error()};
+            });
+            !reg)
+            return std::unexpected{reg.error()};
         if (auto reg = scheduler_->register_job({
                 .name = "billing-maintenance",
                 .interval = std::chrono::seconds{60},
                 .lock_ttl = std::chrono::seconds{30},
                 .guarded_handler = [engine](cnetboot::framework::scheduler::job_context job)
-                    -> cnetmod::task<std::expected<void, std::string>>
-                {
+                    -> cnetmod::task<std::expected<void, std::string>> {
                     const auto settled = co_await engine->reconcile_open_invoices(job.cancellation);
-                    logger::debug{"cnetboot: billing-maintenance reconciled {} open invoices",
-                        settled};
+                    logger::debug{"cnetboot: billing-maintenance reconciled {} open invoices", settled};
                     co_return {};
                 },
             });
@@ -270,7 +284,10 @@ auto billing_module::on_started(app::application_runtime& runtime)
             co_await engine_->hydrate(*snap);
             logger::info{
                 "cnetboot: cold-start hydrated billing engine ({} invoices, {} subs, {} facts)",
-                snap->invoices.size(), snap->subscriptions.size(), snap->processed_facts.size()};
+                snap->invoices.size(),
+                snap->subscriptions.size(),
+                snap->processed_facts.size()
+            };
         }
         else
         {

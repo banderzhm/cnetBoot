@@ -38,8 +38,11 @@ auto api_key_record::has_scope(std::string_view scope) const noexcept -> bool
     return scopes.contains("*") || scopes.contains(scope);
 }
 
-auto api_key_store::prepare_issue(const tenant_scope& scope, std::string name,
-    std::vector<std::string> scopes, std::int64_t ttl_ms) -> issued_api_key
+auto api_key_store::prepare_issue(
+    const tenant_scope& scope,
+    std::string name,
+    std::vector<std::string> scopes,
+    std::int64_t ttl_ms) -> issued_api_key
 {
     const auto now = system_now_ms();
     const auto prefix = std::format("cnb_live_{}", random_hex(4));
@@ -62,8 +65,11 @@ auto api_key_store::prepare_issue(const tenant_scope& scope, std::string name,
     return issued_api_key{.record = std::move(record), .plaintext = plaintext};
 }
 
-auto api_key_store::issue(const tenant_scope& scope, std::string name,
-    std::vector<std::string> scopes, std::int64_t ttl_ms) -> cnetmod::task<issued_api_key>
+auto api_key_store::issue(
+    const tenant_scope& scope,
+    std::string name,
+    std::vector<std::string> scopes,
+    std::int64_t ttl_ms) -> cnetmod::task<issued_api_key>
 {
     auto issued = prepare_issue(scope, std::move(name), std::move(scopes), ttl_ms);
     co_await hydrate(issued.record);

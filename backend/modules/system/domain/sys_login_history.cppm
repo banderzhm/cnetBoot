@@ -44,7 +44,9 @@ struct sys_login_history
 
 } // namespace cnetboot::system
 
-CNETMOD_MODEL(cnetboot::system::sys_login_history, "sys_login_history",
+CNETMOD_MODEL(
+    cnetboot::system::sys_login_history,
+    "sys_login_history",
     CNETMOD_FIELD(id, "id", bigint, PK | AUTO_INC),
     CNETMOD_FIELD(user_id, "user_id", bigint),
     CNETMOD_FIELD(username, "username", varchar),

@@ -24,8 +24,8 @@ struct flag_evaluation_context
     std::string_view user_id{};
 };
 
-[[nodiscard]] auto compute_rollout_bucket(
-    std::string_view flag_key, std::string_view subject) noexcept -> int;
+[[nodiscard]] auto compute_rollout_bucket(std::string_view flag_key, std::string_view subject) noexcept
+    -> int;
 
 class feature_flag_service
 {
@@ -36,14 +36,14 @@ public:
     void reload(std::vector<feature_flag_rule> rules);
     void remove(std::string_view key);
 
-    [[nodiscard]] auto is_enabled(
-        std::string_view key,
-        const flag_evaluation_context& context = {}) const -> bool;
+    [[nodiscard]] auto is_enabled(std::string_view key, const flag_evaluation_context& context = {}) const
+        -> bool;
 
     [[nodiscard]] auto snapshot() const -> std::vector<feature_flag_rule>;
 
 private:
-    cnetboot::framework::concurrency::published_state<std::unordered_map<std::string, feature_flag_rule>> rules_;
+    cnetboot::framework::concurrency::published_state<std::unordered_map<std::string, feature_flag_rule>>
+        rules_;
 };
 
 } // namespace cnetboot::framework::feature_flags

@@ -20,6 +20,8 @@ struct sys_user_role
 
 } // namespace cnetboot::system
 
-CNETMOD_MODEL(cnetboot::system::sys_user_role, "sys_user_role",
+CNETMOD_MODEL(
+    cnetboot::system::sys_user_role,
+    "sys_user_role",
     CNETMOD_FIELD(user_id, "user_id", bigint),
     CNETMOD_FIELD(role_id, "role_id", bigint))

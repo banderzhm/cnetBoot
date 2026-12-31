@@ -42,8 +42,7 @@ constexpr std::size_t stream_merge_buffer_bytes{64U * 1024U};
     return out;
 }
 
-[[nodiscard]] auto parse_part_filename(std::string_view filename)
-    -> std::optional<std::uint32_t>
+[[nodiscard]] auto parse_part_filename(std::string_view filename) -> std::optional<std::uint32_t>
 {
     if (!filename.starts_with("part-") || !filename.ends_with(".bin"))
         return std::nullopt;
@@ -59,8 +58,8 @@ constexpr std::size_t stream_merge_buffer_bytes{64U * 1024U};
 
 } // namespace
 
-auto object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key) -> cnetmod::task<std::expected<stored_object, error_code>>
+auto object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope, std::string_view key)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     const auto data = co_await get(scope, key);
     if (!data)
@@ -73,9 +72,11 @@ auto object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope,
     };
 }
 
-auto object_storage::get_range(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, std::uint64_t offset, std::uint64_t length)
-    -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
+auto object_storage::get_range(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    std::uint64_t offset,
+    std::uint64_t length) -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
 {
     const auto data = co_await get(scope, key);
     if (!data)
@@ -90,17 +91,22 @@ auto object_storage::get_range(const cnetboot::framework::saas::tenant_scope& sc
     };
 }
 
-auto object_storage::put_stream(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, upload_source next, std::size_t limit, std::string content_type)
-    -> cnetmod::task<std::expected<stored_object, error_code>>
+auto object_storage::put_stream(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    upload_source next,
+    std::size_t limit,
+    std::string content_type) -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     // Backends requiring a complete payload (e.g. signed PUT) buffer at most limit bytes.
     std::vector<std::byte> payload;
     for (;;)
     {
         auto chunk = co_await next();
-        if (!chunk) co_return std::unexpected{chunk.error()};
-        if (chunk->empty()) break;
+        if (!chunk)
+            co_return std::unexpected{chunk.error()};
+        if (chunk->empty())
+            break;
         if (chunk->size() > limit - payload.size())
             co_return std::unexpected{error_code::request_invalid_argument};
         payload.insert(payload.end(), chunk->begin(), chunk->end());
@@ -110,29 +116,28 @@ auto object_storage::put_stream(const cnetboot::framework::saas::tenant_scope& s
 
 auto object_storage::init_multipart(
     const cnetboot::framework::saas::tenant_scope&,
-    std::string_view, std::string)
-    -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
+    std::string_view,
+    std::string) -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
 {
     co_return std::unexpected{error_code::request_method_not_allowed};
 }
 
 auto object_storage::upload_part(
     const cnetboot::framework::saas::tenant_scope&,
-    std::string_view, std::uint32_t, std::span<const std::byte>)
-    -> cnetmod::task<std::expected<multipart_part_info, error_code>>
+    std::string_view,
+    std::uint32_t,
+    std::span<const std::byte>) -> cnetmod::task<std::expected<multipart_part_info, error_code>>
 {
     co_return std::unexpected{error_code::request_method_not_allowed};
 }
 
-auto object_storage::complete_multipart(
-    const cnetboot::framework::saas::tenant_scope&, std::string_view)
+auto object_storage::complete_multipart(const cnetboot::framework::saas::tenant_scope&, std::string_view)
     -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     co_return std::unexpected{error_code::request_method_not_allowed};
 }
 
-auto object_storage::abort_multipart(
-    const cnetboot::framework::saas::tenant_scope&, std::string_view)
+auto object_storage::abort_multipart(const cnetboot::framework::saas::tenant_scope&, std::string_view)
     -> cnetmod::task<std::expected<void, error_code>>
 {
     co_return std::unexpected{error_code::request_method_not_allowed};
@@ -145,9 +150,9 @@ auto object_storage::purge_expired_multiparts(std::chrono::seconds)
 }
 
 local_object_storage::local_object_storage(std::filesystem::path root_dir, bool persistent)
-    : root_dir_{std::move(root_dir)}, persistent_{persistent}
-{
-}
+    : root_dir_{std::move(root_dir)},
+      persistent_{persistent}
+{}
 
 auto local_object_storage::resolve_path(
     const cnetboot::framework::saas::tenant_scope& scope,
@@ -156,9 +161,11 @@ auto local_object_storage::resolve_path(
     return resolve_confined_path(root_dir_, scope.tenant_id(), key);
 }
 
-auto local_object_storage::put(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, std::span<const std::byte> data, std::string content_type)
-    -> cnetmod::task<std::expected<stored_object, error_code>>
+auto local_object_storage::put(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    std::span<const std::byte> data,
+    std::string content_type) -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     auto once = [data]() mutable -> cnetmod::task<std::expected<std::span<const std::byte>, error_code>> {
         co_return std::exchange(data, std::span<const std::byte>{});
@@ -166,15 +173,20 @@ auto local_object_storage::put(const cnetboot::framework::saas::tenant_scope& sc
     co_return co_await put_stream(scope, key, std::move(once), data.size(), std::move(content_type));
 }
 
-auto local_object_storage::put_stream(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, upload_source next, std::size_t limit, std::string content_type)
-    -> cnetmod::task<std::expected<stored_object, error_code>>
+auto local_object_storage::put_stream(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    upload_source next,
+    std::size_t limit,
+    std::string content_type) -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     const auto path = resolve_path(scope, key);
-    if (!path) co_return std::unexpected{path.error()};
+    if (!path)
+        co_return std::unexpected{path.error()};
     std::error_code ec;
     std::filesystem::create_directories(path->parent_path(), ec);
-    if (ec) co_return std::unexpected{error_code::system_internal_error};
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
 
     struct staging_file
     {
@@ -182,38 +194,49 @@ auto local_object_storage::put_stream(const cnetboot::framework::saas::tenant_sc
         ~staging_file()
         {
             std::error_code ignored;
-            if (!path.empty()) std::filesystem::remove(path, ignored);
+            if (!path.empty())
+                std::filesystem::remove(path, ignored);
         }
     };
     staging_file temp{*path};
     temp.path += "." + generate_upload_id() + ".tmp";
     std::ofstream out{temp.path, std::ios::binary | std::ios::trunc};
-    if (!out) co_return std::unexpected{error_code::system_internal_error};
+    if (!out)
+        co_return std::unexpected{error_code::system_internal_error};
     std::size_t size = 0;
     for (;;)
     {
         auto chunk = co_await next();
-        if (!chunk) co_return std::unexpected{chunk.error()};
-        if (chunk->empty()) break;
+        if (!chunk)
+            co_return std::unexpected{chunk.error()};
+        if (chunk->empty())
+            break;
         if (chunk->size() > limit - size)
             co_return std::unexpected{error_code::request_invalid_argument};
-        out.write(reinterpret_cast<const char*>(chunk->data()), static_cast<std::streamsize>(chunk->size()));
-        if (!out) co_return std::unexpected{error_code::system_internal_error};
+        out.write(
+            reinterpret_cast<const char*>(chunk->data()),
+            static_cast<std::streamsize>(chunk->size()));
+        if (!out)
+            co_return std::unexpected{error_code::system_internal_error};
         size += chunk->size();
     }
     out.close();
-    if (!out) co_return std::unexpected{error_code::system_internal_error};
+    if (!out)
+        co_return std::unexpected{error_code::system_internal_error};
     std::filesystem::rename(temp.path, *path, ec);
-    if (ec) co_return std::unexpected{error_code::system_internal_error};
+    if (ec)
+        co_return std::unexpected{error_code::system_internal_error};
     temp.path.clear();
     co_return stored_object{
-        .tenant_id = std::string{scope.tenant_id()}, .key = std::string{key},
-        .content_type = std::move(content_type), .size_bytes = size,
+        .tenant_id = std::string{scope.tenant_id()},
+        .key = std::string{key},
+        .content_type = std::move(content_type),
+        .size_bytes = size,
     };
 }
 
-auto local_object_storage::get(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key) -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
+auto local_object_storage::get(const cnetboot::framework::saas::tenant_scope& scope, std::string_view key)
+    -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
 {
     const auto path = resolve_path(scope, key);
     if (!path)
@@ -242,7 +265,8 @@ auto local_object_storage::get(const cnetboot::framework::saas::tenant_scope& sc
     co_return buffer;
 }
 
-auto local_object_storage::remove(const cnetboot::framework::saas::tenant_scope& scope,
+auto local_object_storage::remove(
+    const cnetboot::framework::saas::tenant_scope& scope,
     std::string_view key) -> cnetmod::task<std::expected<void, error_code>>
 {
     const auto path = resolve_path(scope, key);
@@ -257,17 +281,15 @@ auto local_object_storage::remove(const cnetboot::framework::saas::tenant_scope&
 
 auto local_object_storage::resolve_multipart_dir(
     const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view upload_id) const
-    -> std::expected<std::filesystem::path, error_code>
+    std::string_view upload_id) const -> std::expected<std::filesystem::path, error_code>
 {
     if (!is_valid_upload_id(upload_id))
         return std::unexpected{error_code::request_invalid_argument};
-    return resolve_confined_path(
-        root_dir_, scope.tenant_id(), std::format(".multipart/{}", upload_id));
+    return resolve_confined_path(root_dir_, scope.tenant_id(), std::format(".multipart/{}", upload_id));
 }
 
-auto local_object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key) -> cnetmod::task<std::expected<stored_object, error_code>>
+auto local_object_storage::stat(const cnetboot::framework::saas::tenant_scope& scope, std::string_view key)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     const auto path = resolve_path(scope, key);
     if (!path)
@@ -294,9 +316,11 @@ auto local_object_storage::stat(const cnetboot::framework::saas::tenant_scope& s
     };
 }
 
-auto local_object_storage::get_range(const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, std::uint64_t offset, std::uint64_t length)
-    -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
+auto local_object_storage::get_range(
+    const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key,
+    std::uint64_t offset,
+    std::uint64_t length) -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>>
 {
     const auto path = resolve_path(scope, key);
     if (!path)
@@ -333,8 +357,8 @@ auto local_object_storage::get_range(const cnetboot::framework::saas::tenant_sco
 
 auto local_object_storage::init_multipart(
     const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view key, std::string content_type)
-    -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
+    std::string_view key,
+    std::string content_type) -> cnetmod::task<std::expected<multipart_upload_info, error_code>>
 {
     if (const auto target = resolve_path(scope, key); !target)
         co_return std::unexpected{target.error()};
@@ -367,9 +391,9 @@ auto local_object_storage::init_multipart(
 
 auto local_object_storage::upload_part(
     const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view upload_id, std::uint32_t part_number,
-    std::span<const std::byte> data)
-    -> cnetmod::task<std::expected<multipart_part_info, error_code>>
+    std::string_view upload_id,
+    std::uint32_t part_number,
+    std::span<const std::byte> data) -> cnetmod::task<std::expected<multipart_part_info, error_code>>
 {
     if (part_number == 0U || part_number > max_multipart_parts)
         co_return std::unexpected{error_code::request_invalid_argument};
@@ -390,7 +414,8 @@ auto local_object_storage::upload_part(
         if (!out)
             co_return std::unexpected{error_code::system_internal_error};
         if (!data.empty())
-            out.write(reinterpret_cast<const char*>(data.data()),
+            out.write(
+                reinterpret_cast<const char*>(data.data()),
                 static_cast<std::streamsize>(data.size()));
         if (!out)
             co_return std::unexpected{error_code::system_internal_error};
@@ -412,8 +437,7 @@ auto local_object_storage::upload_part(
 
 auto local_object_storage::complete_multipart(
     const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view upload_id)
-    -> cnetmod::task<std::expected<stored_object, error_code>>
+    std::string_view upload_id) -> cnetmod::task<std::expected<stored_object, error_code>>
 {
     const auto dir = resolve_multipart_dir(scope, upload_id);
     if (!dir)
@@ -502,8 +526,7 @@ auto local_object_storage::complete_multipart(
 
 auto local_object_storage::abort_multipart(
     const cnetboot::framework::saas::tenant_scope& scope,
-    std::string_view upload_id)
-    -> cnetmod::task<std::expected<void, error_code>>
+    std::string_view upload_id) -> cnetmod::task<std::expected<void, error_code>>
 {
     const auto dir = resolve_multipart_dir(scope, upload_id);
     if (!dir)

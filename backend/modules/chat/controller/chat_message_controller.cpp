@@ -36,56 +36,65 @@ namespace web = cnetboot::framework::web;
 
 namespace {
 
-auto to_sse_event(chat_stream_event&& event) -> web::sse_event {
-  using kind = web::sse_event::kind;
-  if (auto* r = std::get_if<ai::reasoning_delta>(&event))
-    return {kind::reasoning, std::move(r->text)};
-  if (auto* c = std::get_if<ai::content_delta>(&event))
-    return {kind::delta, std::move(c->text)};
-  if (auto* turn = std::get_if<chat_turn>(&event))
-    return {kind::done, dto::stream_done_payload(turn->assistant_message)};
-  return {kind::failure, {}, std::get<ai::stream_error>(event).code};
+auto to_sse_event(chat_stream_event&& event) -> web::sse_event
+{
+    using kind = web::sse_event::kind;
+    if (auto* r = std::get_if<ai::reasoning_delta>(&event))
+        return {kind::reasoning, std::move(r->text)};
+    if (auto* c = std::get_if<ai::content_delta>(&event))
+        return {kind::delta, std::move(c->text)};
+    if (auto* turn = std::get_if<chat_turn>(&event))
+        return {kind::done, dto::stream_done_payload(turn->assistant_message)};
+    return {kind::failure, {}, std::get<ai::stream_error>(event).code};
 }
 
 } // namespace
 
-auto handle_message_list(chat_service& service, cnetmod::http::request_context &context)
-    -> cnetmod::task<web::typed_api_result<cnetboot::chat::dto::chat_page_response<
-        cnetboot::chat::dto::chat_message_response>>> {
-  const auto id = web::query::path_id(web::route_parameter(context, "id"));
-  if (!id)
-    co_return std::unexpected{error::error_code::request_invalid_argument};
+auto handle_message_list(chat_service& service, cnetmod::http::request_context& context)
+    -> cnetmod::task<web::typed_api_result<
+        cnetboot::chat::dto::chat_page_response<cnetboot::chat::dto::chat_message_response>>>
+{
+    const auto id = web::query::path_id(web::route_parameter(context, "id"));
+    if (!id)
+        co_return std::unexpected{error::error_code::request_invalid_argument};
 
-  co_return co_await service.message_page(*id, web::query::page(web::route_query(context)));
+    co_return co_await service.message_page(*id, web::query::page(web::route_query(context)));
 }
 
-auto handle_message_send(cnetmod::http::request_context& context, chat_service& chat)
-    -> cnetmod::task<void> {
-  const auto id = web::query::path_id(web::route_parameter(context, "id"));
-  if (!id) {
-    web::respond_error(context, error::error_code::request_invalid_argument);
-    co_return;
-  }
+auto handle_message_send(cnetmod::http::request_context& context, chat_service& chat) -> cnetmod::task<void>
+{
+    const auto id = web::query::path_id(web::route_parameter(context, "id"));
+    if (!id)
+    {
+        web::respond_error(context, error::error_code::request_invalid_argument);
+        co_return;
+    }
 
-  auto body =
-      cnetmod::json::parse_lenient<cnetboot::chat::dto::chat_message_request>(
-          co_await context.read_full_body());
-  if (!body) {
-    web::respond_error(context, error::error_code::request_invalid_argument);
-    co_return;
-  }
-  auto result = co_await chat.submit_message(*id, std::move(*body),
-      security::audit_actor_from(context, security::current_principal(context)));
-  if (!result) {
-    web::respond_error(context, result.error().code, result.error().detail);
-    co_return;
-  }
-  if (const auto* turn = std::get_if<dto::chat_turn_response>(&*result)) {
-    web::respond_json(context, *turn);
-    co_return;
-  }
-  co_await web::stream_sse(context,
-      std::get<cnetmod::async_generator<chat_stream_event>>(std::move(*result)), to_sse_event);
+    auto body = cnetmod::json::parse_lenient<cnetboot::chat::dto::chat_message_request>(
+        co_await context.read_full_body());
+    if (!body)
+    {
+        web::respond_error(context, error::error_code::request_invalid_argument);
+        co_return;
+    }
+    auto result = co_await chat.submit_message(
+        *id,
+        std::move(*body),
+        security::audit_actor_from(context, security::current_principal(context)));
+    if (!result)
+    {
+        web::respond_error(context, result.error().code, result.error().detail);
+        co_return;
+    }
+    if (const auto* turn = std::get_if<dto::chat_turn_response>(&*result))
+    {
+        web::respond_json(context, *turn);
+        co_return;
+    }
+    co_await web::stream_sse(
+        context,
+        std::get<cnetmod::async_generator<chat_stream_event>>(std::move(*result)),
+        to_sse_event);
 }
 
 } // namespace cnetboot::chat::detail

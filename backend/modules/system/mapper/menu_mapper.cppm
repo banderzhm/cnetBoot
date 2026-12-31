@@ -10,8 +10,7 @@ class menu_mapper
 {
 public:
     virtual ~menu_mapper() = default;
-    [[nodiscard]] virtual auto find_by_role_ids(
-        std::span<const std::int64_t> role_ids)
+    [[nodiscard]] virtual auto find_by_role_ids(std::span<const std::int64_t> role_ids)
         -> cnetmod::task<std::expected<std::vector<sys_menu>, std::string>> = 0;
 };
 

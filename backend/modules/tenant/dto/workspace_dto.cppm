@@ -15,7 +15,9 @@ struct create_invite_request
     void validate(cnetboot::framework::web::validator& v) const
     {
         v.email("email", email.value_or(""))
-            .one_of("role", role.value_or("member"),
+            .one_of(
+                "role",
+                role.value_or("member"),
                 {"owner", "admin", "manager", "editor", "member", "viewer"});
     }
 };

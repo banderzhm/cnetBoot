@@ -20,24 +20,20 @@ class webhook_resource_store
 public:
     explicit webhook_resource_store(std::shared_ptr<webhook_mapper> repository = {}) noexcept
         : repository_{std::move(repository)}
-    {
-    }
+    {}
 
-    [[nodiscard]] auto list(std::string_view tenant_id,
+    [[nodiscard]] auto list(
+        std::string_view tenant_id,
         const cnetboot::framework::pagination::resource_query& q)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<saas_webhook_record>,
             cnetboot::framework::error::error_code>>;
 
-    [[nodiscard]] auto find(std::string_view tenant_id, const std::string& id)
-        -> cnetmod::task<std::expected<
-            std::optional<saas_webhook_record>,
-            cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto find(std::string_view tenant_id, const std::string& id) -> cnetmod::task<
+        std::expected<std::optional<saas_webhook_record>, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto save(saas_webhook_record entity, bool is_create)
-        -> cnetmod::task<std::expected<
-            saas_webhook_record,
-            cnetboot::framework::error::error_code>>;
+        -> cnetmod::task<std::expected<saas_webhook_record, cnetboot::framework::error::error_code>>;
 
     auto patch(saas_webhook_record row, bool endpoint, bool events, bool enabled)
         -> cnetmod::task<std::expected<saas_webhook_record, framework::error::error_code>>;

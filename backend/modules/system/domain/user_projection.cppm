@@ -29,7 +29,8 @@ struct user_count_row
 
 } // namespace cnetboot::system
 
-CNETMOD_PROJECTION(cnetboot::system::user_list_row,
+CNETMOD_PROJECTION(
+    cnetboot::system::user_list_row,
     CNETMOD_FIELD(user_id, "user_id", bigint),
     CNETMOD_FIELD(dept_id, "dept_id", bigint),
     CNETMOD_FIELD(user_name, "user_name", varchar),
@@ -38,5 +39,4 @@ CNETMOD_PROJECTION(cnetboot::system::user_list_row,
     CNETMOD_FIELD(status, "status", int_),
     CNETMOD_FIELD(dept_name, "dept_name", varchar))
 
-CNETMOD_PROJECTION(cnetboot::system::user_count_row,
-    CNETMOD_FIELD(total, "total", bigint))
+CNETMOD_PROJECTION(cnetboot::system::user_count_row, CNETMOD_FIELD(total, "total", bigint))

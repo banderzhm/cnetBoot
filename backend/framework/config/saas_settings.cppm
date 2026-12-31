@@ -100,8 +100,7 @@ struct billing_options
             return std::unexpected{"storage.s3_secret_access_key is required when backend=s3"};
         return {};
     }
-    return std::unexpected{
-        std::format("storage.backend '{}' must be 'local' or 's3'", opts.backend)};
+    return std::unexpected{std::format("storage.backend '{}' must be 'local' or 's3'", opts.backend)};
 }
 
 [[nodiscard]] inline auto validate_oidc_options(const oidc_options& opts)
@@ -138,7 +137,8 @@ struct billing_options
             opts.alipay.alipay_public_key_pem.empty())
         {
             return std::unexpected{
-                "billing.alipay requires app_id, merchant_private_key_pem, and alipay_public_key_pem"};
+                "billing.alipay requires app_id, merchant_private_key_pem, and alipay_public_key_pem"
+            };
         }
     }
     if (opts.wechat_pay.enabled)
@@ -176,12 +176,10 @@ struct mq_options
     std::string vhost{"/"};
 };
 
-[[nodiscard]] inline auto validate_mq_options(const mq_options& opts)
-    -> std::expected<void, std::string>
+[[nodiscard]] inline auto validate_mq_options(const mq_options& opts) -> std::expected<void, std::string>
 {
-    if (opts.backend != "outbox" && opts.backend != "redis_stream" &&
-        opts.backend != "amqp" && opts.backend != "amqp10" &&
-        opts.backend != "kafka" && opts.backend != "mqtt")
+    if (opts.backend != "outbox" && opts.backend != "redis_stream" && opts.backend != "amqp" &&
+        opts.backend != "amqp10" && opts.backend != "kafka" && opts.backend != "mqtt")
     {
         return std::unexpected{std::format(
             "mq.backend '{}' must be one of: outbox, redis_stream, amqp, amqp10, kafka, mqtt",
@@ -195,8 +193,7 @@ struct mq_options
     {
         if (opts.consumer_group.empty() || opts.consumer_name.empty())
         {
-            return std::unexpected{
-                "mq.backend=redis_stream requires consumer_group and consumer_name"};
+            return std::unexpected{"mq.backend=redis_stream requires consumer_group and consumer_name"};
         }
         if (opts.stream_block_ms < 0 || opts.stream_block_ms > 60'000)
             return std::unexpected{"mq.stream_block_ms must be between 0 and 60000"};
@@ -205,13 +202,12 @@ struct mq_options
         if (opts.stream_maxlen <= 0)
             return std::unexpected{"mq.stream_maxlen must be positive"};
     }
-    if (opts.backend == "amqp" || opts.backend == "amqp10" ||
-        opts.backend == "kafka" || opts.backend == "mqtt")
+    if (opts.backend == "amqp" || opts.backend == "amqp10" || opts.backend == "kafka" ||
+        opts.backend == "mqtt")
     {
         if (opts.broker_url.empty())
         {
-            return std::unexpected{std::format(
-                "mq.backend={} requires broker_url", opts.backend)};
+            return std::unexpected{std::format("mq.backend={} requires broker_url", opts.backend)};
         }
     }
     return {};
@@ -219,7 +215,8 @@ struct mq_options
 
 } // namespace cnetboot::framework::config
 
-CNETMOD_JSON(cnetboot::framework::config::storage_options,
+CNETMOD_JSON(
+    cnetboot::framework::config::storage_options,
     CNETMOD_JSON_FIELD(backend),
     CNETMOD_JSON_FIELD(local_root),
     CNETMOD_JSON_FIELD(persistent_volume),
@@ -230,7 +227,8 @@ CNETMOD_JSON(cnetboot::framework::config::storage_options,
     CNETMOD_JSON_FIELD(s3_secret_access_key),
     CNETMOD_JSON_FIELD(s3_path_style))
 
-CNETMOD_JSON(cnetboot::framework::config::oidc_provider_option,
+CNETMOD_JSON(
+    cnetboot::framework::config::oidc_provider_option,
     CNETMOD_JSON_FIELD(name),
     CNETMOD_JSON_FIELD(authorize_url),
     CNETMOD_JSON_FIELD(token_url),
@@ -238,36 +236,40 @@ CNETMOD_JSON(cnetboot::framework::config::oidc_provider_option,
     CNETMOD_JSON_FIELD(redirect_uri),
     CNETMOD_JSON_FIELD(scopes))
 
-CNETMOD_JSON(cnetboot::framework::config::oidc_options,
-    CNETMOD_JSON_FIELD(providers))
+CNETMOD_JSON(cnetboot::framework::config::oidc_options, CNETMOD_JSON_FIELD(providers))
 
-CNETMOD_JSON(cnetboot::framework::config::stripe_rail_option,
+CNETMOD_JSON(
+    cnetboot::framework::config::stripe_rail_option,
     CNETMOD_JSON_FIELD(enabled),
     CNETMOD_JSON_FIELD(api_key),
     CNETMOD_JSON_FIELD(webhook_secret),
     CNETMOD_JSON_FIELD(api_base_url),
     CNETMOD_JSON_FIELD(tolerance_seconds))
 
-CNETMOD_JSON(cnetboot::framework::config::alipay_rail_option,
+CNETMOD_JSON(
+    cnetboot::framework::config::alipay_rail_option,
     CNETMOD_JSON_FIELD(enabled),
     CNETMOD_JSON_FIELD(app_id),
     CNETMOD_JSON_FIELD(merchant_private_key_pem),
     CNETMOD_JSON_FIELD(alipay_public_key_pem),
     CNETMOD_JSON_FIELD(gateway_url))
 
-CNETMOD_JSON(cnetboot::framework::config::wechat_pay_rail_option,
+CNETMOD_JSON(
+    cnetboot::framework::config::wechat_pay_rail_option,
     CNETMOD_JSON_FIELD(enabled),
     CNETMOD_JSON_FIELD(mch_id),
     CNETMOD_JSON_FIELD(app_id),
     CNETMOD_JSON_FIELD(api_v3_key),
     CNETMOD_JSON_FIELD(api_base_url))
 
-CNETMOD_JSON(cnetboot::framework::config::billing_options,
+CNETMOD_JSON(
+    cnetboot::framework::config::billing_options,
     CNETMOD_JSON_FIELD(stripe),
     CNETMOD_JSON_FIELD(alipay),
     CNETMOD_JSON_FIELD(wechat_pay))
 
-CNETMOD_JSON(cnetboot::framework::config::mq_options,
+CNETMOD_JSON(
+    cnetboot::framework::config::mq_options,
     CNETMOD_JSON_FIELD(backend),
     CNETMOD_JSON_FIELD(topic_prefix),
     CNETMOD_JSON_FIELD(consumer_group),

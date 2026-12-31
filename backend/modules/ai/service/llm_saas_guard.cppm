@@ -10,11 +10,9 @@ import cnetboot.ai.service.llm_service;
 
 export namespace cnetboot::ai {
 
-
 [[nodiscard]] auto enforce_tenant_ai_policy(
     const cnetboot::framework::saas::tenant_scope& scope,
     llm_request& request) -> std::expected<void, cnetboot::framework::error::error_code>;
-
 
 [[nodiscard]] auto stream_with_gas(
     llm_service& llm,
@@ -66,10 +64,13 @@ auto enforce_tenant_ai_policy(const saas::tenant_scope& scope, llm_request& requ
     return {};
 }
 
-auto stream_with_gas(llm_service& llm, const saas::tenant_scope& scope,
-    saas::gas_bank& bank, const saas::gas_pricing& pricing,
-    llm_request request, std::int64_t estimated_gas)
-    -> cnetmod::async_generator<llm_stream_event>
+auto stream_with_gas(
+    llm_service& llm,
+    const saas::tenant_scope& scope,
+    saas::gas_bank& bank,
+    const saas::gas_pricing& pricing,
+    llm_request request,
+    std::int64_t estimated_gas) -> cnetmod::async_generator<llm_stream_event>
 {
     if (auto allowed = enforce_tenant_ai_policy(scope, request); !allowed)
     {
@@ -78,7 +79,9 @@ auto stream_with_gas(llm_service& llm, const saas::tenant_scope& scope,
     }
 
     const bool fast_mode = is_fast_tier(request.service_tier);
-    auto reservation = co_await bank.reserve(scope, estimated_gas,
+    auto reservation = co_await bank.reserve(
+        scope,
+        estimated_gas,
         request.model.empty() ? std::string{"default"} : request.model);
     if (!reservation)
     {
@@ -116,8 +119,8 @@ auto stream_with_gas(llm_service& llm, const saas::tenant_scope& scope,
         else if (auto* done = std::get_if<llm_completion>(&*event))
         {
             const int reasoning_tokens = static_cast<int>((done->reasoning_content.size() + 3) / 4);
-            const auto exact = pricing.exact_cost(done->tokens_in, done->tokens_out,
-                reasoning_tokens, fast_mode);
+            const auto exact =
+                pricing.exact_cost(done->tokens_in, done->tokens_out, reasoning_tokens, fast_mode);
             co_await lease.settle(std::max(exact, lease.consumed()));
             co_yield std::move(*done);
             co_return;

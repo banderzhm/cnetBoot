@@ -10,8 +10,7 @@ namespace {
 [[nodiscard]] auto lower_method(std::string_view method) -> std::string
 {
     std::string out(method.size(), '\0');
-    std::ranges::transform(method, out.begin(), [](char ch)
-    {
+    std::ranges::transform(method, out.begin(), [](char ch) {
         return static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     });
     return out;
@@ -21,24 +20,22 @@ namespace {
 
 openapi_builder::openapi_builder(openapi_info info)
     : info_{std::move(info)}
-{
-}
+{}
 
 auto openapi_builder::add_operation(openapi_operation op) -> openapi_builder&
 {
     if (!op.operation_id.empty() && std::ranges::any_of(operations_, [&](const auto& existing) {
-        return existing.operation_id == op.operation_id;
-    }))
+            return existing.operation_id == op.operation_id;
+        }))
         throw std::invalid_argument("Duplicate OpenAPI operation ID: " + op.operation_id);
     // OpenAPI requires a declaration for each templated path segment.
-    for (auto start = op.path.find('{'); start != std::string::npos; )
+    for (auto start = op.path.find('{'); start != std::string::npos;)
     {
         const auto end = op.path.find('}', start + 1);
         if (end == std::string::npos)
             break;
         const auto name = op.path.substr(start + 1, end - start - 1);
-        auto existing = std::ranges::find_if(op.parameters, [&](const auto& param)
-        {
+        auto existing = std::ranges::find_if(op.parameters, [&](const auto& param) {
             return param.in == "path" && param.name == name;
         });
         if (existing == op.parameters.end())
@@ -67,13 +64,14 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
         auto params = cnetmod::json::array();
         for (const auto& p : op.parameters)
         {
-            params.get_array().push_back(cnetmod::json::object({
-                {"name", p.name},
-                {"in", p.in},
-                {"required", p.required},
-                {"description", p.description},
-                {"schema", cnetmod::json::object({{"type", p.schema_type}})},
-            }));
+            params.get_array().push_back(
+                cnetmod::json::object({
+                    {"name", p.name},
+                    {"in", p.in},
+                    {"required", p.required},
+                    {"description", p.description},
+                    {"schema", cnetmod::json::object({{"type", p.schema_type}})},
+                }));
         }
 
         auto responses = cnetmod::json::object({
@@ -85,9 +83,10 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
         if (op.response_schema)
         {
             success_resp["content"] = cnetmod::json::object({
-                {"application/json", cnetmod::json::object({
-                    {"schema", *op.response_schema},
-                })},
+                {"application/json",
+                    cnetmod::json::object({
+                        {"schema", *op.response_schema},
+                    })},
             });
         }
         if (!op.rpc_path.empty())
@@ -118,20 +117,23 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
         {
             op_obj["requestBody"] = cnetmod::json::object({
                 {"required", true},
-                {"content", cnetmod::json::object({
-                    {"application/octet-stream", cnetmod::json::object()},
-                })},
+                {"content",
+                    cnetmod::json::object({
+                        {"application/octet-stream", cnetmod::json::object()},
+                    })},
             });
         }
         else if (op.request_schema)
         {
             op_obj["requestBody"] = cnetmod::json::object({
                 {"required", !op.optional_body},
-                {"content", cnetmod::json::object({
-                    {"application/json", cnetmod::json::object({
-                        {"schema", *op.request_schema},
+                {"content",
+                    cnetmod::json::object({
+                        {"application/json",
+                            cnetmod::json::object({
+                                {"schema", *op.request_schema},
+                            })},
                     })},
-                })},
             });
         }
         if (!op.rpc_path.empty())
@@ -147,10 +149,8 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
         if (op.requires_auth)
         {
             auto security = cnetmod::json::array();
-            security.get_array().push_back(
-                cnetmod::json::object({{"bearerAuth", cnetmod::json::array()}}));
-            security.get_array().push_back(
-                cnetmod::json::object({{"apiKeyAuth", cnetmod::json::array()}}));
+            security.get_array().push_back(cnetmod::json::object({{"bearerAuth", cnetmod::json::array()}}));
+            security.get_array().push_back(cnetmod::json::object({{"apiKeyAuth", cnetmod::json::array()}}));
             op_obj["security"] = std::move(security);
         }
 
@@ -165,25 +165,28 @@ auto openapi_builder::build_document() const -> cnetmod::json::document
         info["description"] = info_.description;
 
     auto security_schemes = cnetmod::json::object({
-        {"bearerAuth", cnetmod::json::object({
-            {"type", "http"},
-            {"scheme", "bearer"},
-            {"bearerFormat", "JWT"},
-        })},
-        {"apiKeyAuth", cnetmod::json::object({
-            {"type", "apiKey"},
-            {"in", "header"},
-            {"name", "X-API-Key"},
-        })},
+        {"bearerAuth",
+            cnetmod::json::object({
+                {"type", "http"},
+                {"scheme", "bearer"},
+                {"bearerFormat", "JWT"},
+            })},
+        {"apiKeyAuth",
+            cnetmod::json::object({
+                {"type", "apiKey"},
+                {"in", "header"},
+                {"name", "X-API-Key"},
+            })},
     });
 
     return cnetmod::json::object({
         {"openapi", "3.1.0"},
         {"info", std::move(info)},
         {"paths", std::move(paths)},
-        {"components", cnetmod::json::object({
-            {"securitySchemes", std::move(security_schemes)},
-        })},
+        {"components",
+            cnetmod::json::object({
+                {"securitySchemes", std::move(security_schemes)},
+            })},
     });
 }
 

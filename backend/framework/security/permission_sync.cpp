@@ -14,21 +14,28 @@ namespace {
     using enum cnetmod::http::http_method;
     switch (*m)
     {
-    case GET: return "GET";
-    case POST: return "POST";
-    case PUT: return "PUT";
-    case PATCH: return "PATCH";
-    case DELETE_: return "DELETE";
-    case HEAD: return "HEAD";
-    case OPTIONS: return "OPTIONS";
-    default: return "OTHER";
+        case GET:
+            return "GET";
+        case POST:
+            return "POST";
+        case PUT:
+            return "PUT";
+        case PATCH:
+            return "PATCH";
+        case DELETE_:
+            return "DELETE";
+        case HEAD:
+            return "HEAD";
+        case OPTIONS:
+            return "OPTIONS";
+        default:
+            return "OTHER";
     }
 }
 
 } // namespace
 
-auto extract_permission_catalog(const cnetmod::http::router& routes)
-    -> std::vector<permission_descriptor>
+auto extract_permission_catalog(const cnetmod::http::router& routes) -> std::vector<permission_descriptor>
 {
     std::map<std::string, std::set<std::string, std::less<>>, std::less<>> index;
     for (const auto& ep : routes.endpoints())
@@ -54,8 +61,7 @@ auto extract_permission_catalog(const cnetmod::http::router& routes)
     return out;
 }
 
-auto verify_route_security(const cnetmod::http::router& routes)
-    -> route_security_audit
+auto verify_route_security(const cnetmod::http::router& routes) -> route_security_audit
 {
     route_security_audit report{};
     std::set<std::string, std::less<>> seen;
@@ -77,8 +83,8 @@ auto verify_route_security(const cnetmod::http::router& routes)
     return report;
 }
 
-auto sync_permissions(const cnetmod::http::router& routes,
-    permission_upsert_fn upsert) -> cnetmod::task<std::expected<std::size_t, std::string>>
+auto sync_permissions(const cnetmod::http::router& routes, permission_upsert_fn upsert)
+    -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
     if (!upsert)
         co_return std::unexpected{"permission_upsert_fn must not be empty"};

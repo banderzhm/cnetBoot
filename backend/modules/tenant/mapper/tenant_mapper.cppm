@@ -14,8 +14,10 @@ import cnetboot.tenant.domain.tenant_record;
 
 export namespace cnetboot::tenant {
 
-class tenant_mapper final : public api_key_mapper, public invite_mapper,
-    public webhook_mapper, public tenant_snapshot_mapper
+class tenant_mapper final : public api_key_mapper,
+                            public invite_mapper,
+                            public webhook_mapper,
+                            public tenant_snapshot_mapper
 {
 public:
     tenant_mapper(
@@ -29,8 +31,11 @@ public:
     [[nodiscard]] auto remove_webhook(std::string id)
         -> cnetmod::task<std::expected<void, std::string>> override;
 
-    [[nodiscard]] auto patch_webhook(const saas_webhook_record& row,
-        bool endpoint, bool events, bool enabled)
+    [[nodiscard]] auto patch_webhook(
+        const saas_webhook_record& row,
+        bool endpoint,
+        bool events,
+        bool enabled)
         -> cnetmod::task<std::expected<std::optional<saas_webhook_record>, std::string>> override;
 
     [[nodiscard]] auto save_webhook(const saas_webhook_record& row)

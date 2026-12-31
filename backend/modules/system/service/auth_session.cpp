@@ -16,14 +16,14 @@ using error_code = cnetboot::framework::error::error_code;
 
 } // namespace
 
-auto auth_service::issue_token(std::int64_t user_id,
-    const std::string& session_id)
+auto auth_service::issue_token(std::int64_t user_id, const std::string& session_id)
     -> cnetmod::task<std::expected<token_response, error_code>>
 {
     auto& executor = dependencies_.executor;
     const auto& jwt = dependencies_.jwt;
     const auto lifetime = std::chrono::seconds{jwt.expires_in_seconds};
-    auto token = co_await cnetmod::security::sign_jwt(executor.cpu_pool(),
+    auto token = co_await cnetmod::security::sign_jwt(
+        executor.cpu_pool(),
         executor.event_loop(),
         cnetmod::security::jwt_sign_options{
             .issuer = jwt.issuer,
@@ -44,9 +44,12 @@ auto auth_service::issue_token(std::int64_t user_id,
     };
 }
 
-auto auth_service::refresh_session(const refresh_request& body, const security::current_user* user,
-    const security::jwt_session_id* session, std::string client, std::string user_agent)
-    -> cnetmod::task<std::expected<token_response, framework::error::error_code>>
+auto auth_service::refresh_session(
+    const refresh_request& body,
+    const security::current_user* user,
+    const security::jwt_session_id* session,
+    std::string client,
+    std::string user_agent) -> cnetmod::task<std::expected<token_response, framework::error::error_code>>
 {
     if (!body.refresh_token.empty())
         co_return co_await refresh_with_token(body.refresh_token, std::move(client), std::move(user_agent));
@@ -58,17 +61,21 @@ auto auth_service::refresh_session(const refresh_request& body, const security::
 auto auth_service::end_session(const security::jwt_session_id* session)
     -> cnetmod::task<std::expected<logout_response, framework::error::error_code>>
 {
-    if (!session) co_return std::unexpected{error_code::auth_token_missing};
+    if (!session)
+        co_return std::unexpected{error_code::auth_token_missing};
     if (auto result = co_await logout(session->value); !result)
         co_return std::unexpected{result.error()};
     co_return logout_response{.revoked = true};
 }
 
-auto auth_service::refresh(std::int64_t user_id, std::string username,
-    std::int64_t department_id, std::string session_id)
-    -> cnetmod::task<std::expected<token_response, error_code>>
+auto auth_service::refresh(
+    std::int64_t user_id,
+    std::string username,
+    std::int64_t department_id,
+    std::string session_id) -> cnetmod::task<std::expected<token_response, error_code>>
 {
-    auto rotated = co_await sessions_->rotate(session_id,
+    auto rotated = co_await sessions_->rotate(
+        session_id,
         cnetboot::security::jwt_session_record{
             .user_id = user_id,
             .username = std::move(username),
@@ -79,8 +86,7 @@ auto auth_service::refresh(std::int64_t user_id, std::string username,
     co_return co_await issue_token(user_id, *rotated);
 }
 
-auto auth_service::refresh_with_token(std::string refresh_token,
-    std::string client, std::string user_agent)
+auto auth_service::refresh_with_token(std::string refresh_token, std::string client, std::string user_agent)
     -> cnetmod::task<std::expected<token_response, error_code>>
 {
     auto record = co_await sessions_->touch(refresh_token);
@@ -88,7 +94,9 @@ auto auth_service::refresh_with_token(std::string refresh_token,
         co_return std::unexpected{record.error()};
     if (!record->has_value())
         co_return std::unexpected{error_code::auth_token_invalid};
-    auto rotated = co_await sessions_->rotate(refresh_token, **record,
+    auto rotated = co_await sessions_->rotate(
+        refresh_token,
+        **record,
         cnetboot::security::jwt_session_activity{
             .ip = std::move(client),
             .user_agent = std::move(user_agent),
@@ -98,8 +106,7 @@ auto auth_service::refresh_with_token(std::string refresh_token,
     co_return co_await issue_token((*record)->user_id, *rotated);
 }
 
-auto auth_service::logout(std::string session_id)
-    -> cnetmod::task<std::expected<void, error_code>>
+auto auth_service::logout(std::string session_id) -> cnetmod::task<std::expected<void, error_code>>
 {
     auto revoked = co_await sessions_->revoke(session_id);
     if (!revoked)

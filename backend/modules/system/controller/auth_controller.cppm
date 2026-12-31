@@ -10,7 +10,8 @@ import cnetboot.system.service.auth_service;
 
 export namespace cnetboot::system {
 
-void bind_auth(cnetboot::framework::web::service_api<auth_service> auth,
+void bind_auth(
+    cnetboot::framework::web::service_api<auth_service> auth,
     std::shared_ptr<const cnetboot::framework::web::edge_options> edge);
 
 void bind_permissions(cnetboot::framework::web::service_api<permission_service> permissions);

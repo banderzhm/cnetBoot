@@ -60,10 +60,12 @@ public:
      *  @param status_code business result status code
      *  @param detail already-redacted change summary; must not carry secrets
      */
-    [[nodiscard]] virtual auto record(const audit_actor& actor,
-        std::string_view action, std::string_view resource, int status_code,
-        std::string detail = {})
-        -> cnetmod::task<std::expected<void, error::error_code>> = 0;
+    [[nodiscard]] virtual auto record(
+        const audit_actor& actor,
+        std::string_view action,
+        std::string_view resource,
+        int status_code,
+        std::string detail = {}) -> cnetmod::task<std::expected<void, error::error_code>> = 0;
 };
 
 } // namespace cnetboot::framework

@@ -10,9 +10,12 @@ using cnetboot::framework::now_ms;
 
 } // namespace
 
-auto billing_ledger::post(std::string tenant_id, std::string debit_account,
-    std::string credit_account, money amount, std::string reference)
-    -> std::expected<journal_entry, std::string>
+auto billing_ledger::post(
+    std::string tenant_id,
+    std::string debit_account,
+    std::string credit_account,
+    money amount,
+    std::string reference) -> std::expected<journal_entry, std::string>
 {
     if (tenant_id.empty() || debit_account.empty() || credit_account.empty())
         return std::unexpected{"tenant_id and accounts must not be empty"};
@@ -22,8 +25,7 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
         return std::unexpected{"amount.minor must be positive with 3-letter ISO currency"};
 
     journal_entry entry{
-        .journal_id = std::format("jrn-{}-{}", tenant_id,
-            ++sequence_),
+        .journal_id = std::format("jrn-{}-{}", tenant_id, ++sequence_),
         .tenant_id = std::move(tenant_id),
         .debit_account = std::move(debit_account),
         .credit_account = std::move(credit_account),
@@ -38,8 +40,8 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
     return entry;
 }
 
-auto billing_ledger::account_balance(std::string_view account,
-    std::string_view currency) const -> std::int64_t
+auto billing_ledger::account_balance(std::string_view account, std::string_view currency) const
+    -> std::int64_t
 {
     const auto it = balances_.find(std::pair{std::string{account}, std::string{currency}});
     return it != balances_.end() ? it->second : 0;

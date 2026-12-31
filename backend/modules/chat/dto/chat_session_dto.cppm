@@ -43,7 +43,8 @@ struct chat_session_response
     std::string updatedAt;
 };
 
-template <typename T> struct chat_page_response
+template <typename T>
+struct chat_page_response
 {
     std::vector<T> items;
     std::int64_t total{};
@@ -51,14 +52,12 @@ template <typename T> struct chat_page_response
     int pageSize{};
 };
 
-[[nodiscard]] auto project(const cnetboot::chat::chat_session& value)
-    -> chat_session_response;
+[[nodiscard]] auto project(const cnetboot::chat::chat_session& value) -> chat_session_response;
 
 template <typename Entity, typename Projection>
 [[nodiscard]] auto project_chat_page(
     const cnetboot::framework::pagination::page_result<Entity>& page,
-    Projection&& projection)
-    -> chat_page_response<std::invoke_result_t<Projection, const Entity&>>
+    Projection&& projection) -> chat_page_response<std::invoke_result_t<Projection, const Entity&>>
 {
     using result_type = std::invoke_result_t<Projection, const Entity&>;
     chat_page_response<result_type> result;

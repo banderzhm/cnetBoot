@@ -33,8 +33,7 @@ namespace tenant_mod = cnetboot::tenant;
 
 } // namespace
 
-auto tenant_module::configure_jobs(app::composition_context& context)
-    -> std::expected<void, std::string>
+auto tenant_module::configure_jobs(app::composition_context& context) -> std::expected<void, std::string>
 {
     auto& di = context.components;
     auto storage = di.shared<cnetboot::framework::storage::object_storage>();
@@ -51,8 +50,7 @@ auto tenant_module::configure_jobs(app::composition_context& context)
             "*",
             [webhooks, capsules, mq = mq_, publish_to_mq](
                 const cnetboot::framework::outbox::outbox_event& ev)
-                -> cnetmod::task<std::expected<void, std::string>>
-            {
+                -> cnetmod::task<std::expected<void, std::string>> {
                 if (publish_to_mq)
                 {
                     const auto pub = co_await mq->publish({
@@ -66,11 +64,11 @@ auto tenant_module::configure_jobs(app::composition_context& context)
                         co_return std::unexpected{pub.error()};
                     co_return {};
                 }
-                const auto scope = saas::tenant_scope_issuer::issue_from_store(
-                    *capsules, ev.tenant_id);
+                const auto scope = saas::tenant_scope_issuer::issue_from_store(*capsules, ev.tenant_id);
                 if (!scope)
                     co_return std::unexpected{"webhook tenant scope unavailable"};
-                const auto delivery = co_await webhooks->dispatch_report(*scope, ev.event_type, ev.payload_json, ev.id);
+                const auto delivery =
+                    co_await webhooks->dispatch_report(*scope, ev.event_type, ev.payload_json, ev.id);
                 if (!delivery.complete())
                     co_return std::unexpected{"webhook delivery incomplete"};
                 co_return {};
@@ -81,9 +79,9 @@ auto tenant_module::configure_jobs(app::composition_context& context)
     if (auto readiness = di.shared<cnetboot::framework::health::readiness_aggregator>())
     {
         readiness->add_check(
-            "drain", true,
-            [drain]() -> cnetmod::task<cnetboot::framework::health::probe_check_result>
-            {
+            "drain",
+            true,
+            [drain]() -> cnetmod::task<cnetboot::framework::health::probe_check_result> {
                 if (drain->draining())
                 {
                     co_return cnetboot::framework::health::probe_check_result{
@@ -107,18 +105,13 @@ auto tenant_module::configure_jobs(app::composition_context& context)
                 .name = "multipart-gc",
                 .interval = std::chrono::hours{1},
                 .lock_ttl = std::chrono::minutes{5},
-                .handler = [store = storage]()
-                    -> cnetmod::task<std::expected<void, std::string>>
-                {
-                    const auto purged =
-                        co_await store->purge_expired_multiparts(std::chrono::hours{24});
+                .handler = [store = storage]() -> cnetmod::task<std::expected<void, std::string>> {
+                    const auto purged = co_await store->purge_expired_multiparts(std::chrono::hours{24});
                     if (!purged)
                         co_return std::unexpected{"multipart-gc failed"};
                     if (*purged > 0U)
                     {
-                        logger::info{
-                            "cnetboot: multipart-gc purged {} expired staging upload(s)",
-                            *purged};
+                        logger::info{"cnetboot: multipart-gc purged {} expired staging upload(s)", *purged};
                     }
                     co_return {};
                 },
@@ -150,9 +143,8 @@ auto tenant_module::on_started(app::application_runtime& runtime)
         auto& exec = runtime.executor();
         const auto spawned = runtime.spawn_managed(
             "cnetboot-tenant-capsule-sync",
-            [sync, &exec](cnetmod::cancel_token& token)
-                -> cnetmod::task<std::expected<void, std::error_code>>
-            {
+            [sync, &exec](
+                cnetmod::cancel_token& token) -> cnetmod::task<std::expected<void, std::error_code>> {
                 while (!token.is_cancelled())
                 {
                     if (!co_await exec.sleep(std::chrono::seconds{60}, token))
@@ -161,15 +153,18 @@ auto tenant_module::on_started(app::application_runtime& runtime)
                     {
                         logger::warn{
                             "cnetboot: tenant capsule refresh failed (retaining snapshot): {}",
-                            count.error()};
+                            count.error()
+                        };
                     }
                 }
                 co_return std::expected<void, std::error_code>{};
             });
         if (!spawned)
         {
-            logger::error{"cnetboot: failed to start tenant-capsule-sync task: {}",
-                spawned.error().message()};
+            logger::error{
+                "cnetboot: failed to start tenant-capsule-sync task: {}",
+                spawned.error().message()
+            };
             co_return std::unexpected{spawned.error()};
         }
     }
@@ -188,7 +183,10 @@ auto tenant_module::on_started(app::application_runtime& runtime)
         });
         logger::info{
             "cnetboot: hydrated tenant control plane from MySQL (api_keys={} webhooks={} invites={})",
-            hydrated.api_keys, hydrated.webhooks, hydrated.invites};
+            hydrated.api_keys,
+            hydrated.webhooks,
+            hydrated.invites
+        };
         for (const auto& w : hydrated.warnings)
             logger::warn{"cnetboot: {}", w};
     }
@@ -203,22 +201,25 @@ auto tenant_module::on_started(app::application_runtime& runtime)
         auto& exec = runtime.executor();
         const auto spawned = runtime.spawn_managed(
             "cnetboot-mq-consumer",
-            [mq, webhooks, capsules, batch_size, &exec](cnetmod::cancel_token& token)
-                -> cnetmod::task<std::expected<void, std::error_code>>
-            {
+            [mq, webhooks, capsules, batch_size, &exec](
+                cnetmod::cancel_token& token) -> cnetmod::task<std::expected<void, std::error_code>> {
                 while (!token.is_cancelled())
                 {
                     const auto consumed = co_await mq->consume_batch(
-                        "events", batch_size,
+                        "events",
+                        batch_size,
                         [webhooks, capsules](const cnetboot::framework::mq::mq_message& msg)
-                            -> cnetmod::task<std::expected<void, std::string>>
-                        {
+                            -> cnetmod::task<std::expected<void, std::string>> {
                             const auto scope = saas::tenant_scope_issuer::issue_from_store(
-                                *capsules, msg.tenant_id);
+                                *capsules,
+                                msg.tenant_id);
                             if (!scope)
                                 co_return std::unexpected{"webhook tenant scope unavailable"};
                             const auto delivery = co_await webhooks->dispatch_report(
-                                *scope, msg.event_type, msg.payload_json, msg.outbox_id);
+                                *scope,
+                                msg.event_type,
+                                msg.payload_json,
+                                msg.outbox_id);
                             if (!delivery.complete())
                                 co_return std::unexpected{"webhook delivery incomplete"};
                             co_return {};
@@ -232,16 +233,14 @@ auto tenant_module::on_started(app::application_runtime& runtime)
             });
         if (!spawned)
         {
-            logger::error{"cnetboot: failed to start mq-consumer task: {}",
-                spawned.error().message()};
+            logger::error{"cnetboot: failed to start mq-consumer task: {}", spawned.error().message()};
             co_return std::unexpected{spawned.error()};
         }
     }
     co_return std::expected<void, std::error_code>{};
 }
 
-auto tenant_module::on_stopping(app::application_runtime&)
-    -> cnetmod::task<void>
+auto tenant_module::on_stopping(app::application_runtime&) -> cnetmod::task<void>
 {
     if (drain_)
     {

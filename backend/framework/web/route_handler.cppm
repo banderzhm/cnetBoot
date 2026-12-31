@@ -16,17 +16,14 @@ template <typename Dependency>
 class route_handler
 {
 public:
-    using invoker_type = cnetmod::task<void> (*)(
-        cnetmod::http::request_context&, const Dependency&);
+    using invoker_type = cnetmod::task<void> (*)(cnetmod::http::request_context&, const Dependency&);
 
     route_handler(Dependency dependency, invoker_type invoker) noexcept
         : dependency_{std::move(dependency)},
           invoker_{invoker}
-    {
-    }
+    {}
 
-    auto operator()(cnetmod::http::request_context& context) const
-        -> cnetmod::task<void>
+    auto operator()(cnetmod::http::request_context& context) const -> cnetmod::task<void>
     {
         return invoker_(context, dependency_);
     }
@@ -46,11 +43,9 @@ public:
 
     explicit stateless_route_handler(invoker_type invoker) noexcept
         : invoker_{invoker}
-    {
-    }
+    {}
 
-    auto operator()(cnetmod::http::request_context& context) const
-        -> cnetmod::task<void>
+    auto operator()(cnetmod::http::request_context& context) const -> cnetmod::task<void>
     {
         return invoker_(context);
     }
@@ -66,16 +61,14 @@ template <typename Service>
 class service_route_handler
 {
 public:
-    using invoker_type = cnetmod::task<void> (*)(
-        cnetmod::http::request_context&, Service&);
+    using invoker_type = cnetmod::task<void> (*)(cnetmod::http::request_context&, Service&);
 
     service_route_handler(Service& service, invoker_type invoker) noexcept
-        : service_{&service}, invoker_{invoker}
-    {
-    }
+        : service_{&service},
+          invoker_{invoker}
+    {}
 
-    auto operator()(cnetmod::http::request_context& context) const
-        -> cnetmod::task<void>
+    auto operator()(cnetmod::http::request_context& context) const -> cnetmod::task<void>
     {
         return invoker_(context, *service_);
     }
@@ -99,8 +92,7 @@ private:
  */
 [[nodiscard]] inline auto optional_identity() -> cnetmod::http::endpoint_metadata
 {
-    return cnetmod::http::endpoint_metadata{
-        cnetmod::http::optional_authentication{}};
+    return cnetmod::http::endpoint_metadata{cnetmod::http::optional_authentication{}};
 }
 
 } // namespace cnetboot::framework::web

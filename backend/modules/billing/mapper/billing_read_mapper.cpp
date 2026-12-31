@@ -46,7 +46,8 @@ struct checkout_snapshot_row
 
 } // namespace cnetboot::billing
 
-CNETMOD_PROJECTION(cnetboot::billing::checkout_snapshot_row,
+CNETMOD_PROJECTION(
+    cnetboot::billing::checkout_snapshot_row,
     CNETMOD_FIELD(invoice_id, "invoice_id", varchar),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
     CNETMOD_FIELD(idempotency_key, "idempotency_key", varchar),
@@ -85,32 +86,43 @@ using cnetboot::framework::now_ms;
 namespace {
 [[nodiscard]] auto parse_invoice_status(std::string_view s) noexcept -> invoice_status
 {
-    if (s == "paid") return invoice_status::paid;
-    if (s == "partially_refunded") return invoice_status::partially_refunded;
-    if (s == "refunded") return invoice_status::refunded;
-    if (s == "voided") return invoice_status::voided;
+    if (s == "paid")
+        return invoice_status::paid;
+    if (s == "partially_refunded")
+        return invoice_status::partially_refunded;
+    if (s == "refunded")
+        return invoice_status::refunded;
+    if (s == "voided")
+        return invoice_status::voided;
     return invoice_status::open;
 }
 
 [[nodiscard]] auto parse_subscription_status(std::string_view s) noexcept -> subscription_status
 {
-    if (s == "active") return subscription_status::active;
-    if (s == "past_due") return subscription_status::past_due;
-    if (s == "canceled") return subscription_status::canceled;
+    if (s == "active")
+        return subscription_status::active;
+    if (s == "past_due")
+        return subscription_status::past_due;
+    if (s == "canceled")
+        return subscription_status::canceled;
     return subscription_status::trialing;
 }
 
 [[nodiscard]] auto parse_refund_status(std::string_view s) noexcept -> refund_status
 {
-    if (s == "succeeded") return refund_status::succeeded;
-    if (s == "failed") return refund_status::failed;
+    if (s == "succeeded")
+        return refund_status::succeeded;
+    if (s == "failed")
+        return refund_status::failed;
     return refund_status::pending;
 }
 
 [[nodiscard]] auto parse_clawback_policy(std::string_view s) noexcept -> clawback_policy
 {
-    if (s == "period_end_downgrade") return clawback_policy::period_end_downgrade;
-    if (s == "pro_rata_gas_only") return clawback_policy::pro_rata_gas_only;
+    if (s == "period_end_downgrade")
+        return clawback_policy::period_end_downgrade;
+    if (s == "pro_rata_gas_only")
+        return clawback_policy::pro_rata_gas_only;
     return clawback_policy::immediate_downgrade;
 }
 
@@ -132,40 +144,64 @@ namespace {
 
 } // namespace
 
-auto billing_mapper::lookup_checkout(cnetmod::application::mysql_service& mysql,
-    std::string_view tenant, std::string_view key, std::string_view return_url)
+auto billing_mapper::lookup_checkout(
+    cnetmod::application::mysql_service& mysql,
+    std::string_view tenant,
+    std::string_view key,
+    std::string_view return_url)
     -> cnetmod::task<std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>
 {
     using cnetboot::framework::error::error_code;
     auto conn = co_await mysql.acquire();
-    if (!conn) co_return std::unexpected{error_code::upstream_unavailable};
+    if (!conn)
+        co_return std::unexpected{error_code::upstream_unavailable};
     // Anchor on the invoice so a legacy invoice without a recorded session
     // cannot be mistaken for a fresh key. All three reads share one snapshot.
     cnetmod::orm::param_context checkout_args;
     checkout_args.set("tenantId", std::string{tenant});
     checkout_args.set("idempotencyKey", std::string{key});
     auto rows = co_await billing_read_sql().select<checkout_snapshot_row>(
-        conn->get(), "BillingReadMapper.checkout", std::move(checkout_args));
-    if (!rows) co_return std::unexpected{error_code::upstream_unavailable};
-    if (rows->empty()) co_return std::optional<checkout_result>{};
+        conn->get(),
+        "BillingReadMapper.checkout",
+        std::move(checkout_args));
+    if (!rows)
+        co_return std::unexpected{error_code::upstream_unavailable};
+    if (rows->empty())
+        co_return std::optional<checkout_result>{};
     const auto& r = rows->front();
     if (rows->size() != 1 || r.invoice_status != "open" || !r.complete || r.return_url != return_url)
         co_return std::unexpected{error_code::request_idempotency_conflict};
     checkout_result out;
     out.invoice = invoice_record{
-        .invoice_id = r.invoice_id, .tenant_id = r.tenant_id, .subscription_id = r.subscription_id,
-        .plan_id = r.plan_id, .status = invoice_status::open,
+        .invoice_id = r.invoice_id,
+        .tenant_id = r.tenant_id,
+        .subscription_id = r.subscription_id,
+        .plan_id = r.plan_id,
+        .status = invoice_status::open,
         .amount = {.minor = r.amount_minor, .currency = r.currency},
-        .captured_minor = r.captured_minor, .refunded_minor = r.refunded_minor,
-        .pending_refund_minor = r.pending_refund_minor, .rail_name = r.rail_name,
-        .external_payment_id = r.external_payment_id, .idempotency_key = r.idempotency_key};
+        .captured_minor = r.captured_minor,
+        .refunded_minor = r.refunded_minor,
+        .pending_refund_minor = r.pending_refund_minor,
+        .rail_name = r.rail_name,
+        .external_payment_id = r.external_payment_id,
+        .idempotency_key = r.idempotency_key
+    };
     out.subscription = subscription_record{
-        .subscription_id = r.subscription_id, .tenant_id = r.tenant_id, .plan_id = r.plan_id,
-        .status = parse_subscription_status(r.subscription_status), .rail_name = r.rail_name,
-        .current_period_start_ms = r.current_period_start_ms, .current_period_end_ms = r.current_period_end_ms,
-        .cancel_at_period_end = r.cancel_at_period_end != 0};
-    out.session = checkout_session{.rail_name = r.rail_name, .external_payment_id = r.external_payment_id,
-        .checkout_url = r.checkout_url, .qr_code_url = r.qr_code_url};
+        .subscription_id = r.subscription_id,
+        .tenant_id = r.tenant_id,
+        .plan_id = r.plan_id,
+        .status = parse_subscription_status(r.subscription_status),
+        .rail_name = r.rail_name,
+        .current_period_start_ms = r.current_period_start_ms,
+        .current_period_end_ms = r.current_period_end_ms,
+        .cancel_at_period_end = r.cancel_at_period_end != 0
+    };
+    out.session = checkout_session{
+        .rail_name = r.rail_name,
+        .external_payment_id = r.external_payment_id,
+        .checkout_url = r.checkout_url,
+        .qr_code_url = r.qr_code_url
+    };
     co_return std::optional{std::move(out)};
 }
 
@@ -174,22 +210,23 @@ auto billing_mapper::refund_by_key(std::string_view tenant, std::string_view key
 {
     cnetmod::orm::query_wrapper<billing_refund_record> q;
     q.eq(&billing_refund_record::tenant_id, std::string{tenant})
-        .eq(&billing_refund_record::idempotency_key, std::string{key}).limit(1);
+        .eq(&billing_refund_record::idempotency_key, std::string{key})
+        .limit(1);
     auto rows = co_await refunds_.list(q);
-    if (!rows.ok()) co_return std::unexpected{rows.error_msg};
-    if (rows.data.empty()) co_return std::optional<refund_record>{};
+    if (!rows.ok())
+        co_return std::unexpected{rows.error_msg};
+    if (rows.data.empty())
+        co_return std::optional<refund_record>{};
     co_return std::optional{to_refund(rows.data.front())};
 }
 
-auto billing_mapper::load_snapshot()
-    -> cnetmod::task<std::expected<billing_snapshot, std::string>>
+auto billing_mapper::load_snapshot() -> cnetmod::task<std::expected<billing_snapshot, std::string>>
 {
     billing_snapshot snap;
 
     // Bounded active working set: only open / partially_refunded invoices.
     cnetmod::orm::query_wrapper<billing_invoice_record> inv_q;
-    inv_q.in(&billing_invoice_record::status,
-             std::vector<std::string>{"open", "partially_refunded"})
+    inv_q.in(&billing_invoice_record::status, std::vector<std::string>{"open", "partially_refunded"})
         .order_by_desc(&billing_invoice_record::created_at_ms)
         .limit(10000);
     const auto invs = co_await invoices_.list(inv_q);
@@ -198,26 +235,28 @@ auto billing_mapper::load_snapshot()
     snap.invoices.reserve(invs.data.size());
     for (const auto& r : invs.data)
     {
-        snap.invoices.push_back(invoice_record{
-            .invoice_id = r.invoice_id,
-            .tenant_id = r.tenant_id,
-            .subscription_id = r.subscription_id,
-            .plan_id = r.plan_id,
-            .status = parse_invoice_status(r.status),
-            .amount = {.minor = r.amount_minor, .currency = r.currency},
-            .captured_minor = r.captured_minor,
-            .refunded_minor = r.refunded_minor,
-            .pending_refund_minor = r.pending_refund_minor,
-            .rail_name = r.rail_name,
-            .external_payment_id = r.external_payment_id,
-            .idempotency_key = r.idempotency_key,
-        });
+        snap.invoices.push_back(
+            invoice_record{
+                .invoice_id = r.invoice_id,
+                .tenant_id = r.tenant_id,
+                .subscription_id = r.subscription_id,
+                .plan_id = r.plan_id,
+                .status = parse_invoice_status(r.status),
+                .amount = {.minor = r.amount_minor, .currency = r.currency},
+                .captured_minor = r.captured_minor,
+                .refunded_minor = r.refunded_minor,
+                .pending_refund_minor = r.pending_refund_minor,
+                .rail_name = r.rail_name,
+                .external_payment_id = r.external_payment_id,
+                .idempotency_key = r.idempotency_key,
+            });
     }
 
     // Bounded active subscriptions only.
     cnetmod::orm::query_wrapper<billing_subscription_record> sub_q;
-    sub_q.in(&billing_subscription_record::status,
-             std::vector<std::string>{"trialing", "active", "past_due"})
+    sub_q
+        .in(&billing_subscription_record::status,
+            std::vector<std::string>{"trialing", "active", "past_due"})
         .order_by_desc(&billing_subscription_record::updated_at_ms)
         .limit(10000);
     const auto subs = co_await subscriptions_.list(sub_q);
@@ -226,16 +265,17 @@ auto billing_mapper::load_snapshot()
     snap.subscriptions.reserve(subs.data.size());
     for (const auto& r : subs.data)
     {
-        snap.subscriptions.push_back(subscription_record{
-            .subscription_id = r.subscription_id,
-            .tenant_id = r.tenant_id,
-            .plan_id = r.plan_id,
-            .status = parse_subscription_status(r.status),
-            .rail_name = r.rail_name,
-            .current_period_start_ms = r.current_period_start_ms,
-            .current_period_end_ms = r.current_period_end_ms,
-            .cancel_at_period_end = r.cancel_at_period_end != 0,
-        });
+        snap.subscriptions.push_back(
+            subscription_record{
+                .subscription_id = r.subscription_id,
+                .tenant_id = r.tenant_id,
+                .plan_id = r.plan_id,
+                .status = parse_subscription_status(r.status),
+                .rail_name = r.rail_name,
+                .current_period_start_ms = r.current_period_start_ms,
+                .current_period_end_ms = r.current_period_end_ms,
+                .cancel_at_period_end = r.cancel_at_period_end != 0,
+            });
     }
 
     // Bounded pending refunds only.
@@ -268,10 +308,13 @@ auto billing_mapper::checkout_invoice_id(std::string_view tenant, std::string_vi
 {
     cnetmod::orm::query_wrapper<billing_invoice_record> q;
     q.eq(&billing_invoice_record::tenant_id, std::string{tenant})
-        .eq(&billing_invoice_record::idempotency_key, std::string{key}).limit(1);
+        .eq(&billing_invoice_record::idempotency_key, std::string{key})
+        .limit(1);
     const auto rows = co_await invoices_.list(q);
-    if (!rows.ok()) co_return std::unexpected{rows.error_msg};
-    if (rows.data.empty()) co_return std::optional<std::string>{};
+    if (!rows.ok())
+        co_return std::unexpected{rows.error_msg};
+    if (rows.data.empty())
+        co_return std::optional<std::string>{};
     co_return std::optional<std::string>{rows.data.front().invoice_id};
 }
 

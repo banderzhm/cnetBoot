@@ -24,7 +24,8 @@ using error_code = cnetboot::framework::error::error_code;
 
 } // namespace
 
-auth_service::auth_service(auth_dependencies dependencies,
+auth_service::auth_service(
+    auth_dependencies dependencies,
     std::shared_ptr<cnetmod::application::managed_repository<sys_user>> users,
     std::shared_ptr<cnetboot::security::jwt_session_store> sessions,
     std::shared_ptr<login_guard> guard,
@@ -38,18 +39,15 @@ auth_service::auth_service(auth_dependencies dependencies,
       decoy_password_hash_{std::move(decoy_password_hash)},
       login_history_{std::move(login_history)},
       options_{std::move(options)}
-{
-}
+{}
 
-auto auth_service::login(login_request credentials, std::string client,
-    std::string user_agent)
+auto auth_service::login(login_request credentials, std::string client, std::string user_agent)
     -> cnetmod::task<std::expected<token_response, error_code>>
 {
     const bool email_login = credentials.username.contains('@');
     if (email_login)
         credentials.username = normalize_account_email(credentials.username);
-    if (credentials.username.empty() ||
-        credentials.username.size() > (email_login ? 128u : 64u) ||
+    if (credentials.username.empty() || credentials.username.size() > (email_login ? 128u : 64u) ||
         credentials.password.empty() || credentials.password.size() > 128 ||
         (email_login && !valid_account_email(credentials.username)))
         co_return std::unexpected{error_code::request_invalid_argument};
@@ -84,7 +82,9 @@ auto auth_service::login(login_request credentials, std::string client,
     const bool unique_known = candidates.size() == 1 && candidates.front().deleted == 0;
     const auto* user = unique_known ? &candidates.front() : nullptr;
     const bool valid = co_await cnetmod::security::verify_password(
-        executor.cpu_pool(), executor.event_loop(), std::move(credentials.password),
+        executor.cpu_pool(),
+        executor.event_loop(),
+        std::move(credentials.password),
         user ? user->password_hash : decoy_password_hash_);
     if (!user || !valid)
     {
@@ -114,18 +114,22 @@ auto auth_service::login(login_request credentials, std::string client,
 
     if (login_history_)
     {
-        const auto task_name = std::format("login-history:{}:{}",
-            user->user_id, std::hash<std::string_view>{}(*session));
+        const auto task_name = std::format(
+            "login-history:{}:{}",
+            user->user_id,
+            std::hash<std::string_view>{}(*session));
         try
         {
             auto accepted = dependencies_.schedule(
                 task_name,
-                [history = login_history_, sessions = sessions_, session_id = *session,
-                 uid = user->user_id, uname = user->user_name,
-                 ip = std::move(client), agent = std::move(user_agent)](
-                    cnetmod::cancel_token& cancellation)
-                    -> cnetmod::task<std::expected<void, std::error_code>>
-                {
+                [history = login_history_,
+                    sessions = sessions_,
+                    session_id = *session,
+                    uid = user->user_id,
+                    uname = user->user_name,
+                    ip = std::move(client),
+                    agent = std::move(user_agent)](cnetmod::cancel_token& cancellation)
+                    -> cnetmod::task<std::expected<void, std::error_code>> {
                     if (cancellation.is_cancelled())
                         co_return std::expected<void, std::error_code>{};
                     auto recorded = co_await history->record(uid, uname, ip, agent);
@@ -136,14 +140,13 @@ auto auth_service::login(login_request credentials, std::string client,
                     }
                     if (cancellation.is_cancelled())
                         co_return std::expected<void, std::error_code>{};
-                    auto updated = co_await sessions->touch(session_id,
+                    auto updated = co_await sessions->touch(
+                        session_id,
                         cnetboot::security::jwt_session_activity{
                             .ip = ip,
                             .user_agent = agent,
                             .location = recorded->location_text,
-                            .isp = recorded->isp.empty()
-                                ? recorded->organization
-                                : recorded->isp,
+                            .isp = recorded->isp.empty() ? recorded->organization : recorded->isp,
                         });
                     if (!updated)
                         logger::warn{"failed to update login location for user {}", uid};
@@ -151,8 +154,11 @@ auto auth_service::login(login_request credentials, std::string client,
                 });
             if (!accepted)
             {
-                logger::warn{"login history task not accepted for user {}: {}",
-                    user->user_id, accepted.error().message()};
+                logger::warn{
+                    "login history task not accepted for user {}: {}",
+                    user->user_id,
+                    accepted.error().message()
+                };
             }
         }
         catch (const std::exception& err)
@@ -166,6 +172,5 @@ auto auth_service::login(login_request credentials, std::string client,
     }
     co_return token;
 }
-
 
 } // namespace cnetboot::system

@@ -10,28 +10,28 @@ export namespace cnetboot::framework::error {
 /** @brief Registered error code; every value owns exactly one registry entry. */
 enum class error_code : std::uint16_t
 {
-    ok = 0,                     ///< SYSTEM.OK
-    request_invalid_argument,   ///< REQUEST.INVALID_ARGUMENT
-    category_invalid,           ///< CHAT.CATEGORY_INVALID
-    ai_request_failed,          ///< AI.REQUEST_FAILED
-    upstream_unavailable,       ///< DEPENDENCY.UNAVAILABLE
-    auth_invalid_credentials,   ///< AUTH.INVALID_CREDENTIALS
-    auth_token_missing,         ///< AUTH.TOKEN_MISSING
-    auth_token_invalid,         ///< AUTH.TOKEN_INVALID
-    auth_token_expired,         ///< AUTH.TOKEN_EXPIRED
-    auth_forbidden,             ///< AUTH.FORBIDDEN
-    auth_account_locked,        ///< AUTH.ACCOUNT_LOCKED
-    auth_account_disabled,      ///< AUTH.ACCOUNT_DISABLED
-    user_not_found,             ///< USER.NOT_FOUND
-    user_conflict,              ///< USER.CONFLICT
-    role_not_found,             ///< ROLE.NOT_FOUND
-    role_conflict,              ///< ROLE.CONFLICT
-    permission_not_found,       ///< PERMISSION.NOT_FOUND
-    setting_not_found,          ///< SETTING.NOT_FOUND
-    request_method_not_allowed, ///< REQUEST.METHOD_NOT_ALLOWED
-    chat_session_not_found,     ///< CHAT.SESSION_NOT_FOUND
-    department_not_found,       ///< DEPARTMENT.NOT_FOUND
-    department_conflict,        ///< DEPARTMENT.CONFLICT
+    ok = 0,                       ///< SYSTEM.OK
+    request_invalid_argument,     ///< REQUEST.INVALID_ARGUMENT
+    category_invalid,             ///< CHAT.CATEGORY_INVALID
+    ai_request_failed,            ///< AI.REQUEST_FAILED
+    upstream_unavailable,         ///< DEPENDENCY.UNAVAILABLE
+    auth_invalid_credentials,     ///< AUTH.INVALID_CREDENTIALS
+    auth_token_missing,           ///< AUTH.TOKEN_MISSING
+    auth_token_invalid,           ///< AUTH.TOKEN_INVALID
+    auth_token_expired,           ///< AUTH.TOKEN_EXPIRED
+    auth_forbidden,               ///< AUTH.FORBIDDEN
+    auth_account_locked,          ///< AUTH.ACCOUNT_LOCKED
+    auth_account_disabled,        ///< AUTH.ACCOUNT_DISABLED
+    user_not_found,               ///< USER.NOT_FOUND
+    user_conflict,                ///< USER.CONFLICT
+    role_not_found,               ///< ROLE.NOT_FOUND
+    role_conflict,                ///< ROLE.CONFLICT
+    permission_not_found,         ///< PERMISSION.NOT_FOUND
+    setting_not_found,            ///< SETTING.NOT_FOUND
+    request_method_not_allowed,   ///< REQUEST.METHOD_NOT_ALLOWED
+    chat_session_not_found,       ///< CHAT.SESSION_NOT_FOUND
+    department_not_found,         ///< DEPARTMENT.NOT_FOUND
+    department_conflict,          ///< DEPARTMENT.CONFLICT
     request_rate_limited,         ///< REQUEST.RATE_LIMITED
     request_idempotency_conflict, ///< REQUEST.IDEMPOTENCY_CONFLICT
     tenant_invalid,               ///< TENANT.INVALID

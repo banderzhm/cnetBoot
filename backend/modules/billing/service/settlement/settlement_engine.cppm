@@ -21,7 +21,8 @@ using gas_credit_fn = std::function<void(std::string_view tenant_id, std::int64_
 class billing_engine
 {
 public:
-    billing_engine(payment_rail_registry& rails,
+    billing_engine(
+        payment_rail_registry& rails,
         cnetboot::framework::saas::tenant_capsule_store* capsules = nullptr,
         gas_credit_fn gas_creditor = {},
         cnetboot::framework::saas::event_spine* events = nullptr,
@@ -31,50 +32,60 @@ public:
     void set_gas_clawback(gas_credit_fn clawback) noexcept;
     auto hydrate(const billing_snapshot& snapshot) -> cnetmod::task<void>;
     // Per-instance maintenance, independent of the distributed reconciliation job.
-    auto trim_cache(std::size_t history_limit = 10000, std::size_t fact_limit = 2048) -> cnetmod::task<void>;
+    auto trim_cache(std::size_t history_limit = 10000, std::size_t fact_limit = 2048)
+        -> cnetmod::task<void>;
     [[nodiscard]] auto cache_metrics() const -> std::string;
     void register_plan(plan_definition plan);
 
     [[nodiscard]] auto create_subscription_checkout(
         const cnetboot::framework::saas::tenant_scope& scope,
-        std::string_view plan_id, std::string_view rail_name,
-        std::string idempotency_key, std::string return_url)
-        -> cnetmod::task<std::expected<checkout_result,
-            cnetboot::framework::error::error_code>>;
+        std::string_view plan_id,
+        std::string_view rail_name,
+        std::string idempotency_key,
+        std::string return_url)
+        -> cnetmod::task<std::expected<checkout_result, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto request_refund(
         const cnetboot::framework::saas::tenant_scope& scope,
-        std::string_view invoice_id, std::int64_t amount_minor,
-        std::string reason, clawback_policy clawback, std::string idempotency_key)
-        -> cnetmod::task<std::expected<refund_record,
-            cnetboot::framework::error::error_code>>;
+        std::string_view invoice_id,
+        std::int64_t amount_minor,
+        std::string reason,
+        clawback_policy clawback,
+        std::string idempotency_key)
+        -> cnetmod::task<std::expected<refund_record, cnetboot::framework::error::error_code>>;
 
-    [[nodiscard]] auto ingest_webhook(std::string_view rail, const header_table& headers, std::string_view body)
+    [[nodiscard]] auto ingest_webhook(
+        std::string_view rail,
+        const header_table& headers,
+        std::string_view body)
         -> cnetmod::task<std::expected<settlement_outcome, cnetboot::framework::error::error_code>>;
 
     /// Unified idempotent settlement entrypoint for both push webhooks and pull reconcilers.
     [[nodiscard]] auto ingest_fact(const payment_fact& fact)
-        -> cnetmod::task<std::expected<settlement_outcome,
-            cnetboot::framework::error::error_code>>;
+        -> cnetmod::task<std::expected<settlement_outcome, cnetboot::framework::error::error_code>>;
 
     /// Active pull reconciler: queries open invoices on their rails and settles confirmed facts.
     [[nodiscard]] auto reconcile_open_invoices(std::stop_token stop = {}) -> cnetmod::task<std::size_t>;
 
-    [[nodiscard]] auto find_invoice(const cnetboot::framework::saas::tenant_scope& scope,
+    [[nodiscard]] auto find_invoice(
+        const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view invoice_id) const
         -> cnetmod::task<std::expected<invoice_record, cnetboot::framework::error::error_code>>;
 
     /// Async reads use the configured store for cross-instance visibility. find_invoice reads local state.
-    [[nodiscard]] auto get_invoice(const cnetboot::framework::saas::tenant_scope& scope,
+    [[nodiscard]] auto get_invoice(
+        const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view invoice_id)
         -> cnetmod::task<std::expected<invoice_record, cnetboot::framework::error::error_code>>;
 
-    [[nodiscard]] auto find_subscription(const cnetboot::framework::saas::tenant_scope& scope,
+    [[nodiscard]] auto find_subscription(
+        const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view subscription_id) const
         -> cnetmod::task<std::expected<subscription_record, cnetboot::framework::error::error_code>>;
 
     /// Async reads use the configured store for cross-instance visibility. find_subscription reads local state.
-    [[nodiscard]] auto get_subscription(const cnetboot::framework::saas::tenant_scope& scope,
+    [[nodiscard]] auto get_subscription(
+        const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view subscription_id)
         -> cnetmod::task<std::expected<subscription_record, cnetboot::framework::error::error_code>>;
 
@@ -88,8 +99,14 @@ private:
     std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;
     auto settle_locked(const payment_fact&, std::stop_token, bool local_receipt = false)
         -> cnetmod::task<std::expected<settlement_outcome, cnetboot::framework::error::error_code>>;
-    auto refund_locked(const cnetboot::framework::saas::tenant_scope&, std::string_view,
-        std::int64_t, std::string, clawback_policy, std::string, std::stop_token)
+    auto refund_locked(
+        const cnetboot::framework::saas::tenant_scope&,
+        std::string_view,
+        std::int64_t,
+        std::string,
+        clawback_policy,
+        std::string,
+        std::stop_token)
         -> cnetmod::task<std::expected<refund_record, cnetboot::framework::error::error_code>>;
     payment_rail_registry* rails_;
     cnetboot::framework::saas::tenant_capsule_store* capsules_{nullptr};
@@ -101,20 +118,29 @@ private:
 
     mutable cnetmod::async_shared_mutex state_;
     // Synchronous scrapes never enter the coroutine wait queue.
-    struct cache_stats {
+    struct cache_stats
+    {
         std::atomic_size_t invoices{}, subscriptions{}, refunds{}, events{}, unresolved{};
         std::atomic_uint64_t evictions{};
     } stats_;
-    struct cache_write {
+    struct cache_write
+    {
         billing_engine& owner;
         cnetmod::async_unique_lock_guard guard;
         explicit cache_write(billing_engine& engine) noexcept
-            : owner(engine), guard(engine.state_, std::adopt_lock) {}
+            : owner(engine),
+              guard(engine.state_, std::adopt_lock)
+        {}
         ~cache_write();
     };
     using checkout_key = std::pair<std::string, std::string>;
     // Stable map nodes let a coroutine release its reservation even on unwinding.
-    enum class checkout_phase { idle, active, uncertain };
+    enum class checkout_phase
+    {
+        idle,
+        active,
+        uncertain
+    };
     std::map<checkout_key, std::atomic<checkout_phase>> checkouts_;
     std::size_t sweep_at_{64};
     std::map<checkout_key, std::pair<std::string, checkout_session>> local_sessions_;

@@ -10,8 +10,7 @@ namespace cnetboot::system {
 namespace {
 
 template <typename T>
-[[nodiscard]] auto failure_of(const cnetmod::orm::model_result<T>& result)
-    -> std::string
+[[nodiscard]] auto failure_of(const cnetmod::orm::model_result<T>& result) -> std::string
 {
     if (!result.error_msg.empty())
         return result.error_msg;
@@ -20,9 +19,10 @@ template <typename T>
     return "database operation failed";
 }
 
-[[nodiscard]] auto build_level(std::int64_t parent_id,
-    const std::vector<sys_dept>& source, std::set<std::int64_t>& ancestry)
-    -> std::vector<department_node>
+[[nodiscard]] auto build_level(
+    std::int64_t parent_id,
+    const std::vector<sys_dept>& source,
+    std::set<std::int64_t>& ancestry) -> std::vector<department_node>
 {
     std::vector<const sys_dept*> children;
     for (const auto& department : source)
@@ -45,8 +45,10 @@ template <typename T>
     return result;
 }
 
-[[nodiscard]] auto is_descendant(std::int64_t candidate,
-    std::int64_t root, const std::vector<sys_dept>& source) -> bool
+[[nodiscard]] auto is_descendant(
+    std::int64_t candidate,
+    std::int64_t root,
+    const std::vector<sys_dept>& source) -> bool
 {
     auto cursor = candidate;
     std::set<std::int64_t> visited;
@@ -67,15 +69,14 @@ template <typename T>
 department_service::department_service(
     cnetmod::application::managed_repository<sys_dept> departments,
     cnetmod::application::managed_repository<sys_user> users)
-    : departments_(std::move(departments)), users_(std::move(users))
-{
-}
+    : departments_(std::move(departments)),
+      users_(std::move(users))
+{}
 
 auto department_service::get(std::int64_t department_id)
     -> cnetmod::task<std::expected<std::optional<sys_dept>, cnetboot::framework::error::error_code>>
 {
-    auto result = co_await departments_.get_by_id(
-        cnetmod::orm::param_value::from_int(department_id));
+    auto result = co_await departments_.get_by_id(cnetmod::orm::param_value::from_int(department_id));
     if (!result.ok())
         co_return std::unexpected(storage_failure("department", result));
     co_return result.first();
@@ -132,8 +133,7 @@ auto department_service::update(sys_dept department)
     auto all = co_await list();
     if (!all)
         co_return std::unexpected(all.error());
-    if (department.parent_id > 0 &&
-        is_descendant(department.parent_id, department.dept_id, *all))
+    if (department.parent_id > 0 && is_descendant(department.parent_id, department.dept_id, *all))
         co_return std::unexpected(error_code::department_conflict);
     auto result = co_await departments_.update_by_id(department);
     if (!result.ok())
@@ -160,8 +160,7 @@ auto department_service::remove(std::int64_t department_id)
     if (!users.data.empty() && users.data.front())
         co_return std::unexpected(error_code::department_conflict);
 
-    auto removed = co_await departments_.remove_by_id(
-        cnetmod::orm::param_value::from_int(department_id));
+    auto removed = co_await departments_.remove_by_id(cnetmod::orm::param_value::from_int(department_id));
     if (!removed.ok())
         co_return std::unexpected(storage_failure("department", removed));
     co_return {};

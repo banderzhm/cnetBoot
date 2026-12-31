@@ -12,11 +12,9 @@ import cnetboot.framework.concurrency.distributed_lock;
 
 export namespace cnetboot::framework::scheduler {
 
-using job_handler_fn =
-    std::function<cnetmod::task<std::expected<void, std::string>>()>;
+using job_handler_fn = std::function<cnetmod::task<std::expected<void, std::string>>()>;
 
-using job_sleep_fn = std::function<cnetmod::task<bool>(
-    std::chrono::milliseconds, cnetmod::cancel_token&)>;
+using job_sleep_fn = std::function<cnetmod::task<bool>(std::chrono::milliseconds, cnetmod::cancel_token&)>;
 
 using job_spawn_fn = std::function<std::expected<void, std::error_code>(
     std::string,
@@ -26,7 +24,10 @@ struct job_context
 {
     std::string_view owner;
     std::stop_token cancellation;
-    [[nodiscard]] auto cancelled() const noexcept -> bool { return cancellation.stop_requested(); }
+    [[nodiscard]] auto cancelled() const noexcept -> bool
+    {
+        return cancellation.stop_requested();
+    }
 };
 
 struct scheduled_job_definition
@@ -62,16 +63,13 @@ enum class job_run_outcome
     failed,
 };
 
-class distributed_job_scheduler
-    : public std::enable_shared_from_this<distributed_job_scheduler>
+class distributed_job_scheduler : public std::enable_shared_from_this<distributed_job_scheduler>
 {
 public:
     explicit distributed_job_scheduler(
-        std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager>
-            locks) noexcept;
+        std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks) noexcept;
 
-    [[nodiscard]] auto register_job(scheduled_job_definition job)
-        -> std::expected<void, std::string>;
+    [[nodiscard]] auto register_job(scheduled_job_definition job) -> std::expected<void, std::string>;
 
     [[nodiscard]] auto run_once(std::string_view job_name)
         -> cnetmod::task<std::expected<job_run_outcome, std::string>>;
@@ -123,8 +121,11 @@ private:
 
     [[nodiscard]] auto spawn_job_loop(const host& runtime, const scheduled_job_definition& job)
         -> std::expected<void, std::error_code>;
-    [[nodiscard]] static auto is_entry_stalled(const registry&, const scheduled_job_definition&,
-        const execution&, clock::time_point now) noexcept -> bool;
+    [[nodiscard]] static auto is_entry_stalled(
+        const registry&,
+        const scheduled_job_definition&,
+        const execution&,
+        clock::time_point now) noexcept -> bool;
     void detach(const std::shared_ptr<const host>& runtime);
 
     std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;

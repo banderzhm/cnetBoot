@@ -15,7 +15,8 @@ export namespace cnetboot::system {
 class mysql_role_mapper final : public role_mapper
 {
 public:
-    mysql_role_mapper(cnetmod::application::managed_repository<sys_role> roles,
+    mysql_role_mapper(
+        cnetmod::application::managed_repository<sys_role> roles,
         std::shared_ptr<system_mapper_registry> registry);
 
     [[nodiscard]] auto find_by_user_id(std::int64_t user_id)

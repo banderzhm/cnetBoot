@@ -26,7 +26,9 @@ struct gas_ledger_record
 
 } // namespace cnetboot::framework::saas
 
-CNETMOD_MODEL(cnetboot::framework::saas::gas_ledger_record, "saas_gas_ledger",
+CNETMOD_MODEL(
+    cnetboot::framework::saas::gas_ledger_record,
+    "saas_gas_ledger",
     CNETMOD_FIELD(id, "id", bigint, PK | AUTO_INC),
     CNETMOD_FIELD(reservation_id, "reservation_id", varchar),
     CNETMOD_FIELD(tenant_id, "tenant_id", varchar),
@@ -44,8 +46,7 @@ public:
     explicit mysql_gas_ledger_writer(
         cnetmod::application::managed_repository<gas_ledger_record> ledger) noexcept;
 
-    [[nodiscard]] auto append(const ledger_entry& entry)
-        -> cnetmod::task<std::expected<void, std::string>>;
+    [[nodiscard]] auto append(const ledger_entry& entry) -> cnetmod::task<std::expected<void, std::string>>;
 
 private:
     cnetmod::application::managed_repository<gas_ledger_record> ledger_;

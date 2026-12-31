@@ -17,15 +17,14 @@ export namespace cnetboot::system {
 class role_service
 {
 public:
-    role_service(cnetmod::application::managed_repository<sys_role> roles,
+    role_service(
+        cnetmod::application::managed_repository<sys_role> roles,
         cnetmod::application::managed_repository<sys_user_role> user_roles,
         cnetmod::application::managed_repository<sys_role_dept> role_depts);
 
     [[nodiscard]] auto get(std::int64_t role_id)
         -> cnetmod::task<std::expected<std::optional<sys_role>, cnetboot::framework::error::error_code>>;
-    [[nodiscard]] auto page(
-        cnetboot::framework::pagination::page_request page,
-        std::string_view role_name)
+    [[nodiscard]] auto page(cnetboot::framework::pagination::page_request page, std::string_view role_name)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<sys_role>,
             cnetboot::framework::error::error_code>>;
@@ -39,12 +38,12 @@ public:
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto roles_for_user(std::int64_t user_id)
         -> cnetmod::task<std::expected<std::vector<sys_role>, cnetboot::framework::error::error_code>>;
-    [[nodiscard]] auto assign_to_user(std::int64_t user_id,
-        std::span<const std::int64_t> role_ids)
+    [[nodiscard]] auto assign_to_user(std::int64_t user_id, std::span<const std::int64_t> role_ids)
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto department_ids(std::int64_t role_id)
         -> cnetmod::task<std::expected<std::vector<std::int64_t>, cnetboot::framework::error::error_code>>;
-    [[nodiscard]] auto assign_departments(std::int64_t role_id,
+    [[nodiscard]] auto assign_departments(
+        std::int64_t role_id,
         std::span<const std::int64_t> department_ids)
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
 

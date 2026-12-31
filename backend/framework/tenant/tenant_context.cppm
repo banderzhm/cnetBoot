@@ -33,18 +33,16 @@ struct tenant_context
 [[nodiscard]] auto validate_tenant_options(const tenant_options& options)
     -> std::expected<void, std::string>;
 
-[[nodiscard]] auto scoped_cache_key(
-    std::string_view tenant_id, std::string_view key) -> std::string;
+[[nodiscard]] auto scoped_cache_key(std::string_view tenant_id, std::string_view key) -> std::string;
 
-[[nodiscard]] auto current_tenant(const cnetmod::http::request_context& request)
-    -> std::string_view;
+[[nodiscard]] auto current_tenant(const cnetmod::http::request_context& request) -> std::string_view;
 
-[[nodiscard]] auto tenant_middleware(tenant_options options = {})
-    -> cnetmod::http::middleware_fn;
+[[nodiscard]] auto tenant_middleware(tenant_options options = {}) -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::framework::tenant
 
-CNETMOD_JSON(cnetboot::framework::tenant::tenant_options,
+CNETMOD_JSON(
+    cnetboot::framework::tenant::tenant_options,
     CNETMOD_JSON_FIELD(enabled),
     CNETMOD_JSON_FIELD(require_header),
     CNETMOD_JSON_FIELD(header_name),

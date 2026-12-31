@@ -19,8 +19,7 @@ auto permission_sql() -> const cnetboot::framework::db::mysql_statements&
 }
 } // namespace
 
-auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalog)
-    -> std::string
+auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalog) -> std::string
 {
     std::string sql = "-- Auto-generated idempotent RBAC permission seed\n";
     for (const auto& item : catalog)
@@ -33,22 +32,25 @@ auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalo
     return sql;
 }
 
-auto sync_mysql_permissions(const cnetmod::http::router& routes,
-    cnetmod::application::mysql_service& mysql)
+auto sync_mysql_permissions(const cnetmod::http::router& routes, cnetmod::application::mysql_service& mysql)
     -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
-    co_return co_await sync_permissions(routes, [&mysql](const permission_descriptor& item)
-        -> cnetmod::task<std::expected<void, std::string>>
-    {
-        auto conn = co_await mysql.acquire();
-        if (!conn) co_return std::unexpected{conn.error().message()};
-        cnetmod::orm::param_context parameters;
-        parameters.set("code", item.code);
-        auto result = co_await permission_sql().execute(
-            conn->get(), "PermissionMapper.insertMissing", std::move(parameters));
-        if (!result.ok()) co_return std::unexpected{result.error_msg};
-        co_return {};
-    });
+    co_return co_await sync_permissions(
+        routes,
+        [&mysql](const permission_descriptor& item) -> cnetmod::task<std::expected<void, std::string>> {
+            auto conn = co_await mysql.acquire();
+            if (!conn)
+                co_return std::unexpected{conn.error().message()};
+            cnetmod::orm::param_context parameters;
+            parameters.set("code", item.code);
+            auto result = co_await permission_sql().execute(
+                conn->get(),
+                "PermissionMapper.insertMissing",
+                std::move(parameters));
+            if (!result.ok())
+                co_return std::unexpected{result.error_msg};
+            co_return {};
+        });
 }
 
 } // namespace cnetboot::security

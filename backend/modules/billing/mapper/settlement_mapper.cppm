@@ -37,47 +37,69 @@ struct settlement_mapper
 {
     cnetboot::framework::transaction::transaction_backend* transaction{};
     std::function<cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>(
-        const invoice_record&, const subscription_record&, const checkout_session&)> commit_checkout;
-    std::function<cnetmod::task<std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>(
-        const invoice_record&, std::string_view, bool)> begin_checkout;
+        const invoice_record&,
+        const subscription_record&,
+        const checkout_session&)>
+        commit_checkout;
+    std::function<cnetmod::task<
+        std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>(
+        const invoice_record&,
+        std::string_view,
+        bool)>
+        begin_checkout;
     std::function<cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>(
-        const refund_record&, const invoice_record&)> reserve_refund;
+        const refund_record&,
+        const invoice_record&)>
+        reserve_refund;
     std::function<cnetmod::task<std::expected<void, std::string>>(const refund_record&)> attach_receipt;
     std::function<cnetmod::task<std::expected<std::optional<refund_record>, std::string>>(
-        std::string_view, std::string_view)> refund_by_key;
+        std::string_view,
+        std::string_view)>
+        refund_by_key;
 
     /// Optional single-connection atomic DB transaction commit (preferred in production).
     /// Returns true if newly committed, false if already deduplicated in DB.
-    std::function<cnetmod::task<std::expected<bool, std::string>>(
-        const settlement_commit_bundle&)> commit_atomic;
+    std::function<cnetmod::task<std::expected<bool, std::string>>(const settlement_commit_bundle&)>
+        commit_atomic;
 
     std::function<cnetmod::task<std::expected<void, std::string>>(const invoice_record&)> save_invoice;
-    std::function<cnetmod::task<std::expected<void, std::string>>(const subscription_record&)> save_subscription;
+    std::function<cnetmod::task<std::expected<void, std::string>>(const subscription_record&)>
+        save_subscription;
     std::function<cnetmod::task<std::expected<void, std::string>>(const refund_record&)> save_refund;
     std::function<cnetmod::task<std::expected<void, std::string>>(const journal_entry&)> append_journal;
     std::function<cnetmod::task<std::expected<void, std::string>>(
-        const cnetboot::framework::saas::tenant_capsule&)> save_capsule;
+        const cnetboot::framework::saas::tenant_capsule&)>
+        save_capsule;
     /// Durable cross-instance fact deduplication: returns true if newly inserted, false if duplicate.
     std::function<cnetmod::task<std::expected<bool, std::string>>(const payment_fact&)> record_payment_fact;
     /// Durable transactional outbox append executed in the same transaction boundary.
     std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
-        cnetboot::framework::outbox::outbox_event)> append_outbox;
+        cnetboot::framework::outbox::outbox_event)>
+        append_outbox;
 
     std::function<cnetmod::task<std::expected<std::optional<std::string>, std::string>>(
-        std::string_view, std::string_view)> checkout_invoice_id;
+        std::string_view,
+        std::string_view)>
+        checkout_invoice_id;
 
     // Optional single-snapshot replay for database-backed checkouts.
-    std::function<cnetmod::task<std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>(
-        std::string_view, std::string_view, std::string_view)> lookup_checkout;
+    std::function<cnetmod::task<
+        std::expected<std::optional<checkout_result>, cnetboot::framework::error::error_code>>(
+        std::string_view,
+        std::string_view,
+        std::string_view)>
+        lookup_checkout;
 
     /// Cache-aside DB fallback loaders used when bounded startup hydration does not
     /// contain a historical invoice (e.g. paid invoice refunded after restart).
     std::function<cnetmod::task<std::expected<std::optional<invoice_record>, std::string>>(
-        std::string_view)> load_invoice;
+        std::string_view)>
+        load_invoice;
     std::function<cnetmod::task<std::expected<std::optional<subscription_record>, std::string>>(
-        std::string_view)> load_subscription;
-    std::function<cnetmod::task<std::expected<std::optional<refund_record>, std::string>>(
-        std::string_view)> load_refund;
+        std::string_view)>
+        load_subscription;
+    std::function<cnetmod::task<std::expected<std::optional<refund_record>, std::string>>(std::string_view)>
+        load_refund;
 };
 
 } // namespace cnetboot::billing

@@ -14,8 +14,8 @@ import cnetboot.framework.scheduler.job_scheduler;
 
 export namespace cnetboot::bootstrap {
 
-class billing_module final : public module<billing_module,
-    inject<billing::billing_service, billing::billing_engine>>
+class billing_module final
+    : public module<billing_module, inject<billing::billing_service, billing::billing_engine>>
 {
 public:
     static constexpr bool needs_business_platform = true;
@@ -23,8 +23,7 @@ public:
 
     static constexpr std::string_view module_name{"billing"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] static auto configure_components(
-        cnetmod::application::registration_context& context)
+    [[nodiscard]] static auto configure_components(cnetmod::application::registration_context& context)
         -> std::expected<void, std::string>;
     [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string>;

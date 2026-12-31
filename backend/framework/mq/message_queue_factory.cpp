@@ -9,9 +9,10 @@ import cnetmod.io.io_context;
 import cnetmod.protocol.redis;
 import cnetboot.framework.config.saas_settings;
 namespace cnetboot::framework::mq {
-auto make_message_queue(const cnetboot::framework::config::mq_options& options,
-    cnetmod::redis::redis_template* redis, cnetmod::io_context* io)
-    -> std::expected<std::shared_ptr<message_queue>, std::string>
+auto make_message_queue(
+    const cnetboot::framework::config::mq_options& options,
+    cnetmod::redis::redis_template* redis,
+    cnetmod::io_context* io) -> std::expected<std::shared_ptr<message_queue>, std::string>
 {
     if (const auto valid = cnetboot::framework::config::validate_mq_options(options); !valid)
         return std::unexpected{valid.error()};
@@ -33,8 +34,7 @@ auto make_message_queue(const cnetboot::framework::config::mq_options& options,
             return std::unexpected{"mq.backend=amqp requires an active io_context"};
         return detail::make_amqp091(*io, options);
 #else
-        return std::unexpected{
-            "mq.backend=amqp requires cnetmod built with -DCNETMOD_ENABLE_AMQP091=ON"};
+        return std::unexpected{"mq.backend=amqp requires cnetmod built with -DCNETMOD_ENABLE_AMQP091=ON"};
 #endif
     }
     if (options.backend == "amqp10")
@@ -44,8 +44,7 @@ auto make_message_queue(const cnetboot::framework::config::mq_options& options,
             return std::unexpected{"mq.backend=amqp10 requires an active io_context"};
         return detail::make_amqp10(*io, options);
 #else
-        return std::unexpected{
-            "mq.backend=amqp10 requires cnetmod built with -DCNETMOD_ENABLE_AMQP10=ON"};
+        return std::unexpected{"mq.backend=amqp10 requires cnetmod built with -DCNETMOD_ENABLE_AMQP10=ON"};
 #endif
     }
     if (options.backend == "kafka")
@@ -55,8 +54,7 @@ auto make_message_queue(const cnetboot::framework::config::mq_options& options,
             return std::unexpected{"mq.backend=kafka requires an active io_context"};
         return detail::make_kafka(*io, options);
 #else
-        return std::unexpected{
-            "mq.backend=kafka requires cnetmod built with -DCNETMOD_ENABLE_KAFKA=ON"};
+        return std::unexpected{"mq.backend=kafka requires cnetmod built with -DCNETMOD_ENABLE_KAFKA=ON"};
 #endif
     }
     if (options.backend == "mqtt")
@@ -66,8 +64,7 @@ auto make_message_queue(const cnetboot::framework::config::mq_options& options,
             return std::unexpected{"mq.backend=mqtt requires an active io_context"};
         return detail::make_mqtt(*io, options);
 #else
-        return std::unexpected{
-            "mq.backend=mqtt requires cnetmod built with -DCNETMOD_ENABLE_MQTT=ON"};
+        return std::unexpected{"mq.backend=mqtt requires cnetmod built with -DCNETMOD_ENABLE_MQTT=ON"};
 #endif
     }
     return std::unexpected{std::format("unsupported mq.backend '{}'", options.backend)};

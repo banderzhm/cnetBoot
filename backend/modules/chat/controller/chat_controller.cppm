@@ -15,7 +15,7 @@ import cnetboot.framework.web.openapi;
 
 export namespace cnetboot::chat {
 
-template<class Resolve>
+template <class Resolve>
 void bind_chat(cnetboot::framework::web::service_api<chat_service, Resolve> service)
 {
     service.template crud<detail::session_resource>();

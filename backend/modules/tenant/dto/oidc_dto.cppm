@@ -19,8 +19,7 @@ struct oidc_callback_request
 
     void validate(cnetboot::framework::web::validator& v) const
     {
-        v.required("code", code.value_or(""))
-            .required("state", state.value_or(""));
+        v.required("code", code.value_or("")).required("state", state.value_or(""));
     }
 };
 

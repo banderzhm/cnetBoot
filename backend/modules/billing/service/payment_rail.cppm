@@ -9,7 +9,6 @@ export namespace cnetboot::billing {
 
 using header_table = std::map<std::string, std::string, std::less<>>;
 
-
 /**
  * @brief Thin, stateless wire-protocol rail for one payment provider
  *        (e.g. alipay, wechat_pay, stripe). Holds zero subscription/billing business logic.
@@ -24,7 +23,6 @@ protected:
         -> std::string_view;
 
 public:
-
     [[nodiscard]] virtual auto name() const noexcept -> std::string_view = 0;
 
     [[nodiscard]] virtual auto create_checkout(const checkout_request& req)
@@ -34,23 +32,23 @@ public:
         -> cnetmod::task<std::expected<refund_receipt, std::string>> = 0;
 
     [[nodiscard]] virtual auto verify_and_parse_webhook(
-        const header_table& headers, std::string_view body,
+        const header_table& headers,
+        std::string_view body,
         std::int64_t now_sec = 0) const
         -> std::expected<payment_fact, cnetboot::framework::error::error_code> = 0;
 
-    [[nodiscard]] virtual auto query_status(std::string_view invoice_id,
+    [[nodiscard]] virtual auto query_status(
+        std::string_view invoice_id,
         std::string_view external_payment_id)
         -> cnetmod::task<std::expected<std::optional<payment_fact>, std::string>> = 0;
 };
-
 
 class payment_rail_registry
 {
 public:
     void register_rail(std::shared_ptr<payment_rail> rail);
 
-    [[nodiscard]] auto find(std::string_view name) const
-        -> std::shared_ptr<payment_rail>;
+    [[nodiscard]] auto find(std::string_view name) const -> std::shared_ptr<payment_rail>;
 
     [[nodiscard]] auto names() const -> std::vector<std::string>;
 

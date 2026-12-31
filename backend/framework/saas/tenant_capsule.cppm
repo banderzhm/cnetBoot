@@ -5,7 +5,6 @@ import std;
 
 export namespace cnetboot::framework::saas {
 
-
 struct tenant_capsule
 {
     std::string tenant_id;
@@ -14,10 +13,10 @@ struct tenant_capsule
     std::vector<std::string> allowed_models; ///< Empty allows all configured models.
     bool allow_thinking{true};
     bool allow_fast_mode{false};
-    int max_thinking_budget{0};              ///< 0 means unlimited.
+    int max_thinking_budget{0}; ///< 0 means unlimited.
     std::uint32_t max_concurrent_streams{4};
-    bool gas_exempt{false};                  ///< True for BYOK tenants billed externally.
-    std::string byok_provider;               ///< Optional tenant-owned provider override.
+    bool gas_exempt{false};    ///< True for BYOK tenants billed externally.
+    std::string byok_provider; ///< Optional tenant-owned provider override.
     std::set<std::string, std::less<>> features;
 
     [[nodiscard]] auto allows_model(std::string_view model) const noexcept -> bool;
@@ -25,9 +24,7 @@ struct tenant_capsule
     [[nodiscard]] auto clamp_thinking_budget(int requested) const noexcept -> int;
 };
 
-
 class tenant_scope_issuer;
-
 
 /**
  * @brief Unforgeable capability token granting tenant-scoped access.
@@ -52,7 +49,6 @@ private:
     bool system_admin_{false};
 };
 
-
 class tenant_capsule_store
 {
 public:
@@ -60,12 +56,10 @@ public:
 
     void put(tenant_capsule capsule);
     /// Publish a complete snapshot and merge concurrent tenant updates on conflict.
-    void replace_all(std::vector<tenant_capsule> capsules,
-        std::uint64_t expected_base_version = 0);
+    void replace_all(std::vector<tenant_capsule> capsules, std::uint64_t expected_base_version = 0);
     void invalidate(std::string_view tenant_id);
 
-    [[nodiscard]] auto find(std::string_view tenant_id) const
-        -> std::shared_ptr<const tenant_capsule>;
+    [[nodiscard]] auto find(std::string_view tenant_id) const -> std::shared_ptr<const tenant_capsule>;
 
     [[nodiscard]] auto snapshot_version() const noexcept -> std::uint64_t
     {
@@ -73,8 +67,7 @@ public:
     }
 
 private:
-    using snapshot_map =
-        std::map<std::string, std::shared_ptr<const tenant_capsule>, std::less<>>;
+    using snapshot_map = std::map<std::string, std::shared_ptr<const tenant_capsule>, std::less<>>;
 
     struct state
     {
@@ -87,14 +80,14 @@ private:
     std::atomic<std::uint64_t> epoch_{1};
 };
 
-
 class tenant_scope_issuer
 {
 public:
     [[nodiscard]] static auto issue(std::shared_ptr<const tenant_capsule> capsule)
         -> std::optional<tenant_scope>;
 
-    [[nodiscard]] static auto issue_from_store(const tenant_capsule_store& store,
+    [[nodiscard]] static auto issue_from_store(
+        const tenant_capsule_store& store,
         std::string_view tenant_id) -> std::optional<tenant_scope>;
 
     [[nodiscard]] static auto issue_system_admin(std::string actor_id) -> tenant_scope;

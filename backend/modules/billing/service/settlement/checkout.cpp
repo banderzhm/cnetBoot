@@ -19,10 +19,12 @@ namespace tx = cnetboot::framework::transaction;
 
 } // namespace
 
-auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scope,
-    std::string_view plan_id, std::string_view rail_name,
-    std::string idempotency_key, std::string return_url)
-    -> cnetmod::task<std::expected<checkout_result, error_code>>
+auto billing_engine::create_subscription_checkout(
+    const saas::tenant_scope& scope,
+    std::string_view plan_id,
+    std::string_view rail_name,
+    std::string idempotency_key,
+    std::string return_url) -> cnetmod::task<std::expected<checkout_result, error_code>>
 {
     if (idempotency_key.empty())
         co_return std::unexpected{error_code::request_invalid_argument};
@@ -36,14 +38,17 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
     subscription_record sub;
     bool already_created = false;
     const checkout_key idem_key{std::string{scope.tenant_id()}, idempotency_key};
-    struct reservation {
+    struct reservation
+    {
         std::atomic_size_t& unresolved;
         std::atomic<checkout_phase>* slot{};
         bool uncertain{};
         ~reservation()
         {
-            if (!slot) return;
-            if (uncertain) ++unresolved;
+            if (!slot)
+                return;
+            if (uncertain)
+                ++unresolved;
             slot->store(uncertain ? checkout_phase::uncertain : checkout_phase::idle);
         }
     } pending{stats_.unresolved};
@@ -71,7 +76,8 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
             co_return std::unexpected{error_code::request_idempotency_conflict};
         pending.slot = &slot;
         reconcile = pending.uncertain = previous == checkout_phase::uncertain;
-        if (reconcile) --stats_.unresolved;
+        if (reconcile)
+            --stats_.unresolved;
         plan = plan_it->second;
         if (auto it = invoice_idem_.find(idem_key); it != invoice_idem_.end())
             known_id = it->second;
@@ -85,7 +91,8 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         {
             const auto& inv = (**row).invoice;
             if (inv.tenant_id != idem_key.first || inv.idempotency_key != idem_key.second ||
-                inv.plan_id != plan_id || inv.rail_name != rail->name() || inv.status != invoice_status::open)
+                inv.plan_id != plan_id || inv.rail_name != rail->name() ||
+                inv.status != invoice_status::open)
                 co_return std::unexpected{error_code::request_idempotency_conflict};
             // A replay can recover a lost commit reply. Keep the open invoice
             // available to the reconciler without overwriting a newer webhook.
@@ -97,15 +104,18 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
             pending.uncertain = false;
             co_return std::move(**row);
         }
-        if (known_id) co_return std::unexpected{error_code::system_commit_unknown};
+        if (known_id)
+            co_return std::unexpected{error_code::system_commit_unknown};
     }
     // A bounded startup snapshot can omit an older key. Resolve it before
     // contacting the provider, without holding a lock across I/O.
     if (!known_id && sink_.checkout_invoice_id)
     {
         auto id = co_await sink_.checkout_invoice_id(idem_key.first, idem_key.second);
-        if (!id && reconcile) co_return std::unexpected{error_code::system_commit_unknown};
-        if (!id) co_return std::unexpected{error_code::upstream_unavailable};
+        if (!id && reconcile)
+            co_return std::unexpected{error_code::system_commit_unknown};
+        if (!id)
+            co_return std::unexpected{error_code::upstream_unavailable};
         known_id = std::move(*id);
     }
     // An absent row does not prove rollback after losing a commit reply.
@@ -114,7 +124,8 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
     if (known_id)
     {
         auto loaded = co_await hydrate_invoice(*known_id);
-        if (!loaded) co_return std::unexpected{loaded.error()};
+        if (!loaded)
+            co_return std::unexpected{loaded.error()};
     }
     {
         co_await state_.lock();
@@ -170,8 +181,10 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
     if (sink_.begin_checkout)
     {
         auto previous = co_await sink_.begin_checkout(invoice, return_url, already_created);
-        if (!previous) co_return std::unexpected{previous.error()};
-        if (*previous) co_return checkout_result{invoice, sub, std::move(**previous)};
+        if (!previous)
+            co_return std::unexpected{previous.error()};
+        if (*previous)
+            co_return checkout_result{invoice, sub, std::move(**previous)};
     }
     if (already_created)
     {
@@ -183,26 +196,27 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         co_return checkout_result{invoice, sub, it->second.second};
     }
 
-    auto session = co_await rail->create_checkout(checkout_request{
-        .invoice_id = invoice.invoice_id,
-        .tenant_id = invoice.tenant_id,
-        .description = plan.name,
-        .amount = invoice.amount,
-        .return_url = return_url,
-        .idempotency_key = std::move(idempotency_key),
-    });
+    auto session = co_await rail->create_checkout(
+        checkout_request{
+            .invoice_id = invoice.invoice_id,
+            .tenant_id = invoice.tenant_id,
+            .description = plan.name,
+            .amount = invoice.amount,
+            .return_url = return_url,
+            .idempotency_key = std::move(idempotency_key),
+        });
     if (!session)
     {
         pending.uncertain = static_cast<bool>(sink_.begin_checkout);
-        co_return std::unexpected{pending.uncertain ? error_code::system_commit_unknown :
-            error_code::upstream_unavailable};
+        co_return std::unexpected{
+            pending.uncertain ? error_code::system_commit_unknown : error_code::upstream_unavailable
+        };
     }
 
     {
         invoice.external_payment_id = session->external_payment_id;
 
-        auto persist_all = [&]() -> cnetmod::task<std::expected<void, std::string>>
-        {
+        auto persist_all = [&]() -> cnetmod::task<std::expected<void, std::string>> {
             if (sink_.save_subscription)
             {
                 const auto saved_sub = co_await sink_.save_subscription(sub);
@@ -225,18 +239,21 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
             auto result = co_await sink_.commit_checkout(invoice, sub, *session);
             if (!result)
             {
-                pending.uncertain = sink_.begin_checkout || result.error() == error_code::system_commit_unknown;
-                co_return std::unexpected{pending.uncertain ? error_code::system_commit_unknown : result.error()};
+                pending.uncertain = sink_.begin_checkout ||
+                    result.error() == error_code::system_commit_unknown;
+                co_return std::unexpected{
+                    pending.uncertain ? error_code::system_commit_unknown : result.error()
+                };
             }
         }
         else if (sink_.transaction != nullptr)
         {
             tx::unit_of_work uow{*sink_.transaction};
             persisted = co_await uow.execute<void>(
-                [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
-                {
+                [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>> {
                     co_return co_await persist_all();
-                }, &checkout);
+                },
+                &checkout);
             if (checkout.state == tx::transaction_state::commit_unknown)
             {
                 pending.uncertain = true;
@@ -255,7 +272,8 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
         subscriptions_.insert_or_assign(sub.subscription_id, sub);
         invoices_.insert_or_assign(invoice.invoice_id, invoice);
         invoice_idem_.insert_or_assign(idem_key, invoice.invoice_id);
-        if (!sink_.begin_checkout) local_sessions_[idem_key] = {std::move(return_url), *session};
+        if (!sink_.begin_checkout)
+            local_sessions_[idem_key] = {std::move(return_url), *session};
     }
 
     co_return checkout_result{

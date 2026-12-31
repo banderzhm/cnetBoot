@@ -18,9 +18,8 @@ auto parameters::parse(std::string_view raw) -> std::expected<parameters, bindin
         {
             const auto equal = part.find('=');
             auto key = cnetmod::http::url_decode(part.substr(0, equal));
-            auto text = equal == std::string_view::npos
-                ? std::string{}
-                : cnetmod::http::url_decode(part.substr(equal + 1));
+            auto text = equal == std::string_view::npos ? std::string{}
+                                                        : cnetmod::http::url_decode(part.substr(equal + 1));
             if (key.empty())
                 return std::unexpected{binding_error{binding_error_kind::invalid, {}}};
             if (!result.values_.emplace(key, std::move(text)).second)
@@ -68,7 +67,6 @@ auto value(std::string_view query, std::string_view key) -> std::optional<std::s
     return cnetmod::http::url_decode(found->second);
 }
 
-
 auto integer(std::string_view query, std::string_view key) -> std::optional<int>
 {
     const auto text = value(query, key);
@@ -81,7 +79,6 @@ auto integer(std::string_view query, std::string_view key) -> std::optional<int>
     return result;
 }
 
-
 auto integer_list(std::string_view query, std::string_view key) -> std::optional<std::vector<int>>
 {
     const auto text = value(query, key);
@@ -93,7 +90,8 @@ auto integer_list(std::string_view query, std::string_view key) -> std::optional
     while (position <= list.size())
     {
         const auto separator = list.find(',', position);
-        const auto item = list.substr(position,
+        const auto item = list.substr(
+            position,
             separator == std::string_view::npos ? std::string_view::npos : separator - position);
         if (item.empty())
             return std::nullopt;
@@ -120,8 +118,7 @@ auto path_id(std::string_view raw) -> std::optional<std::uint64_t>
     return result;
 }
 
-auto page(std::string_view query,
-    cnetboot::framework::pagination::page_bounds bounds)
+auto page(std::string_view query, cnetboot::framework::pagination::page_bounds bounds)
     -> cnetboot::framework::pagination::page_request
 {
     namespace pg = cnetboot::framework::pagination;
@@ -136,10 +133,8 @@ auto page(std::string_view query,
     return pg::normalize(req, bounds);
 }
 
-auto strict_page(std::string_view query,
-    cnetboot::framework::pagination::page_bounds bounds)
-    -> std::expected<cnetboot::framework::pagination::page_request,
-        cnetboot::framework::error::error_code>
+auto strict_page(std::string_view query, cnetboot::framework::pagination::page_bounds bounds)
+    -> std::expected<cnetboot::framework::pagination::page_request, cnetboot::framework::error::error_code>
 {
     namespace pg = cnetboot::framework::pagination;
     using error_code = cnetboot::framework::error::error_code;

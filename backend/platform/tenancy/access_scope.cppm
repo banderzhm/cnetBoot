@@ -68,8 +68,8 @@ public:
     [[nodiscard]] auto membership() const noexcept -> const workspace_membership&;
     [[nodiscard]] auto user_id() const noexcept -> std::uint64_t;
 
-    [[nodiscard]] auto can_access_row(std::uint64_t row_owner_id,
-        std::uint64_t row_dept_id) const noexcept -> bool;
+    [[nodiscard]] auto can_access_row(std::uint64_t row_owner_id, std::uint64_t row_dept_id) const noexcept
+        -> bool;
 
     [[nodiscard]] auto row_filter() const -> row_filter_spec;
 
@@ -86,25 +86,34 @@ public:
     [[nodiscard]] auto list_user_workspaces(std::uint64_t user_id) const
         -> cnetmod::task<std::vector<workspace_membership>>;
 
-    [[nodiscard]] auto resolve_access(const tenant_capsule_store& capsules,
-        std::uint64_t user_id, std::string_view tenant_id) const
+    [[nodiscard]] auto resolve_access(
+        const tenant_capsule_store& capsules,
+        std::uint64_t user_id,
+        std::string_view tenant_id) const
         -> cnetmod::task<std::expected<access_scope, cnetboot::framework::error::error_code>>;
 
     auto link_oidc(std::uint64_t user_id, oidc_identity identity) -> cnetmod::task<void>;
 
-    [[nodiscard]] auto find_user_by_oidc(std::string_view provider,
-        std::string_view subject) const -> cnetmod::task<std::optional<std::uint64_t>>;
+    [[nodiscard]] auto find_user_by_oidc(std::string_view provider, std::string_view subject) const
+        -> cnetmod::task<std::optional<std::uint64_t>>;
 
-    [[nodiscard]] static auto prepare_create_invite(const tenant_scope& scope, std::string email,
-        std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+    [[nodiscard]] static auto prepare_create_invite(
+        const tenant_scope& scope,
+        std::string email,
+        std::string role,
+        std::uint64_t dept_id,
+        std::int64_t ttl_ms,
         std::int64_t now_ms = 0) -> workspace_invite;
 
-    [[nodiscard]] auto create_invite(const tenant_scope& scope, std::string email,
-        std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+    [[nodiscard]] auto create_invite(
+        const tenant_scope& scope,
+        std::string email,
+        std::string role,
+        std::uint64_t dept_id,
+        std::int64_t ttl_ms,
         std::int64_t now_ms = 0) -> cnetmod::task<workspace_invite>;
 
-    [[nodiscard]] auto accept_invite(std::string_view token, std::uint64_t user_id,
-        std::int64_t now_ms = 0)
+    [[nodiscard]] auto accept_invite(std::string_view token, std::uint64_t user_id, std::int64_t now_ms = 0)
         -> cnetmod::task<std::expected<workspace_membership, cnetboot::framework::error::error_code>>;
 
     auto hydrate_invite(workspace_invite invite) -> cnetmod::task<void>;

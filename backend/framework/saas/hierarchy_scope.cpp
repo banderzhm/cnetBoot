@@ -9,8 +9,7 @@ namespace {
 
 using error_code = cnetboot::framework::error::error_code;
 
-[[nodiscard]] auto contains_id(std::span<const std::int64_t> ids,
-    std::int64_t target) noexcept -> bool
+[[nodiscard]] auto contains_id(std::span<const std::int64_t> ids, std::int64_t target) noexcept -> bool
 {
     return std::ranges::contains(ids, target);
 }
@@ -26,14 +25,28 @@ void deduplicate_sorted(std::vector<std::int64_t>& ids)
 
 hierarchy_scope::hierarchy_scope(snapshot state) noexcept
     : state_{std::move(state)}
-{
-}
+{}
 
-auto hierarchy_scope::user_id() const noexcept -> std::int64_t { return state_.user_id; }
-auto hierarchy_scope::tenant_id() const noexcept -> std::int64_t { return state_.tenant_id; }
-auto hierarchy_scope::tenant_key() const noexcept -> std::string_view { return state_.tenant_key; }
-auto hierarchy_scope::dept_id() const noexcept -> std::int64_t { return state_.dept_id; }
-auto hierarchy_scope::data_scope() const noexcept -> hierarchy_data_scope { return state_.data_scope; }
+auto hierarchy_scope::user_id() const noexcept -> std::int64_t
+{
+    return state_.user_id;
+}
+auto hierarchy_scope::tenant_id() const noexcept -> std::int64_t
+{
+    return state_.tenant_id;
+}
+auto hierarchy_scope::tenant_key() const noexcept -> std::string_view
+{
+    return state_.tenant_key;
+}
+auto hierarchy_scope::dept_id() const noexcept -> std::int64_t
+{
+    return state_.dept_id;
+}
+auto hierarchy_scope::data_scope() const noexcept -> hierarchy_data_scope
+{
+    return state_.data_scope;
+}
 
 auto hierarchy_scope::readable_tenant_ids() const noexcept -> std::span<const std::int64_t>
 {
@@ -55,42 +68,46 @@ auto hierarchy_scope::writable_dept_ids() const noexcept -> std::span<const std:
     return state_.writable_dept_ids;
 }
 
-auto hierarchy_scope::can_read(std::int64_t row_tenant_id,
-    std::int64_t row_dept_id, std::int64_t row_owner_id) const noexcept -> bool
+auto hierarchy_scope::can_read(
+    std::int64_t row_tenant_id,
+    std::int64_t row_dept_id,
+    std::int64_t row_owner_id) const noexcept -> bool
 {
     if (!contains_id(state_.readable_tenant_ids, row_tenant_id))
         return false;
 
     switch (state_.data_scope)
     {
-    case hierarchy_data_scope::all:
-        return true;
-    case hierarchy_data_scope::dept_and_children:
-    case hierarchy_data_scope::dept_only:
-    case hierarchy_data_scope::custom:
-        return row_dept_id > 0 && contains_id(state_.readable_dept_ids, row_dept_id);
-    case hierarchy_data_scope::self_only:
-        return row_owner_id > 0 && row_owner_id == state_.user_id;
+        case hierarchy_data_scope::all:
+            return true;
+        case hierarchy_data_scope::dept_and_children:
+        case hierarchy_data_scope::dept_only:
+        case hierarchy_data_scope::custom:
+            return row_dept_id > 0 && contains_id(state_.readable_dept_ids, row_dept_id);
+        case hierarchy_data_scope::self_only:
+            return row_owner_id > 0 && row_owner_id == state_.user_id;
     }
     return false;
 }
 
-auto hierarchy_scope::can_write(std::int64_t row_tenant_id,
-    std::int64_t row_dept_id, std::int64_t row_owner_id) const noexcept -> bool
+auto hierarchy_scope::can_write(
+    std::int64_t row_tenant_id,
+    std::int64_t row_dept_id,
+    std::int64_t row_owner_id) const noexcept -> bool
 {
     if (!contains_id(state_.writable_tenant_ids, row_tenant_id))
         return false;
 
     switch (state_.data_scope)
     {
-    case hierarchy_data_scope::all:
-        return true;
-    case hierarchy_data_scope::dept_and_children:
-    case hierarchy_data_scope::dept_only:
-    case hierarchy_data_scope::custom:
-        return row_dept_id > 0 && contains_id(state_.writable_dept_ids, row_dept_id);
-    case hierarchy_data_scope::self_only:
-        return row_owner_id > 0 && row_owner_id == state_.user_id;
+        case hierarchy_data_scope::all:
+            return true;
+        case hierarchy_data_scope::dept_and_children:
+        case hierarchy_data_scope::dept_only:
+        case hierarchy_data_scope::custom:
+            return row_dept_id > 0 && contains_id(state_.writable_dept_ids, row_dept_id);
+        case hierarchy_data_scope::self_only:
+            return row_owner_id > 0 && row_owner_id == state_.user_id;
     }
     return false;
 }
@@ -103,9 +120,11 @@ void hierarchy_directory::upsert_tenant(tenant_node node)
         if (auto old = next.tenants.find(node.id); old != next.tenants.end() && old->second.key != node.key)
         {
             auto key = next.keys.find(old->second.key);
-            if (key != next.keys.end() && key->second == node.id) next.keys.erase(key);
+            if (key != next.keys.end() && key->second == node.id)
+                next.keys.erase(key);
         }
-        if (!node.key.empty()) next.keys[node.key] = node.id;
+        if (!node.key.empty())
+            next.keys[node.key] = node.id;
         next.tenants[node.id] = node;
     });
 }
@@ -117,8 +136,7 @@ void hierarchy_directory::upsert_department(department_node node)
     tree_.update([&](tree& next) { next.departments[node.id] = node; });
 }
 
-auto hierarchy_directory::find_tenant_by_key(std::string_view key) const
-    -> std::optional<tenant_node>
+auto hierarchy_directory::find_tenant_by_key(std::string_view key) const -> std::optional<tenant_node>
 {
     const auto view = tree_.read();
     const auto it = view->keys.find(key);
@@ -169,12 +187,11 @@ auto hierarchy_directory::tree::tenant_subtree(std::int64_t root_tenant_id) cons
     return result;
 }
 
-auto hierarchy_directory::tree::department_subtree(std::int64_t tenant_id,
-    std::int64_t root_dept_id) const -> std::vector<std::int64_t>
+auto hierarchy_directory::tree::department_subtree(std::int64_t tenant_id, std::int64_t root_dept_id) const
+    -> std::vector<std::int64_t>
 {
     const auto root_it = departments.find(root_dept_id);
-    if (root_it == departments.end() || !root_it->second.active ||
-        root_it->second.tenant_id != tenant_id)
+    if (root_it == departments.end() || !root_it->second.active || root_it->second.tenant_id != tenant_id)
         return {};
 
     std::vector<std::int64_t> result;
@@ -190,8 +207,8 @@ auto hierarchy_directory::tree::department_subtree(std::int64_t tenant_id,
         result.push_back(current);
         for (const auto& [id, node] : departments)
         {
-            if (node.active && node.tenant_id == tenant_id &&
-                node.parent_id == current && visited.insert(id).second)
+            if (node.active && node.tenant_id == tenant_id && node.parent_id == current &&
+                visited.insert(id).second)
                 q.push(id);
         }
     }
@@ -233,31 +250,30 @@ auto hierarchy_directory::resolve(const hierarchy_grant& grant) const
 
     switch (grant.data_scope)
     {
-    case hierarchy_data_scope::all:
-        break;
-    case hierarchy_data_scope::dept_and_children:
-        if (grant.dept_id > 0)
-        {
-            readable_depts = view->department_subtree(grant.tenant_id, grant.dept_id);
-            writable_depts = grant.can_write_child_depts
-                ? readable_depts
-                : std::vector<std::int64_t>{grant.dept_id};
-        }
-        break;
-    case hierarchy_data_scope::dept_only:
-        if (grant.dept_id > 0)
-        {
-            readable_depts = {grant.dept_id};
-            writable_depts = {grant.dept_id};
-        }
-        break;
-    case hierarchy_data_scope::custom:
-        readable_depts = grant.custom_dept_ids;
-        deduplicate_sorted(readable_depts);
-        writable_depts = readable_depts;
-        break;
-    case hierarchy_data_scope::self_only:
-        break;
+        case hierarchy_data_scope::all:
+            break;
+        case hierarchy_data_scope::dept_and_children:
+            if (grant.dept_id > 0)
+            {
+                readable_depts = view->department_subtree(grant.tenant_id, grant.dept_id);
+                writable_depts = grant.can_write_child_depts ? readable_depts
+                                                             : std::vector<std::int64_t>{grant.dept_id};
+            }
+            break;
+        case hierarchy_data_scope::dept_only:
+            if (grant.dept_id > 0)
+            {
+                readable_depts = {grant.dept_id};
+                writable_depts = {grant.dept_id};
+            }
+            break;
+        case hierarchy_data_scope::custom:
+            readable_depts = grant.custom_dept_ids;
+            deduplicate_sorted(readable_depts);
+            writable_depts = readable_depts;
+            break;
+        case hierarchy_data_scope::self_only:
+            break;
     }
 
     return hierarchy_scope{hierarchy_scope::snapshot{

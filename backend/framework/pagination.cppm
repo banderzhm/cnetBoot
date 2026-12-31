@@ -35,7 +35,8 @@ struct resource_query
     std::map<std::string, std::string, std::less<>> filters{};
 };
 
-template <typename T> struct page_result
+template <typename T>
+struct page_result
 {
     std::vector<T> items;
     std::int64_t total{};
@@ -44,8 +45,8 @@ template <typename T> struct page_result
 };
 
 /// Clamps page/page_size/offset into safe database bounds (prevents deep-offset table scans).
-[[nodiscard]] inline auto normalize(const page_request& request,
-    page_bounds bounds = {}) noexcept -> page_request
+[[nodiscard]] inline auto normalize(const page_request& request, page_bounds bounds = {}) noexcept
+    -> page_request
 {
     page_request normalized = request;
     if (normalized.page < 1)
@@ -58,16 +59,15 @@ template <typename T> struct page_result
         normalized.page = bounds.max_page;
     if (bounds.max_offset > 0 && normalized.offset() > bounds.max_offset)
     {
-        const auto max_allowed_page =
-            static_cast<int>(bounds.max_offset / normalized.page_size) + 1;
+        const auto max_allowed_page = static_cast<int>(bounds.max_offset / normalized.page_size) + 1;
         normalized.page = std::max(1, max_allowed_page);
     }
     return normalized;
 }
 
 /// Strictly validates pagination bounds and rejects oversized page/page_size/offset requests.
-[[nodiscard]] inline auto validate(const page_request& request,
-    page_bounds bounds = {}) -> std::expected<page_request, std::string>
+[[nodiscard]] inline auto validate(const page_request& request, page_bounds bounds = {})
+    -> std::expected<page_request, std::string>
 {
     if (request.page < 1)
         return std::unexpected{"page must be >= 1"};

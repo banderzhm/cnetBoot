@@ -19,9 +19,10 @@ struct oidc_provider_config
     std::string scopes{"openid email profile"};
 };
 
-using oidc_code_exchanger = std::function<cnetmod::task<std::expected<
-    cnetboot::framework::saas::oidc_identity, cnetboot::framework::error::error_code>>(
-    const oidc_provider_config& provider, std::string_view code)>;
+using oidc_code_exchanger = std::function<cnetmod::task<
+    std::expected<cnetboot::framework::saas::oidc_identity, cnetboot::framework::error::error_code>>(
+    const oidc_provider_config& provider,
+    std::string_view code)>;
 
 class oidc_state_store
 {
@@ -44,12 +45,17 @@ class oidc_auth_service
     oidc_state_store states_;
 
 public:
-    oidc_auth_service(std::map<std::string, oidc_provider_config, std::less<>> providers,
-        std::shared_ptr<framework::saas::workspace_directory> workspaces, oidc_code_exchanger exchange_code)
-        : providers_{std::move(providers)}, workspaces_{std::move(workspaces)},
-          exchange_code_{std::move(exchange_code)} {}
+    oidc_auth_service(
+        std::map<std::string, oidc_provider_config, std::less<>> providers,
+        std::shared_ptr<framework::saas::workspace_directory> workspaces,
+        oidc_code_exchanger exchange_code)
+        : providers_{std::move(providers)},
+          workspaces_{std::move(workspaces)},
+          exchange_code_{std::move(exchange_code)}
+    {}
 
-    auto authorize(std::string_view provider_name) -> cnetmod::task<std::expected<dto::oidc_authorize_response, error_code>>;
+    auto authorize(std::string_view provider_name)
+        -> cnetmod::task<std::expected<dto::oidc_authorize_response, error_code>>;
     auto callback(std::string_view provider_name, const dto::oidc_callback_request& body)
         -> cnetmod::task<std::expected<dto::oidc_callback_response, error_code>>;
 };

@@ -12,8 +12,7 @@ namespace {
 
 using cnetboot::framework::now_ms;
 
-[[nodiscard]] auto topic_matches(std::string_view pattern, std::string_view topic) noexcept
-    -> bool
+[[nodiscard]] auto topic_matches(std::string_view pattern, std::string_view topic) noexcept -> bool
 {
     if (pattern == "*")
         return true;
@@ -34,12 +33,13 @@ void event_spine::add_reactor(event_reactor reactor)
     reactors_.update([&](auto& next) { next.push_back(reactor); });
 }
 
-auto event_spine::publish(const tenant_scope& scope, tenant_event event)
-    -> cnetmod::task<fanout_report>
+auto event_spine::publish(const tenant_scope& scope, tenant_event event) -> cnetmod::task<fanout_report>
 {
     event.tenant_id = std::string{scope.tenant_id()};
     if (event.event_id.empty())
-        event.event_id = std::format("evt-{}-{}", event.tenant_id,
+        event.event_id = std::format(
+            "evt-{}-{}",
+            event.tenant_id,
             sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
     if (event.occurred_at_ms == 0)
         event.occurred_at_ms = now_ms();
