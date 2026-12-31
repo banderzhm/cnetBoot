@@ -158,6 +158,14 @@ options.configure_starters = [](cnetmod::application::registration_context& ctx)
 };
 ```
 
+## SQL diagnostics
+
+Start the server with CNETBOOT_WATCH_CONFIG=1. In the watched YAML file, set platform.sql_debug_log to true and platform.slow_query_threshold_ms to a positive integer (default 200). Save the file atomically. Set the switch back to false to stop capture. CNETBOOT_SQL_DEBUG=1 overrides the file and forces capture for the process lifetime. The log-level-only watcher does not reload SQL settings.
+
+The process console prints managed ORM statements after policy rewriting, duration in microseconds and parameter count. Normal queries use info and slow queries use warn. Automatic logging retains placeholders and truncates SQL text at 4096 bytes. Always bind values because literals in raw SQL text can appear in the log. For a local reproduction with trusted data, format_executable_sql renders a statement explicitly. Calls that bypass the ORM, including direct driver calls, do not use this observer.
+
+The cnetboot_sql_debug_threshold_ms metric is zero when disabled. If a file change also modifies a restart-only setting, cnetboot_config_restart_required stays set even though the SQL controls apply immediately.
+
 ## Configuration reload
 
 Enable CNETBOOT_WATCH_CONFIG=1 to watch the configuration file. Replace the file atomically. The host validates updated sections before publishing runtime-safe options. The diagnostics section accepts positive slow_job_ms and outbox_overdue_ms values. An invalid threshold keeps the last valid snapshot. Listener port changes require a restart. To restore an earlier configuration, replace the file with the previous valid revision. The watcher keeps startup section values in memory to compare restart-only changes and writes no backup files. A pending restart survives unrelated runtime changes and clears when the original settings are restored. CNETBOOT_WATCH_LOG_LEVEL=1 remains available for log-only changes if the full watcher is disabled.

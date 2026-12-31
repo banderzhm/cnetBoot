@@ -313,6 +313,10 @@ auto main() -> int
                         std::format("controller module '{}' must not import mapper '{}' directly ({})",
                             current_module, imp, rel));
                 }
+                // Fully qualified module names and short context names form
+                // disjoint graphs. Include implementation units in both.
+                if (current_module.starts_with("cnetboot.") && imp.starts_with("cnetboot."))
+                    module_graph[current_module].insert(imp);
                 if (!src_ctx.empty() && !dst_ctx.empty() && src_ctx != dst_ctx)
                 {
                     module_graph[src_ctx].insert(dst_ctx);
@@ -321,32 +325,32 @@ auto main() -> int
         }
     }
 
-    // DFS 3-color cycle detection across business bounded contexts.
-    std::map<std::string, int> color; // 0=white, 1=gray, 2=black
-    auto has_cycle = [&](auto&& self, const std::string& node) -> bool
+    std::map<std::string, int> color;
+    std::vector<std::string> path;
+    auto visit = [&](auto&& self, const std::string& node) -> void
     {
         color[node] = 1;
+        path.push_back(node);
         if (const auto it = module_graph.find(node); it != module_graph.end())
         {
             for (const auto& next : it->second)
             {
                 if (color[next] == 1)
-                    return true;
-                if (color[next] == 0 && self(self, next))
-                    return true;
+                {
+                    std::string cycle;
+                    for (auto p = std::ranges::find(path, next); p != path.end(); ++p)
+                        cycle += *p + " -> ";
+                    expect.require(false, "circular dependency: " + cycle + next);
+                }
+                else if (color[next] == 0)
+                    self(self, next);
             }
         }
+        path.pop_back();
         color[node] = 2;
-        return false;
     };
-    for (const auto& mod : allowed_modules)
-    {
-        if (color[mod] == 0)
-        {
-            expect.require(!has_cycle(has_cycle, mod),
-                std::format("circular dependency detected between business modules starting at '{}'", mod));
-        }
-    }
+    for (const auto& [node, dependencies] : module_graph)
+        if (color[node] == 0) visit(visit, node);
 
     return expect.failures == 0 ? 0 : 1;
 }

@@ -86,8 +86,9 @@ platform:
   # Automatically synchronize discovered route RBAC permissions into sys_menu on startup.
   auto_sync_permissions: true
   storage_root: data/storage
-  # Set sql_debug_log: true (or env CNETBOOT_SQL_DEBUG=1) with logging.level: debug
-  # to print executable SQL statements in the console for local troubleshooting.
+  # With CNETBOOT_WATCH_CONFIG=1 both SQL settings reload without restarting.
+  # Log ORM templates and timings at info (slow queries at warn), without bound values.
+  # CNETBOOT_SQL_DEBUG=1 forces logging on even when the YAML switch is false.
   sql_debug_log: false
   slow_query_threshold_ms: 200
   # Set trace_debug_log: true (or env CNETBOOT_TRACE_DEBUG=1) to emit correlated

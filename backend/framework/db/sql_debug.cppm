@@ -83,12 +83,14 @@ export namespace cnetboot::framework {
             continue;
         }
 
-        if (dialect == cnetmod::orm::sql_dialect::mysql && ch == '?')
+        const bool brace = ch == '{' && i + 1 < sql.size() && sql[i + 1] == '}';
+        if (dialect == cnetmod::orm::sql_dialect::mysql && (ch == '?' || brace))
         {
             if (mysql_idx < stmt.parameters.size())
                 out.append(format_sql_param(stmt.parameters[mysql_idx++]));
             else
-                out.push_back('?');
+                out.append(brace ? "{}" : "?");
+            if (brace) ++i;
             continue;
         }
 
@@ -115,18 +117,39 @@ export namespace cnetboot::framework {
     return out;
 }
 
-/// Configures cnetmod's global ORM performance interceptor for console SQL logging
-/// and slow-query alerting.
-inline void configure_sql_debug_logging(bool log_all_queries,
-    std::int64_t slow_query_threshold_ms = 200)
+// One atomic snapshot for the process console. Zero disables all statement
+// capture, including timing, formatting, and completion allocation.
+inline std::atomic<std::int64_t> sql_debug_threshold_ms{0};
+
+inline bool configure_sql_debug_logging(bool enabled, std::int64_t threshold_ms = 200)
 {
-    cnetmod::orm::performance_config cfg{};
-    cfg.enabled = true;
-    cfg.log_all_queries = log_all_queries;
-    cfg.log_slow_queries = true;
-    cfg.slow_query_threshold = std::chrono::milliseconds{
-        slow_query_threshold_ms > 0 ? slow_query_threshold_ms : 200};
-    cnetmod::orm::global_performance_interceptor().set_config(cfg);
+    const auto* force = std::getenv("CNETBOOT_SQL_DEBUG");
+    const bool active = enabled || (force && std::string_view{force} == "1");
+    const auto value = active ? (threshold_ms > 0 ? threshold_ms : 200) : 0;
+    return sql_debug_threshold_ms.exchange(value) != value;
+}
+
+// Keep parameter values out of automatic logs. The explicit formatter above
+// remains available for local reproduction with known, non-sensitive inputs.
+inline auto observe_sql(const cnetmod::orm::parameterized_query& statement)
+    -> std::function<void()>
+{
+    const auto threshold = sql_debug_threshold_ms.load(std::memory_order_relaxed);
+    if (!threshold) return {};
+    auto text = statement.query.substr(0, 4096);
+    if (text.size() < statement.query.size()) text += "...";
+    for (auto& ch : text)
+        if (static_cast<unsigned char>(ch) < 32) ch = ' ';
+    return [text = std::move(text), count = statement.args.size(), threshold,
+            start = std::chrono::steady_clock::now()] {
+        if (!sql_debug_threshold_ms.load(std::memory_order_relaxed)) return;
+        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start);
+        if (std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() >= threshold)
+            logger::warn{"[SQL:slow] {} us, {} params | {}", elapsed.count(), count, text};
+        else
+            logger::info{"[SQL] {} us, {} params | {}", elapsed.count(), count, text};
+    };
 }
 
 } // namespace cnetboot::framework

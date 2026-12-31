@@ -1287,6 +1287,15 @@ void check_dual_axis_pyramid_rls(checklist& expect)
             "PostgreSQL INSERT allows writable dept 10 and fail-closed rejects non-writable child dept 11");
 
         // 6g. Console executable SQL debug renderer (MySQL `?` & PostgreSQL `$1..$N`)
+        const auto rendered = cnetboot::framework::format_executable_sql({
+            "SELECT '{}' AS literal, {} AS value", {cnetmod::orm::param_value::from_int(42)}});
+        expect.check(rendered == "SELECT '{}' AS literal, 42 AS value",
+            "executable SQL understands native MySQL placeholders");
+        cnetmod::orm::interceptor_chain chain{[](const cnetmod::orm::parameterized_query&)
+            -> std::function<void()> { throw std::runtime_error("observer unavailable"); }};
+        cnetmod::orm::interceptor_chain::observation scope;
+        chain.observe({"SELECT 1", {}}, scope);
+        expect.check(!scope.finish, "diagnostic callback failure cannot interrupt ORM execution");
         const auto mysql_exec = cnetboot::framework::format_executable_sql(
             *mysql_join, cnetmod::orm::sql_dialect::mysql);
         const auto pg_exec = cnetboot::framework::format_executable_sql(

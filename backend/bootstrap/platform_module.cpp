@@ -65,6 +65,8 @@ constexpr std::size_t request_body_limit{1024 * 1024};
 [[nodiscard]] auto validate_platform_options(const platform_options& options)
     -> std::expected<void, std::string>
 {
+    if (options.slow_query_threshold_ms <= 0)
+        return std::unexpected{"slow_query_threshold_ms must be positive"};
     if (options.mapper_directory.find_first_not_of(" \t\r\n") == std::string::npos)
         return std::unexpected{"mapper_directory must not be empty"};
     if (const auto parsed = health::parse_runtime_profile(options.runtime_profile); !parsed)
@@ -137,15 +139,9 @@ auto platform_module::register_components(app::registration_context& context)
     auto_sync_permissions_ = options->auto_sync_permissions;
     jwt_secret_ = context.configuration.security.jwt.secret;
 
-    const auto* sql_debug_env = std::getenv("CNETBOOT_SQL_DEBUG");
-    const bool sql_debug_enabled = options->sql_debug_log ||
-        (sql_debug_env != nullptr && std::string_view{sql_debug_env} == "1");
-    fw::configure_sql_debug_logging(sql_debug_enabled, options->slow_query_threshold_ms);
-    if (sql_debug_enabled)
-    {
-        logger::info{"cnetboot: SQL debug console logging enabled (slow_threshold={}ms)",
-                     options->slow_query_threshold_ms};
-    }
+    fw::configure_sql_debug_logging(options->sql_debug_log, options->slow_query_threshold_ms);
+    if (const auto threshold = fw::sql_debug_threshold_ms.load())
+        logger::info{"SQL debug logging enabled (slow threshold {} ms)", threshold};
 
     if (starters_)
     {
@@ -456,6 +452,7 @@ auto platform_module::compose(app::composition_context& context)
                 "cnetboot_outbox_overdue_threshold_ms {}\n",
                 reload->applied.load(), reload->rejected.load(), int(reload->restart_required.load()),
                 settings->slow_job_ms, settings->outbox_overdue_ms);
+            body += std::format("cnetboot_sql_debug_threshold_ms {}\n", fw::sql_debug_threshold_ms.load());
             if (wiring && wiring->billing_metrics) body += wiring->billing_metrics();
             if (jobs)
                 for (const auto& job : jobs->stats())
@@ -846,37 +843,47 @@ public:
     explicit restart_tracker(app::application_configuration config)
         : initial_{std::move(config.sections)} {}
 
-    bool update(const app::configuration_reload_result& result,
-        app::application_host& host, const std::filesystem::path& file)
+    bool update(app::configuration_reload_result& result,
+        app::application_host& host)
     {
         if (result.changed_sections.empty())
             return result.restart_required || !pending_.empty();
         auto current = host.configuration();
-        bool reverted = false;
         for (const auto& name : result.changed_sections)
         {
             if (std::ranges::contains(result.changed, name)) continue;
             auto before = initial_.find(name);
             auto after = current.sections.find(name);
-            const bool same = before == initial_.end() ? after == current.sections.end() :
+            bool same = before == initial_.end() ? after == current.sections.end() :
                 after != current.sections.end() && cnetmod::json::equivalent(before->second, after->second);
-            if (same)
+            if (name == "platform")
             {
-                pending_.erase(name);
-                reverted = true;
+                // Only the SQL controls can change while the platform is live.
+                auto decode = [](const auto& sections) -> std::optional<platform_options> {
+                    auto found = sections.find("platform");
+                    if (found == sections.end()) return platform_options{};
+                    auto value = cnetmod::json::from_document_with_defaults<platform_options>(found->second);
+                    if (!value) return std::nullopt;
+                    return std::move(*value);
+                };
+                auto original = decode(initial_);
+                const auto next = decode(current.sections);
+                if (!original || !next)
+                {
+                    pending_.insert(name);
+                    logger::warn{"Cannot decode platform settings for SQL logging"};
+                    continue;
+                }
+                if (fw::configure_sql_debug_logging(next->sql_debug_log, next->slow_query_threshold_ms))
+                    result.applied = true;
+                original->sql_debug_log = next->sql_debug_log;
+                original->slow_query_threshold_ms = next->slow_query_threshold_ms;
+                same = original == next;
             }
+            if (same) pending_.erase(name);
             else pending_.insert(name);
         }
-        if (!pending_.empty()) return true;
-        if (!reverted || !result.restart_required) return result.restart_required;
-
-        // A reverted section is itself reported as a change. Check whether
-        // a framework setting (e.g. a listener port) still requires restart.
-        auto candidate = app::load_configuration(file);
-        if (!candidate) return true;
-        candidate->name = current.name;
-        const auto core = app::reload_safe_configuration(current, *candidate);
-        return !core || core->restart_required;
+        return result.framework_restart_required || !pending_.empty();
     }
 };
 
@@ -922,14 +929,14 @@ auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cne
                 stamp = changed;
                 if (watch_config)
                 {
-                    const auto result = host->reload_configuration();
+                    auto result = host->reload_configuration();
                     if (!result)
                     {
                         ++stats->rejected;
                         logger::warn{"Configuration reload rejected"};
                         continue;
                     }
-                    const bool pending = restart.update(*result, *host, file);
+                    const bool pending = restart.update(*result, *host);
                     stats->restart_required.store(pending);
                     if (result->applied)
                     {

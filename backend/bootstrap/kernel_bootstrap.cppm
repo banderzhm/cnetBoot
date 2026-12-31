@@ -20,6 +20,7 @@ import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.graceful_drain;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.scheduler.job_scheduler;
+import cnetboot.framework.sql_debug;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.wire;
 
@@ -95,6 +96,7 @@ struct platform_options
     bool sql_debug_log{false};
     std::int64_t slow_query_threshold_ms{200};
     bool trace_debug_log{false};
+    bool operator==(const platform_options&) const = default;
 };
 
 struct durable_wiring_state
@@ -108,8 +110,9 @@ struct durable_wiring_state
 
 [[nodiscard]] inline auto primary_source() -> cnetmod::application::repository_options
 {
-    return cnetmod::application::repository_options{
-        .instance = std::string{primary_data_source}};
+    cnetmod::application::repository_options options{.instance = std::string{primary_data_source}};
+    options.policies.observe_statement = framework::observe_sql;
+    return options;
 }
 
 [[nodiscard]] inline auto soft_deleted_source()

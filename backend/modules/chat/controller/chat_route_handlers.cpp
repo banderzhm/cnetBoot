@@ -10,7 +10,6 @@ import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
 import cnetboot.ai.domain.llm_contract;
-import cnetboot.chat.controller.chat_routes;
 import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.dto.chat;
 import cnetboot.chat.service.chat_service;
