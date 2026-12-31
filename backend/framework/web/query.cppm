@@ -183,6 +183,14 @@ template <typename T, typename... Fields>
  */
 [[nodiscard]] auto path_id(std::string_view raw) -> std::optional<std::uint64_t>;
 
+template<std::integral T>
+[[nodiscard]] auto path_id_as(std::string_view raw) -> std::optional<T>
+{
+    const auto value = path_id(raw);
+    if (!value || !std::in_range<T>(*value)) return std::nullopt;
+    return static_cast<T>(*value);
+}
+
 /**
  * @brief Parses and clamps pagination parameters (page + pageSize/page_size)
  *        within safe database bounds.

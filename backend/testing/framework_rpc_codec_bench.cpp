@@ -1,7 +1,8 @@
 import std;
 import cnetboot.framework.web.wire;
-import cnetboot.system.dto.auth;
-import cnetboot.chat.dto.chat;
+import cnetboot.system.dto.auth_dto;
+import cnetboot.chat.dto.chat_session_dto;
+import cnetboot.chat.dto.chat_message_dto;
 
 namespace wire = cnetboot::framework::web::wire;
 template<class T>

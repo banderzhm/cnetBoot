@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="MigrationMapper">
+  <select id="acquire">
+    SELECT GET_LOCK(#{lockName}, #{timeoutSeconds}) AS acquired
+  </select>
+
+  <select id="release">
+    SELECT RELEASE_LOCK(#{lockName}) AS acquired
+  </select>
+
+  <insert id="record">
+    INSERT INTO schema_migrations (version, description, checksum)
+    VALUES (#{version}, #{description}, #{checksum})
+  </insert>
+
+  <select id="history">
+    SELECT version, description, checksum
+    FROM schema_migrations
+    ORDER BY version ASC
+  </select>
+</mapper>

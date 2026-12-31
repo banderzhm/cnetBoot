@@ -3,6 +3,7 @@ project(cnetboot VERSION 0.1.0 LANGUAGES CXX)
 
 include(CTest)
 include(cmake/Toolchain.cmake)
+include(cmake/EmbedMapper.cmake)
 include(cmake/CnetBootApp.cmake)
 
 find_package(cnetmod 2 CONFIG REQUIRED)
@@ -67,7 +68,7 @@ add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
 target_sources(cnetboot_kernel_bootstrap PUBLIC
     FILE_SET CXX_MODULES
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}"
-    FILES bootstrap/kernel_bootstrap.cppm bootstrap/static_application.cppm
+    FILES bootstrap/kernel_bootstrap.cppm bootstrap/module_bindings.cppm bootstrap/static_application.cppm
         bootstrap/module_test_context.cppm)
 target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetboot::http_kernel
@@ -81,7 +82,10 @@ target_link_libraries(cnetboot_kernel_bootstrap PUBLIC
     cnetboot::framework_web_redis
     cnetboot::platform_tenancy)
 
-add_library(cnetboot_tenant_bootstrap STATIC bootstrap/tenant_module.cpp)
+add_library(cnetboot_tenant_bootstrap STATIC
+    bootstrap/tenant_module.cpp
+    bootstrap/tenant_transports.cpp
+    bootstrap/tenant_runtime.cpp)
 add_library(cnetboot::tenant_bootstrap ALIAS cnetboot_tenant_bootstrap)
 target_sources(cnetboot_tenant_bootstrap PUBLIC
     FILE_SET CXX_MODULES

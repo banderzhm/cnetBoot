@@ -1,9 +1,11 @@
 import std;
+import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.wire;
 import cnetmod.protocol.http;
 import cnetboot.chat.controller.chat_route_context;
+import cnetboot.chat.controller.chat_controller;
 import cnetboot.framework.config.llm_settings;
-import cnetboot.ai.controller.llm_routes;
+import cnetboot.ai.controller.llm_controller;
 import cnetboot.system.controller.auth_controller;
 
 namespace {
@@ -67,13 +69,23 @@ auto main() -> int
 {
     cnetmod::http::router routes;
 
-    cnetboot::system::detail::declare_auth_handlers(routes, {});
+    cnetboot::system::declare_auth_routes(routes, {}, cnetboot::framework::web::route_mode::contract);
     cnetboot::ai::declare_llm_routes(routes,
         std::make_shared<const cnetboot::framework::config::llm_directory>());
-    cnetboot::chat::detail::declare_chat_handlers(routes, {});
+    // Live registration rejects a missing factory. Offline registration must
+    // expose exactly the same routes without creating a chat service.
+    try
+    {
+        cnetmod::http::router invalid;
+        cnetboot::chat::declare_chat_routes(invalid, {});
+        return 1;
+    }
+    catch (const std::invalid_argument&) {}
+    cnetboot::chat::declare_chat_routes(routes, cnetboot::chat::chat_service_resolver::offline());
 
     using enum cnetmod::http::http_method;
     std::vector<route_expectation> expected{
+        {GET, "/api/system/users/:id/authorization", access_kind::authenticated, {}},
         {POST, "/api/auth/register", access_kind::anonymous, {}},
         {POST, "/api/auth/claim-guest", access_kind::authenticated, {}},
         {POST, "/api/auth/login", access_kind::anonymous, {}},
@@ -92,6 +104,7 @@ auto main() -> int
     namespace wire = cnetboot::framework::web::wire;
     if (wire::enabled())
     {
+        expected.push_back({POST, "/cnetboot.v1.SystemService/GetUserAuthorization", access_kind::authenticated, {}});
         expected.push_back({POST, "/cnetboot.v1.AuthService/Login", access_kind::anonymous, {}});
         expected.push_back({POST, "/cnetboot.v1.AuthService/Register", access_kind::anonymous, {}});
         expected.push_back({POST, "/cnetboot.v1.AuthService/ClaimGuest", access_kind::authenticated, {}});

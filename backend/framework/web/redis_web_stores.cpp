@@ -12,9 +12,6 @@ namespace {
 constexpr std::string_view in_progress_marker{"IN_PROGRESS"};
 constexpr std::string_view completed_prefix{"DONE|"};
 
-constexpr std::string_view claim_script =
-    "if redis.call('SET',KEYS[1],ARGV[1],'NX','EX',ARGV[2]) then return 1 else return 0 end";
-
 [[nodiscard]] auto encode_completed(const cached_idempotent_response& resp) -> std::string
 {
     return std::format("{}{}|{}|{}",
@@ -70,15 +67,13 @@ auto redis_idempotency_store::claim(
     std::string_view key, std::chrono::seconds in_progress_ttl)
     -> cnetmod::task<std::expected<idempotency_claim_result, std::string>>
 {
-    const auto ttl_s = std::to_string(std::max<std::int64_t>(1, in_progress_ttl.count()));
-    const std::array<std::string, 1> keys{std::string{key}};
     thread_local std::random_device rd;
     const auto owner = std::format("IN_PROGRESS|{:08x}{:08x}{:08x}{:08x}", rd(), rd(), rd(), rd());
-    const std::array<std::string, 2> args{owner, ttl_s};
-    const auto acquired = co_await redis_->eval_integer(claim_script, keys, args);
+    const auto acquired = co_await redis_->acquire_lease(key, owner,
+        std::max(in_progress_ttl, std::chrono::seconds{1}));
     if (!acquired)
         co_return std::unexpected{acquired.error().message()};
-    if (*acquired == 1)
+    if (*acquired)
         co_return idempotency_claim_result{.state = idempotency_claim_state::acquired, .owner = owner};
 
     const auto existing = co_await redis_->get(key);
@@ -101,14 +96,14 @@ auto redis_idempotency_store::complete(
     std::chrono::seconds completed_ttl)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    constexpr std::string_view script =
+    constexpr cnetmod::redis::integer_script<1, 3> script =
         "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end "
         "if ARGV[3]=='0' then redis.call('SET',KEYS[1],ARGV[2]) "
         "else redis.call('SET',KEYS[1],ARGV[2],'EX',ARGV[3]) end return 1";
     const std::array<std::string, 1> keys{std::string{key}};
     const std::array<std::string, 3> args{std::string{owner}, encode_completed(response),
         std::to_string(completed_ttl.count())};
-    auto saved = co_await redis_->eval_integer(script, keys, args);
+    auto saved = co_await redis_->run(script, keys, args);
     if (!saved) co_return std::unexpected{saved.error().message()};
     if (*saved != 1) co_return std::unexpected{std::string{"idempotency lease lost"}};
     co_return {};
@@ -117,22 +112,14 @@ auto redis_idempotency_store::complete(
 auto redis_idempotency_store::renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
     -> cnetmod::task<bool>
 {
-    constexpr std::string_view script =
-        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end return redis.call('EXPIRE',KEYS[1],ARGV[2])";
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 2> args{std::string{owner}, std::to_string(ttl.count())};
-    auto result = co_await redis_->eval_integer(script, keys, args);
-    co_return result && *result == 1;
+    auto result = co_await redis_->renew_lease(key, owner, ttl);
+    co_return result && *result;
 }
 
 auto redis_idempotency_store::abandon(std::string_view key, std::string_view owner)
     -> cnetmod::task<void>
 {
-    constexpr std::string_view script =
-        "if redis.call('GET',KEYS[1])~=ARGV[1] then return 0 end return redis.call('DEL',KEYS[1])";
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 1> args{std::string{owner}};
-    (void)co_await redis_->eval_integer(script, keys, args);
+    (void)co_await redis_->release_lease(key, owner);
 }
 
 redis_rate_limit_store::redis_rate_limit_store(
@@ -145,7 +132,7 @@ auto redis_rate_limit_store::allow(
     std::string_view key, double rate_per_second, double burst)
     -> cnetmod::task<std::expected<rate_limit_decision, std::string>>
 {
-    static constexpr std::string_view token_bucket_script =
+    static constexpr cnetmod::redis::integer_script<1, 3> token_bucket_script =
         "local key=KEYS[1] "
         "local rate=tonumber(ARGV[1]) "
         "local burst=tonumber(ARGV[2]) "
@@ -176,7 +163,7 @@ auto redis_rate_limit_store::allow(
     const std::array<std::string, 1> keys{std::string{key}};
     const std::array<std::string, 3> args{rate_str, burst_str, now_str};
 
-    const auto res = co_await redis_->eval_integer(token_bucket_script, keys, args);
+    const auto res = co_await redis_->run(token_bucket_script, keys, args);
     if (!res)
         co_return std::unexpected{res.error().message()};
 

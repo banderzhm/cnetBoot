@@ -3,9 +3,9 @@ module cnetboot.framework.feature_flags.mysql;
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
-import cnetmod.protocol.mysql;
 import cnetboot.framework.db.transient_retry;
 import cnetboot.framework.feature_flags;
+import cnetboot.framework.feature_flags.record;
 
 namespace cnetboot::framework::feature_flags {
 namespace {
@@ -34,9 +34,9 @@ namespace {
 } // namespace
 
 mysql_feature_flag_loader::mysql_feature_flag_loader(
-    cnetmod::application::mysql_service& mysql,
+    cnetmod::application::managed_repository<feature_flag_record> records,
     feature_flag_service& flags) noexcept
-    : mysql_{&mysql}, flags_{&flags}
+    : records_{std::move(records)}, flags_{&flags}
 {
 }
 
@@ -46,28 +46,24 @@ auto mysql_feature_flag_loader::sync_once()
     co_return co_await cnetboot::framework::db::retry_idempotent_db(
         [this]() -> cnetmod::task<std::expected<std::size_t, std::string>>
         {
-            auto conn = co_await mysql_->acquire();
-            if (!conn)
-                co_return std::unexpected{conn.error().message()};
-
-            const auto res = co_await (*conn)->execute(
-                "SELECT flag_key, enabled, rollout_percentage, tenant_allowlist, user_allowlist "
-                "FROM sys_feature_flag");
-            if (!res.ok())
-                co_return std::unexpected{res.error_msg};
+            auto result = co_await records_.list();
+            if (!result.ok())
+            {
+                if (!result.error_msg.empty()) co_return std::unexpected{result.error_msg};
+                if (result.framework_error) co_return std::unexpected{result.framework_error.message()};
+                co_return std::unexpected{"feature flag query failed"};
+            }
 
             std::vector<feature_flag_rule> rules;
-            rules.reserve(res.rows.size());
-            for (const auto& r : res.rows)
+            rules.reserve(result.data.size());
+            for (auto& row : result.data)
             {
-                if (r.size() < 5U)
-                    continue;
                 rules.push_back(feature_flag_rule{
-                    .key = std::string{r[0].get_string()},
-                    .enabled = r[1].get_int64() != 0,
-                    .rollout_percentage = static_cast<int>(r[2].get_int64()),
-                    .tenant_allowlist = parse_csv_set(r[3].get_string()),
-                    .user_allowlist = parse_csv_set(r[4].get_string()),
+                    .key = std::move(row.flag_key),
+                    .enabled = row.enabled != 0,
+                    .rollout_percentage = row.rollout_percentage,
+                    .tenant_allowlist = parse_csv_set(row.tenant_allowlist),
+                    .user_allowlist = parse_csv_set(row.user_allowlist),
                 });
             }
 

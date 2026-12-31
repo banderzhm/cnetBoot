@@ -1,4 +1,3 @@
-
 import std;
 import cnetmod.ai;
 import cnetmod.protocol.openai;
@@ -12,7 +11,7 @@ import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.ai.domain.llm_contract;
 import cnetboot.ai.service.llm_saas_guard;
-import cnetboot.ai.service.model.composed_llm_service;
+import cnetboot.ai.service.composed_llm_service;
 
 namespace {
 

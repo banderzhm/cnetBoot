@@ -9,7 +9,7 @@ import cnetmod.application;
 
 export namespace cnetboot::bootstrap {
 
-class chat_module final : public cnetboot_module
+class chat_module final : public binding_module<chat_module>
 {
 public:
     static constexpr bool needs_business_platform = true;
@@ -24,9 +24,9 @@ public:
     [[nodiscard]] auto register_components(
         cnetmod::application::registration_context& context)
         -> std::expected<void, std::string> override;
-    [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
-        -> std::expected<void, std::string> override;
-    void declare_offline_contract(const offline_contract_context& context) const override;
+    [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
+        -> std::expected<void, std::string>;
+    void bind(module_builder& builder) const;
 };
 
 } // namespace cnetboot::bootstrap

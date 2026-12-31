@@ -7,8 +7,8 @@ module cnetboot.ai.service.llm_catalog;
 import std;
 import cnetmod.json;
 import cnetboot.ai.domain.llm_contract;
-import cnetboot.ai.dto;
-import cnetboot.ai.service.model.provider_dialect;
+import cnetboot.ai.dto.llm_dto;
+import cnetboot.ai.service.provider_dialect;
 import cnetboot.framework.config.llm_settings;
 
 namespace cnetboot::ai {

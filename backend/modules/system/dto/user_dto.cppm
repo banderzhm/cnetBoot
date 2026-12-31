@@ -2,7 +2,7 @@ module;
 
 #include <cnetmod/json.hpp>
 
-export module cnetboot.system.dto.user;
+export module cnetboot.system.dto.user_dto;
 
 import std;
 import cnetmod.json;

@@ -81,9 +81,11 @@ function(cnetboot_deploy_module_resources output_dir)
     file(MAKE_DIRECTORY "${output_dir}/mapper" "${output_dir}/migrations")
     set(deployed "")
     set(versions "")
+    get_filename_component(ARG_SOURCE_ROOT "${ARG_SOURCE_ROOT}" ABSOLUTE)
     set(sources "")
     if(ARG_EXTENSION_ROOT)
         file(GLOB external CONFIGURE_DEPENDS
+            "${ARG_EXTENSION_ROOT}/modules/*/mapper/*.xml"
             "${ARG_EXTENSION_ROOT}/mapper/*.xml"
             "${ARG_EXTENSION_ROOT}/migrations/V*__*.sql")
         list(APPEND sources ${external})
@@ -93,6 +95,10 @@ function(cnetboot_deploy_module_resources output_dir)
             file(GLOB files CONFIGURE_DEPENDS
                 "${ARG_SOURCE_ROOT}/modules/${mod}/mapper/*.xml"
                 "${ARG_SOURCE_ROOT}/modules/${mod}/migrations/V*__*.sql")
+            get_property(embedded GLOBAL PROPERTY CNETBOOT_EMBEDDED_MAPPERS)
+            if(embedded)
+                list(REMOVE_ITEM files ${embedded})
+            endif()
             list(APPEND sources ${files})
         endif()
     endforeach()

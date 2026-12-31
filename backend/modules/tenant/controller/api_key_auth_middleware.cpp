@@ -1,4 +1,3 @@
-
 module cnetboot.tenant.controller.api_key_auth_middleware;
 
 import std;
@@ -7,7 +6,7 @@ import cnetmod.protocol.http;
 import cnetboot.framework.security.current_user;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.error_response;
-import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.api_key_service;
 
 namespace cnetboot::tenant {
 namespace {

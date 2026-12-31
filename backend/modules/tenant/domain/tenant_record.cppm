@@ -5,7 +5,7 @@ module;
 /**
  * @brief ORM entity definitions for V008 tenant control-plane tables.
  */
-export module cnetboot.tenant.domain.records;
+export module cnetboot.tenant.domain.tenant_record;
 
 import std;
 import cnetmod.orm;

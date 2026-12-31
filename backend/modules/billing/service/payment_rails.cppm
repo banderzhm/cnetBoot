@@ -1,4 +1,3 @@
-
 export module cnetboot.billing.service.payment_rails;
 
 import std;

@@ -4,9 +4,7 @@ export module cnetboot.bootstrap.module_test_context;
 import std;
 import cnetmod.application;
 import cnetmod.protocol.http;
-import cnetboot.bootstrap.static_application;
-import cnetboot.framework.web.api_router;
-import cnetboot.framework.saas.tenant_capsule;
+import cnetboot.bootstrap.module_bindings;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.test_client;
 import cnetboot.framework.web.wire;
@@ -16,7 +14,7 @@ export namespace cnetboot::bootstrap {
 template<class Module>
 class module_test_context
 {
-    using Service = typename Module::service_type;
+    Module module_;
     std::unique_ptr<cnetmod::application::component_container> container_;
     cnetmod::http::router routes_;
     std::shared_ptr<cnetboot::framework::web::openapi_builder> schema_;
@@ -28,11 +26,8 @@ public:
         auto built = cnetmod::application::component_container::build(std::move(overrides));
         if (!built) throw std::runtime_error(built.error().describe());
         container_ = std::move(*built);
-        auto service = container_->shared<Service>();
-        if (!service) throw std::runtime_error("Module service missing");
-        cnetboot::framework::web::service_api<Service> routes{{routes_, schema_,
-            container_->shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(service)};
-        Module::bind(routes);
+        module_builder builder{routes_, schema_, *container_};
+        module_.bind_services(builder);
     }
 
     [[nodiscard]] auto client(std::vector<cnetmod::http::middleware_fn> middleware = {})

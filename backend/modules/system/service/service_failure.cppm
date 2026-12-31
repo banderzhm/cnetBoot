@@ -1,5 +1,4 @@
-
-export module cnetboot.system.service.failure;
+export module cnetboot.system.service.service_failure;
 
 import std;
 import cnetmod.core.log;

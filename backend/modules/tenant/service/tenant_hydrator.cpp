@@ -6,8 +6,9 @@ import cnetmod.json;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.security.secret_vault;
-import cnetboot.tenant.mapper;
-import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.service.api_key_service;
+import cnetboot.tenant.service.webhook_service;
 import cnetboot.tenant.service.webhook_resource_store;
 
 namespace cnetboot::tenant {
@@ -17,12 +18,12 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
 {
     namespace saas = cnetboot::framework::saas;
     tenant_hydration_report report;
-    if (!targets.mapper)
+    if (!targets.source)
         co_return report;
 
     if (targets.api_keys)
     {
-        if (const auto keys = co_await targets.mapper->list_api_keys())
+        if (const auto keys = co_await targets.source->list_api_keys())
         {
             for (const auto& row : *keys)
             {
@@ -57,7 +58,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
 
     if (targets.webhook_store || targets.webhooks)
     {
-        if (const auto hooks = co_await targets.mapper->list_webhooks())
+        if (const auto hooks = co_await targets.source->list_webhooks())
         {
             for (const auto& row : *hooks)
             {
@@ -107,7 +108,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
 
     if (targets.workspaces)
     {
-        if (const auto invites = co_await targets.mapper->list_invites())
+        if (const auto invites = co_await targets.source->list_invites())
         {
             for (const auto& row : *invites)
             {

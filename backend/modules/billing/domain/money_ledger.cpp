@@ -1,4 +1,3 @@
-
 module cnetboot.billing.domain.money_ledger;
 
 import std;

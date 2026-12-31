@@ -2,29 +2,15 @@ module;
 
 #include <cnetmod/json_codec.hpp>
 
-export module cnetboot.system.dto.inspection;
+export module cnetboot.system.dto.inspection_dto;
 
 import std;
 import cnetmod.json;
+import cnetboot.framework.audit.record;
+import cnetboot.framework.pagination;
+import cnetboot.system.domain.sys_menu;
 
 export namespace cnetboot::system {
-
-struct admin_role_item
-{
-    std::int64_t id{};
-    std::string name;
-    std::string code;
-    int sort{};
-    std::string status;
-};
-
-struct admin_role_page
-{
-    std::vector<admin_role_item> items;
-    std::int64_t total{};
-    int page{};
-    int page_size{};
-};
 
 struct admin_permission
 {
@@ -55,6 +41,13 @@ struct admin_permission_tree
     int visible{};
     std::string status;
     std::vector<admin_permission_tree> children;
+};
+
+struct audit_filter
+{
+    std::optional<std::int64_t> user_id;
+    std::string action;
+    std::string resource;
 };
 
 struct audit_record_item
@@ -119,15 +112,12 @@ struct runtime_setting_item
     std::string value;
 };
 
+[[nodiscard]] auto to_permissions(const std::vector<sys_menu>& menus) -> std::vector<admin_permission>;
+[[nodiscard]] auto to_permission_tree(const std::vector<sys_menu>& menus) -> std::vector<admin_permission_tree>;
+[[nodiscard]] auto to_audit_page(const framework::pagination::page_result<framework::audit_log_record>& result)
+    -> audit_page_response;
+
 } // namespace cnetboot::system
-
-CNETMOD_JSON(cnetboot::system::admin_role_item,
-    CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(name), CNETMOD_JSON_FIELD(code),
-    CNETMOD_JSON_FIELD(sort), CNETMOD_JSON_FIELD(status))
-
-CNETMOD_JSON(cnetboot::system::admin_role_page,
-    CNETMOD_JSON_FIELD(items), CNETMOD_JSON_FIELD(total),
-    CNETMOD_JSON_FIELD(page), CNETMOD_JSON_FIELD(page_size))
 
 CNETMOD_JSON(cnetboot::system::admin_permission,
     CNETMOD_JSON_FIELD(id), CNETMOD_JSON_FIELD(parent_id), CNETMOD_JSON_FIELD(name),

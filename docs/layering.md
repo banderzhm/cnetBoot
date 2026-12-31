@@ -11,8 +11,86 @@ modules/<context>/
   mapper/      repository implementation and XML statements
 ```
 
-The dependency rule is `controller + dto -> service -> domain <- mapper`. Bootstrap may see every
-layer only to compose objects. A mapper must never resolve its own dependencies from Application.
+Controllers call services. Services coordinate domain rules and persistence. Mappers depend on
+domain types. DTOs can project domain data without importing services, mappers, or controllers.
+Bootstrap composes dependencies. A mapper must never resolve its own dependencies from Application.
+
+- Keep payment facts, settlement plans and transaction inputs in the billing domain. Each write
+  transaction has one mapper implementation unit. Provider adapters verify and parse callbacks.
+- Inject tenant file and webhook services at startup. Controllers must not construct fallback
+  stores or import storage drivers. OIDC state belongs to the service instance.
+- Parse paging with the shared web query helpers. Project audit records and permission trees
+  in the system DTO package, preserving sibling order.
+- File routes declare permissions and paths. Use web.file_transfer for HTTP uploads, HEAD and
+  downloads. Keep storage operations and policy in file_service. Successful single uploads and
+  multipart completion share finish_upload. Part retries do not count as completed files.
+- Map chat DTOs to domain commands before opening an SSE response. Use web.stream_sse for
+  transport, including terminal events and early disconnects.
+
+## Storage adapters
+
+Keep Redis and MySQL driver types in business mappers. For example, the system login guard
+owns the account and client thresholds. It calls the domain login attempt store. The Redis
+mapper owns key encoding and applies the rolling window and lock together per subject.
+Bootstrap binds this implementation to the platform session template shared with JWT.
+Infrastructure cannot import a business context. Cross-context dependencies use contracts
+or services and never reach into another context's controller or mapper.
+
+The user and chat route resolvers bind repositories to the current request in bootstrap.
+The chat service owns a domain repository for the lifetime of the request, including SSE
+delivery. Its constructor receives the complete configuration. Controllers receive the
+service directly and do not manage mapper lifetimes.
+
+## Runtime boundaries
+
+- Bootstrap supplies API key and invite writers, a webhook repository and a read-only
+  tenant snapshot source. The services depend on these contracts, and the in-memory profile
+  can omit persistence. A failed write must never publish an uncommitted change.
+- User CRUD uses a request-bound user_repository. Permission checks read roles, menus and
+  department visibility through dedicated query interfaces. Only the mappers build XML
+  parameters or access the statement registry. Service modules cannot import mappers.
+- The resource_engine module exports service_api and the resource builder. resource_routes
+  derives route metadata. resource_crud mounts the standard handlers after the builder registers
+  custom actions. Wire schema generation, protobuf encoding and HTTP negotiation
+  share one wire interface. JWT middleware delegates session persistence to jwt_session_store.
+  Publish to live stores only after successful persistence. Tenant lifecycle owns archive exports.
+- Register binary uploads with stream_put. The HTTP route enforces a 10 MiB request limit.
+  Local storage stages chunks beside the destination and renames only after successful close.
+  Signed PUT backends, form parsing and individual multipart parts use bounded buffering.
+  A failed download after headers cancels the body reader.
+- Chat adapters construct validated_message with make() before starting a turn. The domain checks
+  content and context lengths once. The turn service accepts only validated messages.
+- Keep HTTP metadata and schema registration in route_contract, hierarchy rules in resource_access
+  and CRUD registration in resource_engine. Business services must not import HTTP modules.
+- Audit filters use signed 64-bit IDs. Invalid or duplicate query fields fail binding. Path IDs
+  must be positive and representable in the receiving service's type.
+
+## Example
+
+```text
+system/
+  controller/   auth_controller.cpp      user_controller.cpp
+  service/      auth_service.cpp         permission_service.cpp    user_service.cpp
+  mapper/       user_mapper.cpp          UserMapper.xml
+  domain/       sys_user.cppm            sys_user_role.cppm         user_projection.cppm
+  dto/          auth_dto.cppm            user_dto.cppm             role_dto.cppm
+```
+
+The interface filename determines the import. For example, import
+`cnetboot.system.service.user_service` for `system/service/user_service.cppm`.
+A controller and its implementation share the same C++ module. Register
+controller units in the web target and the other layers in the core target.
+
+The auth controller owns the existing login, registration, refresh, logout
+and permission routes. The auth service manages sessions. The permission
+service computes grants and data visibility. Bootstrap wires both into the
+same controller for live requests and uses the same declarations for exports.
+
+Use `service_api` with `.crud()` for field-restricted resources. For request-scoped
+commands with audit actors, use `service_api<T>::scoped(api, resolver).crud<Policy>()`.
+Use `.page<Reply>()` for read-only lists.
+Keep binary framing and SSE in controllers. File operations and webhook
+subscription creation belong in their respective services.
 
 ## Naming
 
@@ -22,7 +100,7 @@ or `manager_service` are rejected because they hide ownership and grow into unre
 
 ## AI boundary
 
-Provider/model types stay in `modules/ai/service/model`. The rest of the application uses the
+Provider/model types stay in `modules/ai/service`. The rest of the application uses the
 provider-neutral `llm_service`, `llm_request`, and `llm_response` contracts. Provider registration,
 multi-key strategy and fallback are explicit composition decisions.
 
@@ -35,6 +113,51 @@ multi-key strategy and fallback are explicit composition decisions.
 - a DTO is placed inside a controller directory;
 - an ORM record is placed inside a mapper directory;
 - a service uses a forbidden generic name;
-- required system/chat DTO or AI model boundaries disappear.
+- required system/chat DTO or AI provider boundaries disappear.
 
 Run it through CTest after every architecture change.
+
+## SQL ownership
+
+Use typed repositories for CRUD. Keep explicit SQL in mapper XML and schema
+changes in migration files. Controllers and services call domain operations.
+The architecture gate rejects inline SQL literals in production C++.
+
+Use `cnetboot_embed_mapper` for statements that must run before the runtime
+registry loads or on a caller-owned MySQL connection. The checkout, settlement,
+refund, outbox, permission, migration and tenant adapters use this path.
+Edit the XML source and rebuild. Deployment excludes these embedded copies.
+The adapter binds named values, reports missing arguments, checks projection
+aliases and calls the SQL debug hook without logging bound values.
+Migration scripts and generated model probes still run as external inputs.
+
+## Module binding
+
+Business modules use `binding_module<Derived>` for lifecycle integration and
+declare routes once in `bind(module_builder&)`. Extensions can use `module`
+or `service_module` to get automatic registration. The static catalog handles
+dependency order separately. Keep infrastructure startup in `prepare` and
+recovery in `on_started`. Neither runs during offline export.
+
+Controllers delegate availability checks to the web layer. A request service
+can return a unique or shared handle. Its offline representation has no
+factory and reports an unavailable service if invoked. The architecture gate
+rejects separate offline hooks in business bootstrap interfaces and explicit
+contract-mode branches in controllers. Use `service_api` for ordinary
+unary actions. Bind a service member for a direct operation and use a typed
+controller function for DTO projection or HTTP-specific metadata. Service
+methods do not import the HTTP request type. The export check requires a
+summary, operation ID and tag for each built-in endpoint.
+
+## Dispatch costs
+
+The host uses virtual lifecycle methods for startup and shutdown. A bound
+unary endpoint retains its handler directly. Prefer a method template argument
+when registering known actions. Keep an owning reference in the route and
+borrow the singleton for each request. Hold scoped service handles, tenant
+scopes and decoded keys across suspension until the service task completes.
+
+Run `cnetboot_module_services_test --bench-bind` in Release for an in-process
+HTTP and gRPC status-handler benchmark. It checks each response, uses a fresh
+request and response per call, and excludes route matching and transport I/O.
+Compare repeated, alternating runs pinned to the same core.

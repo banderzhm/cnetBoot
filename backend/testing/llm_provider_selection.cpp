@@ -1,5 +1,3 @@
-
-
 #include <cstdlib>
 
 import std;
@@ -15,8 +13,8 @@ import cnetboot.framework.error;
 import cnetboot.ai.domain.llm_contract;
 import cnetboot.ai.service.llm_catalog;
 import cnetboot.ai.service.llm_service;
-import cnetboot.ai.service.model.composed_llm_service;
-import cnetboot.ai.service.model.provider_dialect;
+import cnetboot.ai.service.composed_llm_service;
+import cnetboot.ai.service.provider_dialect;
 
 namespace {
 

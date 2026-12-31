@@ -1,7 +1,7 @@
-
 #include <cnetmod/orm.hpp>
 
 import std;
+import cnetboot.tenant.service.workspace_service;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
@@ -49,14 +49,19 @@ import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
-import cnetboot.billing.controller.billing_routes;
+import cnetboot.billing.controller.billing_controller;
 import cnetboot.framework.saas.async_job;
-import cnetboot.tenant.service.api_key_webhook;
-import cnetboot.tenant.service.commands;
-import cnetboot.tenant.domain.records;
+import cnetboot.tenant.service.api_key_service;
+import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.service.file_service;
+import cnetboot.tenant.service.tenant_lifecycle_service;
+import cnetboot.tenant.service.webhook_service;
+import cnetboot.tenant.domain.tenant_record;
 import cnetboot.tenant.service.webhook_resource_store;
-import cnetboot.tenant.controller.tenant_control_routes;
-import cnetboot.tenant.controller.oidc_auth_routes;
+import cnetboot.tenant.service.webhook_resource_service;
+import cnetboot.tenant.controller.tenant_control_controller;
+import cnetboot.tenant.controller.oidc_auth_controller;
+import cnetboot.tenant.service.oidc_auth_service;
 
 namespace test_models {
 
@@ -290,9 +295,15 @@ void check_payment_http_transport_and_oidc(checklist& expect)
 
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
+    std::map<std::string, tenant::oidc_provider_config, std::less<>> providers =
+        {{"feishu", {.name = "feishu", .authorize_url = "https://open.feishu.cn/auth", .client_id = "cli_1", .redirect_uri = "https://app.test/cb"}}};
+    auto oidc = std::make_shared<tenant::oidc_auth_service>(
+        std::move(providers), std::make_shared<saas::workspace_directory>(), tenant::oidc_code_exchanger{});
+    const auto redirect = oidc->authorize("feishu");
+    expect.check(redirect && redirect->authorizeUrl.contains(redirect->state) && !oidc->authorize("missing"),
+        "OIDC service resolves configured providers and issues state");
     tenant::declare_oidc_auth_routes(router, {
-        .providers = {{"feishu", {.name = "feishu", .authorize_url = "https://open.feishu.cn/auth", .client_id = "cli_1", .redirect_uri = "https://app.test/cb"}}},
-        .workspaces = std::make_shared<saas::workspace_directory>(),
+        .service = oidc,
         .openapi = openapi,
     });
     const auto spec_json =
@@ -307,15 +318,17 @@ void check_payment_http_transport_and_oidc(checklist& expect)
     auto engine = std::make_shared<billing::billing_engine>(*rails, capsules.get());
     tenant::declare_tenant_control_routes(router, {
         .capsules = capsules,
-        .api_keys = std::make_shared<tenant::api_key_store>(),
-        .webhooks = std::make_shared<tenant::webhook_dispatcher>(tenant::webhook_transport{}),
-        .workspaces = std::make_shared<saas::workspace_directory>(),
+        .api_keys = std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>()),
+        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(
+            std::make_shared<cnetboot::tenant::webhook_resource_store>(),
+            std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
+            nullptr),
+        .workspaces = std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>()),
         .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = openapi,
     });
     billing::declare_billing_routes(router, {
         .capsules = capsules,
-        .rails = rails,
         .engine = engine,
         .openapi = openapi,
     });
@@ -1637,11 +1650,9 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
 
     tenant::declare_tenant_control_routes(routes, {
         .capsules = capsules,
-        .webhooks = dispatcher,
-        .webhook_store = store,
-        .vault = vault,
-        .lifecycle = lifecycle,
-        .storage = storage,
+        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(store, dispatcher, vault),
+        .lifecycle = std::make_shared<cnetboot::tenant::tenant_lifecycle_service>(lifecycle, storage),
+        .files = std::make_shared<cnetboot::tenant::file_service>(storage),
         .openapi = openapi,
     });
 
@@ -1831,13 +1842,13 @@ void check_outbound_http_and_lifecycle(checklist& expect)
         "outbox_relay wildcard '*' handler dispatches domain events");
 
     // 4. Cold-start hydration restores API keys & workspace invites across simulated restarts
-    tenant::api_key_store keys_before;
+    auto keys_before = std::make_shared<tenant::api_key_store>();
     saas::tenant_capsule_store caps;
     caps.put({.tenant_id = "acme", .plan = "pro"});
     const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, "acme");
-    const auto issued = keys_before.issue(scope, "ci-bot", {"saas:read"});
+    const auto issued = keys_before->issue(scope, "ci-bot", {"saas:read"});
 
-    struct unavailable_mapper
+    struct unavailable_mapper final : tenant::api_key_writer, tenant::invite_writer
     {
         auto save_api_key(const tenant::saas_api_key_record&) -> cnetmod::task<std::expected<void, std::string>>
         {
@@ -1848,17 +1859,18 @@ void check_outbound_http_and_lifecycle(checklist& expect)
             co_return std::unexpected{"write failed"};
         }
     };
-    tenant::tenant_commands failed{std::make_shared<unavailable_mapper>()};
+    tenant::api_key_service failed{keys_before, std::make_shared<unavailable_mapper>()};
     auto pending = tenant::api_key_store::prepare_issue(scope, "pending", {"saas:read"});
-    expect.check(!cnetmod::sync_wait(failed.issue(keys_before, pending)) &&
-        !keys_before.find_by_id(pending.record.key_id), "failed insert does not publish an API key");
-    expect.check(!cnetmod::sync_wait(failed.revoke(keys_before, scope, issued.record.key_id)) &&
-        keys_before.authenticate(issued.plaintext).has_value(), "failed revoke leaves the committed state intact");
-    saas::workspace_directory directory;
+    expect.check(!cnetmod::sync_wait(failed.issue(pending)) &&
+        !keys_before->find_by_id(pending.record.key_id), "failed insert does not publish an API key");
+    expect.check(!cnetmod::sync_wait(failed.revoke(scope, issued.record.key_id)) &&
+        keys_before->authenticate(issued.plaintext).has_value(), "failed revoke leaves the committed state intact");
+    auto directory = std::make_shared<saas::workspace_directory>();
+    tenant::workspace_service failed_invites{directory, std::make_shared<unavailable_mapper>()};
     auto pending_invite = saas::workspace_directory::prepare_create_invite(
         scope, "test@example.org", "member", 7, 60000, 1000);
-    expect.check(!cnetmod::sync_wait(failed.invite(directory, pending_invite)) &&
-        !directory.accept_invite(pending_invite.token, 42, 2000), "failed invite remains unpublished");
+    expect.check(!cnetmod::sync_wait(failed_invites.invite(pending_invite)) &&
+        !directory->accept_invite(pending_invite.token, 42, 2000), "failed invite remains unpublished");
 
     tenant::api_key_store keys_after_restart;
     keys_after_restart.hydrate(issued.record);

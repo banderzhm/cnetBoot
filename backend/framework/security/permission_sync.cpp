@@ -25,20 +25,6 @@ namespace {
     }
 }
 
-[[nodiscard]] auto escape_sql_single_quote(std::string_view value) -> std::string
-{
-    std::string out;
-    out.reserve(value.size());
-    for (const char ch : value)
-    {
-        if (ch == '\'')
-            out.append("''");
-        else
-            out.push_back(ch);
-    }
-    return out;
-}
-
 } // namespace
 
 auto extract_permission_catalog(const cnetmod::http::router& routes)
@@ -89,22 +75,6 @@ auto verify_route_security(const cnetmod::http::router& routes)
             ++report.authenticated_only_routes;
     }
     return report;
-}
-
-auto render_permission_seed_sql(const std::vector<permission_descriptor>& catalog)
-    -> std::string
-{
-    std::string sql = "-- Auto-generated idempotent RBAC permission seed\n";
-    for (const auto& item : catalog)
-    {
-        const auto safe = escape_sql_single_quote(item.code);
-        sql.append(std::format(
-            "INSERT IGNORE INTO sys_menu (parent_id, menu_name, permission, menu_type, status, visible, route_permission) "
-            "SELECT 0, LEFT('{0}', 64), '{0}', 'F', 0, 1, '{0}' FROM DUAL "
-            "WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = '{0}');\n",
-            safe));
-    }
-    return sql;
 }
 
 auto sync_permissions(const cnetmod::http::router& routes,

@@ -7,13 +7,13 @@ export import cnetboot.bootstrap.tenant;
 import std;
 import cnetmod.application;
 import cnetmod.coro.task;
-import cnetboot.billing.mapper;
+import cnetboot.billing.mapper.billing_mapper;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.scheduler.job_scheduler;
 
 export namespace cnetboot::bootstrap {
 
-class billing_module final : public cnetboot_module
+class billing_module final : public binding_module<billing_module>
 {
 public:
     static constexpr bool needs_business_platform = true;
@@ -28,9 +28,9 @@ public:
     [[nodiscard]] auto register_components(
         cnetmod::application::registration_context& context)
         -> std::expected<void, std::string> override;
-    [[nodiscard]] auto compose(cnetmod::application::composition_context& context)
-        -> std::expected<void, std::string> override;
-    void declare_offline_contract(const offline_contract_context& context) const override;
+    [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
+        -> std::expected<void, std::string>;
+    void bind(module_builder& builder) const;
     [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
         -> cnetmod::task<std::expected<void, std::error_code>> override;
 

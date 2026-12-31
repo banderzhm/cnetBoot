@@ -1,10 +1,10 @@
-module cnetboot.tenant.mapper;
+module cnetboot.tenant.mapper.tenant_mapper;
 
 import std;
 import cnetmod.application;
 import cnetmod.orm;
 import cnetmod.coro.task;
-import cnetboot.tenant.domain.records;
+import cnetboot.tenant.domain.tenant_record;
 
 namespace cnetboot::tenant {
 

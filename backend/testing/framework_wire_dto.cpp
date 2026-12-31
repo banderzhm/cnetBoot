@@ -1,4 +1,7 @@
 import std;
+import cnetboot.framework.web.query;
+import cnetmod.coro.generator;
+import cnetboot.framework.web.sse_stream;
 import cnetboot.framework.error;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
@@ -8,14 +11,26 @@ import cnetboot.framework.web.schema_reflect;
 import cnetboot.framework.web.test_client;
 import cnetmod.json;
 import cnetboot.framework.web.wire;
-import cnetboot.ai.dto;
-import cnetboot.billing.dto;
-import cnetboot.chat.dto.chat;
-import cnetboot.system.dto.auth;
-import cnetboot.system.dto.authorization;
-import cnetboot.system.dto.inspection;
-import cnetboot.system.dto.user;
-import cnetboot.tenant.dto;
+import cnetboot.ai.dto.llm_dto;
+import cnetboot.billing.dto.checkout_dto;
+import cnetboot.billing.dto.refund_dto;
+import cnetboot.billing.dto.invoice_dto;
+import cnetboot.billing.dto.settlement_dto;
+import cnetboot.chat.dto.chat_session_dto;
+import cnetboot.chat.dto.chat_message_dto;
+import cnetboot.chat.domain.chat_domain;
+import cnetboot.system.dto.auth_dto;
+import cnetboot.system.dto.inspection_dto;
+import cnetboot.system.domain.sys_menu;
+import cnetboot.system.dto.role_dto;
+import cnetboot.system.dto.user_dto;
+import cnetboot.tenant.dto.api_key_dto;
+import cnetboot.tenant.dto.webhook_dto;
+import cnetboot.tenant.dto.workspace_dto;
+import cnetboot.tenant.dto.job_dto;
+import cnetboot.tenant.dto.oidc_dto;
+import cnetboot.tenant.dto.tenant_control_dto;
+import cnetboot.tenant.dto.file_dto;
 
 namespace wire = cnetboot::framework::web::wire;
 
@@ -58,13 +73,54 @@ auto roundtrip(T input = {}) -> T
     check(decoded && codec.serialize(*decoded) == bytes);
     return std::move(*decoded);
 }
+
+using event = cnetboot::framework::web::sse_event;
+struct recording_writer
+{
+    std::string trace;
+    bool connected{true};
+    auto begin() -> cnetmod::task<bool> { trace += "start "; co_return true; }
+    auto delta(std::string_view value) -> cnetmod::task<bool> { trace += value; co_return connected; }
+    auto reasoning(std::string_view value) -> cnetmod::task<bool> { trace += value; co_return true; }
+    auto done(std::string_view value) -> cnetmod::task<bool> { trace += value; co_return true; }
+    auto error(cnetboot::framework::error::error_code) -> cnetmod::task<bool> { trace += "error "; co_return true; }
+    auto finish() -> cnetmod::task<bool> { trace += "end"; co_return true; }
+};
+
+auto scripted_events(event::kind terminal) -> cnetmod::async_generator<event>
+{
+    co_yield event{event::kind::reasoning, "reason "};
+    co_yield event{event::kind::delta, "text "};
+    co_yield event{terminal, "done "};
+    co_yield event{event::kind::delta, "ignored"};
+}
+
+auto stream_trace(event::kind terminal, bool connected = true) -> std::string
+{
+    recording_writer writer{.connected = connected};
+    auto events = scripted_events(terminal);
+    cnetmod::sync_wait(cnetboot::framework::web::write_sse_events(writer, events, std::identity{}));
+    return writer.trace;
+}
+
 } // namespace wire_test
 
 int main()
 {
     using namespace wire_test;
+    check(stream_trace(event::kind::done) == "start reason text done end");
+    check(stream_trace(event::kind::failure) == "start reason text error end");
+    check(stream_trace(event::kind::done, false) == "start reason text ");
     namespace web = cnetboot::framework::web;
     using namespace cnetboot::system;
+    check(web::query::path_id_as<std::int64_t>("4294967297") == 4294967297LL);
+    check(!web::query::path_id_as<std::int64_t>("9223372036854775808"));
+    const auto filter = [](std::string_view q) {
+        return web::query::bind<audit_filter>(q, web::query::unknown_fields::ignore,
+            web::query::optional("user_id", &audit_filter::user_id));
+    };
+    check(filter("user_id=4294967297&page=2")->user_id == 4294967297LL);
+    check(!filter("user_id=bad") && !filter("user_id=1&user_id=2"));
     cnetmod::http::router routes;
     web::api_router api{routes};
     struct sample_service
@@ -156,6 +212,20 @@ int main()
     roundtrip<cnetboot::system::admin_role_page>();
     roundtrip<cnetboot::system::admin_permission>();
     roundtrip<cnetboot::system::admin_permission_tree>();
+    {
+        const std::vector<cnetboot::system::sys_menu> menus{
+            {.menu_id = 3, .parent_id = 1, .menu_type = "C"},
+            {.menu_id = 1, .menu_type = "M"},
+            {.menu_id = 2, .parent_id = 1, .menu_type = "F"},
+            {.menu_id = 1, .parent_id = 2},
+            {.menu_id = 4, .parent_id = 999},
+        };
+        const auto tree = cnetboot::system::to_permission_tree(menus);
+        check(tree.size() == 1 && tree[0].type == "directory" &&
+            tree[0].children.size() == 2 && tree[0].children[0].id == 3 &&
+            tree[0].children[1].id == 2 && tree[0].children[1].children.empty());
+        check(cnetboot::system::to_permissions(menus).size() == menus.size());
+    }
     roundtrip<cnetboot::system::audit_record_item>();
     roundtrip<cnetboot::system::audit_page_response>();
     roundtrip<cnetboot::system::online_session_item>();
@@ -212,6 +282,18 @@ int main()
         .context = cnetmod::json::document::parse(R"({"x":[1,2]})"),
         .stream = false, .thinkingBudget = -3});
     check(chat.context && chat.context->is_object() && chat.stream == false && chat.thinkingBudget == -3);
+    check(!to_command(chat));
+    chat.content = "hello";
+    const auto command = to_command(chat);
+    check(command && command->value().reference_context == R"({"x":[1,2]})" && command->value().thinking_budget == -3);
+    chat.context = cnetmod::json::document::parse("42");
+    check(!to_command(chat));
+    chat.context = cnetmod::json::document::parse("[]");
+    chat.content = std::string(cnetboot::chat::max_message_characters, 'x');
+    const auto boundary = to_command(chat);
+    check(boundary && boundary->value().reference_context.empty());
+    chat.content->push_back('x');
+    check(!to_command(chat));
     check(roundtrip(chat_session_request{.temperature = 0.625}).temperature == 0.625);
 
     using cnetboot::tenant::dto::create_api_key_request;

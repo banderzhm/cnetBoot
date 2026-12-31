@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="OutboxMapper">
+  <select id="backlog">
+    SELECT status, COUNT(*) AS total, MIN(next_attempt_at) AS oldest
+    FROM sys_outbox_event
+    WHERE status IN ('pending','processing','dead_letter')
+    GROUP BY status
+  </select>
+
+  <insert id="append">
+    INSERT INTO sys_outbox_event (tenant_id, aggregate_type, aggregate_id, event_type, payload_json,
+    status, retry_count, max_retries, next_attempt_at, last_error, event_key)
+    VALUES (#{tenantId}, #{aggregateType}, #{aggregateId}, #{eventType}, #{payloadJson}, 'pending', 0,
+    #{maxRetries}, #{nextAttemptAtMs}, '', NULLIF(#{eventKey}, ''))
+    ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)
+  </insert>
+
+  <select id="due">
+    SELECT id, tenant_id, aggregate_type, aggregate_id, event_type, payload_json, status, retry_count,
+    max_retries, next_attempt_at, last_error, lease_version, COALESCE(event_key, '') AS event_key
+    FROM sys_outbox_event
+    WHERE status IN ('pending','processing') AND next_attempt_at &lt;= #{nowMs}
+    ORDER BY id ASC LIMIT #{limit}
+  </select>
+
+  <update id="claim">
+    UPDATE sys_outbox_event SET status='processing', lease_version=lease_version+1,
+    next_attempt_at=#{untilMs}
+    WHERE id=#{id} AND lease_version=#{leaseVersion} AND status IN ('pending','processing') AND
+    next_attempt_at&lt;=#{nowMs}
+  </update>
+
+  <update id="renew">
+    UPDATE sys_outbox_event SET next_attempt_at=#{untilMs}
+    WHERE id=#{id} AND lease_version=#{leaseVersion} AND status='processing' AND
+    next_attempt_at&gt;#{nowMs}
+  </update>
+
+  <update id="dispatched">
+    UPDATE sys_outbox_event SET status = 'dispatched', last_error = ''
+    WHERE id = #{id} AND status='processing' AND lease_version=#{leaseVersion}
+  </update>
+
+  <update id="retry">
+    UPDATE sys_outbox_event SET status = 'pending', retry_count = #{retryCount}, next_attempt_at =
+    #{nextAttemptAtMs}, last_error = #{lastError}
+    WHERE id = #{id} AND status='processing' AND lease_version=#{leaseVersion}
+  </update>
+
+  <update id="deadLetter">
+    UPDATE sys_outbox_event SET status = 'dead_letter', retry_count = #{retryCount}, last_error =
+    #{lastError}
+    WHERE id = #{id} AND status='processing' AND lease_version=#{leaseVersion}
+  </update>
+
+  <update id="replay">
+    UPDATE sys_outbox_event SET status = 'pending', retry_count = 0, next_attempt_at = #{nowMs},
+    last_error = ''
+    WHERE id = #{id} AND status = 'dead_letter'
+  </update>
+
+  <select id="count">
+    SELECT COUNT(*) AS total
+    FROM sys_outbox_event
+    WHERE status = #{status}
+  </select>
+</mapper>

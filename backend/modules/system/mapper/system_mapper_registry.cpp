@@ -1,4 +1,4 @@
-module cnetboot.system.mapper.registry;
+module cnetboot.system.mapper.system_mapper_registry;
 
 import std;
 import cnetmod.application.async_file_template;

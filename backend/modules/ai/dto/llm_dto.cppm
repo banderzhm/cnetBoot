@@ -5,7 +5,7 @@ module;
 /**
  * @brief Response DTOs for the AI provider and model catalog API.
  */
-export module cnetboot.ai.dto;
+export module cnetboot.ai.dto.llm_dto;
 
 import std;
 import cnetmod.json;

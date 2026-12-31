@@ -70,3 +70,5 @@ target_link_libraries(cnetboot_platform INTERFACE
     cnetboot::platform_metering
     cnetboot::platform_organization
     cnetboot::platform_eventing)
+
+cnetboot_embed_mapper(cnetboot_platform_tenancy tenancy/TenantCapsuleMapper.xml)

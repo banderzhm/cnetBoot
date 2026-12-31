@@ -5,8 +5,9 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.security.jwt_security;
+import cnetboot.framework.security.current_user;
 import cnetboot.system.domain.sys_user;
-import cnetboot.system.dto.auth;
+import cnetboot.system.dto.auth_dto;
 import cnetboot.system.service.login_guard;
 import cnetboot.system.service.login_history_service;
 
@@ -49,6 +50,11 @@ public:
         email_registration_request credentials)
         -> cnetmod::task<std::expected<email_registration_response,
             cnetboot::framework::error::error_code>>;
+    [[nodiscard]] auto refresh_session(const refresh_request& body, const security::current_user* user,
+        const security::jwt_session_id* session, std::string client, std::string user_agent)
+        -> cnetmod::task<std::expected<token_response, framework::error::error_code>>;
+    [[nodiscard]] auto end_session(const security::jwt_session_id* session)
+        -> cnetmod::task<std::expected<logout_response, framework::error::error_code>>;
     [[nodiscard]] auto refresh(std::int64_t user_id, std::string username,
         std::int64_t department_id, std::string session_id)
         -> cnetmod::task<std::expected<token_response,

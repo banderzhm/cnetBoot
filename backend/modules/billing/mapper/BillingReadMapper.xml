@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="BillingReadMapper">
+  <select id="checkout">
+    SELECT i.invoice_id, i.tenant_id, i.idempotency_key, i.subscription_id, i.plan_id,
+           i.status AS invoice_status, i.amount_minor, i.currency, i.captured_minor,
+           i.refunded_minor, i.pending_refund_minor, i.rail_name, i.external_payment_id,
+           s.status AS subscription_status, s.current_period_start_ms, s.current_period_end_ms,
+           s.cancel_at_period_end, a.return_url, a.checkout_url, a.qr_code_url,
+           (s.status IS NOT NULL AND a.return_url IS NOT NULL AND a.checkout_url IS NOT NULL) AS complete
+    FROM billing_invoice i
+    LEFT JOIN billing_subscription s ON s.subscription_id=i.subscription_id AND s.tenant_id=i.tenant_id
+    AND s.plan_id=i.plan_id AND s.rail_name=i.rail_name
+    LEFT JOIN billing_checkout_attempt a ON a.invoice_id=i.invoice_id AND a.tenant_id=i.tenant_id AND
+    a.idempotency_key=i.idempotency_key
+    WHERE i.tenant_id=#{tenantId} AND i.idempotency_key=#{idempotencyKey}
+  </select>
+</mapper>

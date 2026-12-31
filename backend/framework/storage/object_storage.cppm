@@ -9,6 +9,10 @@ import cnetboot.framework.saas.tenant_capsule;
 export namespace cnetboot::framework::storage {
 
 
+// Bytes remain valid until the next pull. Empty means EOF, errors abort publication.
+using upload_source = std::function<cnetmod::task<std::expected<std::span<const std::byte>,
+    cnetboot::framework::error::error_code>>()>;
+
 struct stored_object
 {
     std::string tenant_id;
@@ -43,6 +47,10 @@ public:
         std::string_view key, std::span<const std::byte> data,
         std::string content_type = "application/octet-stream")
         -> cnetmod::task<std::expected<stored_object, cnetboot::framework::error::error_code>> = 0;
+
+    [[nodiscard]] virtual auto put_stream(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view key, upload_source next, std::size_t limit, std::string content_type)
+        -> cnetmod::task<std::expected<stored_object, cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] virtual auto get(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view key)
@@ -106,6 +114,10 @@ public:
         std::string content_type = "application/octet-stream")
         -> cnetmod::task<std::expected<stored_object,
             cnetboot::framework::error::error_code>> override;
+
+    [[nodiscard]] auto put_stream(const cnetboot::framework::saas::tenant_scope& scope,
+        std::string_view key, upload_source next, std::size_t limit, std::string content_type)
+        -> cnetmod::task<std::expected<stored_object, cnetboot::framework::error::error_code>> override;
 
     [[nodiscard]] auto get(const cnetboot::framework::saas::tenant_scope& scope,
         std::string_view key)

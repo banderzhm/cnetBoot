@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="CheckoutMapper">
+  <select id="replay">
+    SELECT a.return_url,a.checkout_url,a.qr_code_url
+    FROM billing_checkout_attempt a JOIN billing_invoice i ON a.invoice_id=i.invoice_id
+    WHERE a.invoice_id=#{invoiceId} AND a.tenant_id=#{tenantId} AND i.status='open' AND a.checkout_url
+    IS NOT NULL
+  </select>
+
+  <insert id="claim">
+    INSERT INTO billing_checkout_attempt (tenant_id,idempotency_key,invoice_id,return_url,created_at_ms)
+    VALUES (#{tenantId},#{idempotencyKey},#{invoiceId},#{returnUrl},#{nowMs})
+  </insert>
+
+  <insert id="insertSubscription">
+    INSERT INTO billing_subscription (subscription_id, tenant_id, plan_id, status, rail_name,
+    current_period_start_ms, current_period_end_ms, cancel_at_period_end, updated_at_ms)
+    VALUES (#{subscriptionId}, #{tenantId}, #{planId}, #{status}, #{railName}, #{currentPeriodStartMs},
+    #{currentPeriodEndMs}, #{cancelAtPeriodEnd}, #{nowMs})
+  </insert>
+
+  <insert id="insertInvoice">
+    INSERT INTO billing_invoice (invoice_id, tenant_id, subscription_id, plan_id, status, amount_minor,
+    captured_minor, refunded_minor, pending_refund_minor, currency, rail_name, external_payment_id,
+    idempotency_key, created_at_ms, paid_at_ms)
+    VALUES (#{invoiceId}, #{tenantId}, #{subscriptionId}, #{planId}, #{status}, #{amountMinor},
+    #{capturedMinor}, #{refundedMinor}, #{pendingRefundMinor}, #{currency}, #{railName},
+    #{externalPaymentId}, #{idempotencyKey}, #{nowMs}, #{paidMs})
+  </insert>
+
+  <update id="publish">
+    UPDATE billing_checkout_attempt SET checkout_url=#{checkoutUrl}, qr_code_url=#{qrCodeUrl}
+    WHERE invoice_id=#{invoiceId} AND tenant_id=#{tenantId} AND idempotency_key=#{idempotencyKey} AND
+    checkout_url IS NULL
+  </update>
+</mapper>

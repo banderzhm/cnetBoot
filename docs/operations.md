@@ -52,6 +52,11 @@ Generate a CMake subproject in an unused directory.
 python script/new_module.py sample_extension --out extensions/sample_extension
 ```
 
+The generated project puts `echo_dto.cppm`, `echo_service.cppm` and
+`echo_controller.cppm` in the dto, service and controller packages under
+`modules/sample_extension/`. Place XML files in `modules/sample_extension/mapper/`
+and migrations under `migrations/`. The host entry point stays in main.cpp.
+
 Use a configured backend build with the cnetmod SDK. Enable external projects with CNETBOOT_EXTENSIONS and launch the generated server from its binary directory.
 
 ```sh
@@ -65,7 +70,93 @@ cd backend/build-clang/extensions/sample_extension
 
 The helper generates a kernel application.yaml plus mapper and migrations directories. Supply the database password and JWT secret through the environment as for the main server. The sample anonymous echo endpoint is for smoke tests. Apply the appropriate authorization policy before adding business operations.
 
-The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares GET, POST, PUT, PATCH and DELETE operations once. Use get and del for methods without a request body. Use post, put and patch for methods accepting one DTO. Use api_router directly for path parameters, custom request metadata, files and streams. Offline export reads the same method signatures without constructing the business service. Both CLI and static hosts compare live OpenAPI and Protobuf contracts with their offline declarations at startup. Supply registration and offline declaration together through bootstrap_options.native using native_extension. The host_finalizer module runs after business modules have recovered. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
+### Declarative modules
+
+Use `boot::service_module<Extension, Service, Dependencies...>` when a module
+exposes one service. Use `boot::module` for several services. List the default
+factories after the derived type. The host can override each factory before
+registration. `boot::inject` specifies constructor dependencies resolved as
+shared pointers. Supply the dependency implementations in the composition root.
+
+```cpp
+struct catalog_module final
+    : boot::module<catalog_module, boot::inject<product_service, product_repository>, status_service>
+{
+    static constexpr std::string_view module_name{"catalog"};
+    using dependencies = boot::requires_modules<boot::tenant_module, boot::identity_module>;
+
+    static void bind(boot::module_builder& module)
+    {
+        module.service<product_service>().crud();
+        module.service<status_service>().get<&status_service::read>({
+            .path = "/catalog/status",
+            .summary = "Read catalog status",
+            .permission = "catalog:status:read"
+        });
+    }
+};
+```
+
+Use `.get<&status_service::read>(spec)` for a method known at compile time.
+The handler retains the singleton and returns its task directly when no
+tenant scope or scalar argument needs to survive suspension. For overloaded
+tenant DTO commands use `.post<web::tenant_action(&Service::method)>(spec)`.
+Runtime registration with `.get(spec, method)` remains available.
+
+Use `module.request_factory(make_resolver)` for request-owned services. The
+factory builder runs once against the live component container. It returns
+a concrete callable taking the request and returning an expected service
+handle. Offline export skips construction. Pass that callable through
+templated route declarations to `service_api<T>::scoped` to retain its type.
+
+Pass route metadata directly in `bind`. For each method, the path alone is
+shorthand for `{.path = ...}`. The example generates `Get_catalog_status`
+and the tag `catalog`, with RPC path `/cnetboot.v1.CatalogService/GetCatalogStatus`.
+Changing `.summary` or `.permission` leaves these names unchanged. Set
+`.operation_id`, `.tag` or `.rpc_operation` explicitly to pin public names.
+Permissions are opt-in and are never inferred from the path.
+Use `get` and `del` for bodyless calls and `post`, `put` and
+`patch` for a single DTO. A service method can take a tenant scope followed by its DTO or a single
+path argument. A method with one scalar parameter on GET or DELETE reads
+one `:name` segment, or a required query field when there is no path
+parameter. Integer arguments use the positive ID parser. A method can
+also take a path argument before its POST body.
+
+```cpp
+module.service<product_service>()
+    .post<&product_service::create>({.path = "/catalog/products", .summary = "Create a product",
+           .permission = "catalog:product:create", .success_status = 201})
+    .get<&product_service::read>({.path = "/catalog/products/:id", .summary = "Read a product",
+          .operation_id = "ReadProduct", .permission = "catalog:product:read"});
+```
+
+For projections and request-specific metadata, pass a free function whose
+first argument is a reference to the service. It can accept a request context
+and the DTO. Keep transport details in that adapter. Reserve raw and streaming
+router methods for transfers, server-sent events and external callbacks.
+The host calls the same `bind` for live and offline routes. Keep live jobs,
+middleware and recovery in the lifecycle hooks. For request-owned services,
+use `web::service_api<T>::scoped(api, resolver)` and chain `crud<Policy>()`,
+`page<Reply>(spec, filter, project)` or custom service methods. The resolver
+runs per request and the handler retains its service through coroutine completion.
+
+### Generate a CRUD extension
+
+```sh
+python script/new_module.py product --crud --out extensions/product
+cmake -S backend -B backend/build-product -DCNETBOOT_SERVER_PROFILE=saas -DCNETBOOT_EXTENSIONS="$PWD/extensions/product" -DBUILD_TESTING=ON
+cmake --build backend/build-product --target product_server
+ctest --test-dir backend/build-product -R product_self_test --output-on-failure
+```
+
+The generated module uses the tenant and identity modules from the `saas` or
+`full` profile. Its process-local store supports tenant-scoped CRUD, pagination
+and an exact value filter. Records disappear when the process stops. Replace
+the example store with a durable repository for production. Only `value` is
+writable. Inspect the exported permissions and grant the appropriate actions
+to the intended roles. Run `product_server export-artifacts --out artifacts`
+to inspect OpenAPI, Protobuf and RBAC output without starting the database.
+
 
 ### Automatic resource services
 
@@ -78,8 +169,8 @@ tenant key, field allowlists, base path, tag and permission prefix.
 ```cpp
 static void bind(web::service_api<FlagService>& routes)
 {
-    routes.crud().post({.path = "/flags/import", .operation_id = "ImportFlags",
-                        .tag = "flags"}, &FlagService::import_flags);
+    routes.crud().post<&FlagService::import_flags>({.path = "/flags/import", .operation_id = "ImportFlags",
+                        .tag = "flags"});
 }
 ```
 
@@ -91,8 +182,8 @@ routes.crud<flag_spec>([](auto& resource) {
     resource.without(web::crud_op::create)
         .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
         .strict_pagination(true);
-}).post({.path = "/flags", .operation_id = "RegisterFlag", .tag = "flags",
-         .permission = "flags:create"}, &FlagService::register_flag);
+}).post<&FlagService::register_flag>({.path = "/flags", .operation_id = "RegisterFlag", .tag = "flags",
+         .permission = "flags:create"});
 ```
 
 For standalone registration use `web::service_api{api, store}.crud<Spec>();`.
@@ -119,6 +210,25 @@ a typed create route alongside generated list, read, update and delete routes.
 * Link the platform components used by a module directly, or use cnetboot::platform for an aggregate consumer. The unused platform_core and platform_infra targets have been removed. Use billing_mapper in monitoring and C++ code.
 * Configure settlement persistence in one call. For row-based writers, supply the transaction backend through settlement_persistence_sink.transaction and keep it alive for the engine lifetime. For atomic settlement, use commit_atomic without row writers or an outer transaction.
 * Refresh the checked-in Protobuf baseline only from a full build with gRPC enabled. Other profiles can export their contracts to a separate directory.
+
+## Redis cache and stream keys
+
+Build against a cnetmod SDK with typed Redis Streams, lease operations and integer scripts. Rebuild the SDK before compiling the application when these module interfaces change.
+
+When Redis is configured, inject `framework::cache::redis_cache` and bind the authorized tenant scope once per request. The cache adds the tenant and cache segments to each logical key. Values use JSON by default.
+
+```cpp
+auto cache = redis_cache->for_tenant(scope);
+auto result = co_await cache.get_or_load<product_dto>("product:42", 60s, loader);
+```
+
+The asynchronous loader returns `std::expected<std::optional<product_dto>, std::error_code>` inside a task. Only a missing key invokes it. Empty results are left uncached. Redis, codec and write errors propagate to the caller. Use a positive TTL and call `invalidate` after a successful update. Concurrent misses can each invoke the loader.
+
+The Redis Streams consumer uses XAUTOCLAIM and requires Redis 6.2 or newer. With the default empty SDK namespace the existing stream keys and consumer groups stay unchanged. Earlier queue adapters bypassed the SDK namespace. If a custom template sets a prefix, keep an unprefixed template for the existing queue or migrate its keys before enabling the prefix. Pause producers and consumers during migration, check for destination collisions, and verify group offsets and pending deliveries before resuming. Changing the queue topic prefix also changes the stream key.
+
+Set `mq.stream_block_ms` to a value from 0 to 60000. The default of zero polls immediately. A positive value waits for new messages only when reclamation returned no work. Each waiting consumer holds one pooled connection. Leave capacity for producers and ordinary requests, or dedicate a pool to streaming. The SDK adds the requested wait to the exchange timeout. An expired server wait returns an empty batch.
+
+The queue sends one XACK for the successfully handled IDs in each batch. A partial acknowledgement returns an error. A crash before XACK can cause redelivery of earlier successes, so make handlers idempotent and keep `claim_idle_ms` above the longest expected batch duration.
 
 ## Queue delivery and settlement
 

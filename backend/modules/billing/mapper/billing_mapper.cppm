@@ -2,16 +2,15 @@
  * @brief ORM-backed persistence mapper for V009 billing entities with startup
  *        hydration and durable payment-fact deduplication.
  */
-export module cnetboot.billing.mapper;
+export module cnetboot.billing.mapper.billing_mapper;
 
 import std;
 import cnetboot.framework.error;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.billing.domain.money_ledger;
-import cnetboot.billing.domain.records;
-import cnetboot.billing.service.payment_rail;
-import cnetboot.billing.service.settlement_engine;
+import cnetboot.billing.domain.billing_records;
+import cnetboot.billing.domain.settlement_persistence;
 
 export namespace cnetboot::billing {
 

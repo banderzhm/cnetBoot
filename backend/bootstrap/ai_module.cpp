@@ -3,10 +3,10 @@ module cnetboot.bootstrap.ai;
 import std;
 import cnetmod.application;
 import cnetmod.core.log;
-import cnetboot.ai.controller.llm_routes;
+import cnetboot.ai.controller.llm_controller;
 import cnetboot.ai.service.llm_service;
 import cnetboot.ai.service.metered_llm_service;
-import cnetboot.ai.service.model.composed_llm_service;
+import cnetboot.ai.service.composed_llm_service;
 import cnetboot.framework.config.llm_settings;
 import cnetboot.framework.saas.gas_meter;
 import cnetboot.framework.saas.tenant_capsule;
@@ -68,23 +68,12 @@ auto ai_module::register_components(app::registration_context& context)
     return {};
 }
 
-auto ai_module::compose(app::composition_context& context)
-    -> std::expected<void, std::string>
+void ai_module::bind(module_builder& builder) const
 {
-    auto& di = context.components;
-    ai::declare_llm_routes(
-        context.routes,
-        di.shared<config::llm_directory>(),
-        di.shared<web::openapi_builder>());
-    return {};
-}
-
-void ai_module::declare_offline_contract(const offline_contract_context& context) const
-{
-    ai::declare_llm_routes(
-        context.routes,
-        std::make_shared<config::llm_directory>(),
-        context.openapi);
+    auto directory = builder.shared<config::llm_directory>();
+    if (!directory && builder.mode() == web::route_mode::contract)
+        directory = std::make_shared<config::llm_directory>();
+    ai::declare_llm_routes(builder.routes, std::move(directory), builder.openapi);
 }
 
 } // namespace cnetboot::bootstrap

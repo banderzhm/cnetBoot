@@ -2,7 +2,7 @@ export module cnetboot.ai.service.llm_catalog;
 
 import std;
 import cnetmod.json;
-import cnetboot.ai.dto;
+import cnetboot.ai.dto.llm_dto;
 import cnetboot.framework.config.llm_settings;
 
 export namespace cnetboot::ai {

@@ -1,5 +1,6 @@
-
 import std;
+import cnetboot.framework.cache.redis_cache;
+import cnetboot.framework.saas.tenant_capsule;
 import cnetmod.core.net_init;
 import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.core.socket;
@@ -14,6 +15,7 @@ import cnetboot.framework.error;
 import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.security.jwt_security;
 import cnetboot.system.service.login_guard;
+import cnetboot.system.mapper.redis_login_attempt_store;
 
 namespace {
 
@@ -96,7 +98,7 @@ void run_with_pool(cnetmod::io_context& io, cnetmod::redis::pool_params params, 
 auto exercise_guard(std::shared_ptr<cnetmod::redis::redis_template> store,
     assertions& expect) -> cnetmod::task<void>
 {
-    cnetboot::system::login_guard guard{store,
+    cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_store>(store),
         cnetboot::system::login_protection_options{
             .max_account_failures = 2,
             .max_client_failures = 3,
@@ -110,6 +112,11 @@ auto exercise_guard(std::shared_ptr<cnetmod::redis::redis_template> store,
     expect.check((co_await guard.admit("alice", client)).has_value(),
         "one failure stays below the account threshold");
     co_await guard.record_failure("alice", client);
+    const auto window = co_await store->pttl("cnetboot:auth:fail:account:616c696365");
+    const auto duration = co_await store->pttl("cnetboot:auth:lock:account:616c696365");
+    expect.check(window && *window && (**window).count() > 0 && (**window).count() <= 60000 &&
+        duration && *duration && (**duration).count() > 0 && (**duration).count() <= 60000,
+        "login adapter preserves legacy account keys and expires both counters and locks");
     const auto locked = co_await guard.admit("alice", client);
     expect.check(!locked && locked.error() == error_code::auth_account_locked,
         "the account locks at its failure threshold");
@@ -169,6 +176,78 @@ auto exercise_sessions(std::shared_ptr<cnetmod::redis::redis_template> store,
     expect.check((co_await sessions.revoke(*rotated)).has_value(), "revoke is idempotent");
 }
 
+auto exercise_template(const std::shared_ptr<cnetmod::redis::redis_template>& store,
+    assertions& expect) -> cnetmod::task<void>
+{
+    using namespace std::chrono_literals;
+    namespace saas = cnetboot::framework::saas;
+    using item = cnetboot::security::jwt_session_record;
+    saas::tenant_capsule_store caps;
+    caps.put({.tenant_id = "one", .plan = "pro"});
+    caps.put({.tenant_id = "two", .plan = "pro"});
+    cnetboot::framework::cache::redis_cache manager{store};
+    auto one = manager.for_tenant(*saas::tenant_scope_issuer::issue_from_store(caps, "one"));
+    auto two = manager.for_tenant(*saas::tenant_scope_issuer::issue_from_store(caps, "two"));
+    int loads = 0;
+    auto loader = [&]() -> cnetmod::task<std::expected<std::optional<item>, std::error_code>> {
+        ++loads;
+        co_return item{.user_id = 91, .username = "test"};
+    };
+    auto first = co_await one.get_or_load<item>("item", 30s, loader);
+    auto cached = co_await one.get_or_load<item>("item", 30s, loader);
+    auto other = co_await two.get<item>("item");
+    expect.check(first && *first && cached && *cached && (**cached).user_id == 91 &&
+        loads == 1 && other && !*other, "typed cache loads once on sequential reads and isolates tenants");
+    auto bad = co_await store->set("tenant:one:cache:item", "{", 30s);
+    auto corrupt = co_await one.get_or_load<item>("item", 30s, loader);
+    expect.check(bad && !corrupt && loads == 1, "codec failure is not a cache miss");
+    auto removed = co_await one.invalidate("item");
+    auto miss = co_await one.get<item>("item");
+    expect.check(removed && miss && !*miss, "typed cache invalidates the same namespaced key");
+
+    const std::string key = "streams:binary";
+    auto group = co_await store->xgroup_create(key, "test");
+    auto again = co_await store->xgroup_create(key, "test");
+    auto wrong = co_await store->set("streams:string", "wrong", 30s);
+    auto invalid = co_await store->xgroup_create("streams:string", "test");
+    expect.check(group && *group && again && !*again && wrong && !invalid,
+        "group creation accepts BUSYGROUP but rejects WRONGTYPE");
+    const std::string binary{"a\0b", 3};
+    cnetmod::redis::stream_fields data{{"id", "0-0"}, {"envelope", binary}, {"id", "two"}};
+    auto id = co_await store->xadd(key, data, 100);
+    auto entries = co_await store->xreadgroup(key, "test", "a", 1);
+    auto claimed = co_await store->xautoclaim(key, "test", "b", 0ms, "0-0", 1);
+    expect.check(id && entries && entries->size() == 1 && entries->front().fields == data &&
+        entries->front().id == *id && claimed && claimed->entries.size() == 1 &&
+        claimed->entries.front().fields == data, "streams preserve binary values and repeated fields");
+    if (id)
+    {
+        auto ack = co_await store->xack(key, "test", *id);
+        auto duplicate = co_await store->xack(key, "test", *id);
+        expect.check(ack && *ack && duplicate && !*duplicate, "XACK preserves zero acknowledgement count");
+    }
+    cnetmod::redis::xadd_options trim{.maxlen = 2, .approximate = false};
+    auto second = co_await store->xadd(key, data, trim);
+    auto third = co_await store->xadd(key, data);
+    auto batch = co_await store->xreadgroup(key, "test", "a");
+    expect.check(second && third && batch && batch->size() == 2, "default read returns a batch");
+    if (second && third)
+    {
+        std::vector<std::string> ids{*second, *third, *second, "0-1"};
+        auto acked = co_await store->xack(key, "test", ids);
+        auto repeated = co_await store->xack(key, "test", ids);
+        expect.check(acked && *acked == 2 && repeated && !*repeated, "batch ACK counts pending entries only");
+    }
+    const auto start = std::chrono::steady_clock::now();
+    auto empty = co_await store->xreadgroup(key, "test", "a", {.block = 120ms});
+    expect.check(empty && empty->empty() && std::chrono::steady_clock::now() - start >= 90ms,
+        "blocking read expires normally");
+    auto invalid_read = co_await store->xreadgroup(key, "test", "a", {.block = -1ms});
+    auto invalid_ack = co_await store->xack(key, "test", std::vector<std::string>{});
+    expect.check(!invalid_read && !invalid_ack, "invalid block and empty ACK rejected");
+    (void)co_await store->del(key);
+}
+
 auto exercise_redis_stream_mq(
     const std::shared_ptr<cnetmod::redis::redis_template>& store,
     assertions& expect) -> cnetmod::task<void>
@@ -193,6 +272,7 @@ auto exercise_redis_stream_mq(
         .consumer_group = "workers",
         .consumer_name = "node-2",
         .stream_maxlen = 1000,
+        .stream_block_ms = 50,
         .batch_size = 10,
     }};
 
@@ -263,11 +343,12 @@ auto exercise_redis_stream_mq(
     if (!retry_id)
         co_return;
     const auto stream = prefix + ":mq:events";
-    auto age = store->pipeline();
-    const std::vector<std::string> age_cmd{
-        "XCLAIM", stream, "workers", "node-1", "0", *retry_id, "IDLE", "120000", "JUSTID"};
-    age.raw_command(age_cmd);
-    (void)co_await store->execute(age);
+    const std::array<std::string, 1> keys{stream};
+    const std::array<std::string, 1> args{*retry_id};
+    const auto aged = co_await store->eval_integer(
+        "return #redis.call('XCLAIM',KEYS[1],'workers','node-1','0',ARGV[1],'IDLE','120000','JUSTID')",
+        keys, args);
+    expect.check(aged && *aged == 1, "test fixture ages the namespaced pending entry");
     std::string recovered;
     const auto claimed = co_await node2.consume_batch("events", 1,
         [&recovered](const mq::mq_message& msg) -> cnetmod::task<std::expected<void, std::string>> {
@@ -281,14 +362,24 @@ auto exercise_redis_stream_mq(
         .topic = "events", .tenant_id = "acme", .event_type = "race", .payload_json = "{}"});
     const auto raced = co_await node1.consume_batch("events", 1,
         [&](const mq::mq_message& msg) -> cnetmod::task<std::expected<void, std::string>> {
-            auto ack = store->pipeline();
-            const std::vector<std::string> cmd{"XACK", stream, "workers", msg.id};
-            ack.raw_command(cmd);
-            (void)co_await store->execute(ack);
+            (void)co_await store->xack(stream, "workers", msg.id);
             co_return {};
         });
     expect.check(race_id && !raced && raced.error().contains("XACK"),
         "zero XACK count is not reported as successful delivery");
+
+    const auto ok_id = co_await node1.publish({.topic = "events", .tenant_id = "acme", .event_type = "ok", .payload_json = "{}"});
+    const auto bad_id = co_await node1.publish({.topic = "events", .tenant_id = "acme", .event_type = "fail", .payload_json = "{}"});
+    const auto mixed = co_await node1.consume_batch("events", 2,
+        [](const mq::mq_message& msg) -> cnetmod::task<std::expected<void, std::string>> {
+            if (msg.event_type == "fail") co_return std::unexpected{"retry"};
+            co_return {};
+        });
+    const auto pending = co_await store->xautoclaim(stream, "workers", "node-2",
+        std::chrono::milliseconds{0}, "0-0", 10);
+    expect.check(ok_id && bad_id && mixed && *mixed == 1 && pending && pending->entries.size() == 1 &&
+        pending->entries.front().id == *bad_id, "mixed batch only leaves failed deliveries pending");
+    (void)co_await store->del(stream);
 }
 
 } // namespace
@@ -312,6 +403,34 @@ auto main() -> int
             reachable = (co_await probe.get("cnetboot-test:probe")).has_value();
             if (!reachable)
                 co_return;
+            // The original queue used raw commands without a template namespace.
+            const std::array<std::string, 1> legacy{unique_prefix() + "mq:events"};
+            auto seeded = co_await probe.eval_integer(
+                "redis.call('XADD',KEYS[1],'*','envelope','old');return 1", legacy);
+            auto legacy_group = co_await probe.xgroup_create(legacy[0], "workers");
+            auto previous = co_await probe.xreadgroup(legacy[0], "workers", "consumer", 1);
+            const cnetmod::redis::stream_fields original{{"envelope", "old"}};
+            expect.check(seeded && legacy_group && *legacy_group && previous && previous->size() == 1 &&
+                previous->front().fields == original, "default namespace can consume legacy streams");
+            (void)co_await probe.del(legacy[0]);
+            const auto wake_key = unique_prefix() + "wake";
+            auto ready = co_await probe.xgroup_create(wake_key, "g");
+            bool published = false;
+            bool finished = false;
+            auto producer = [&]() -> cnetmod::task<void> {
+                co_await cnetmod::async_sleep(*io, std::chrono::milliseconds{50});
+                cnetmod::redis::stream_fields fields{{"event", "wake"}};
+                auto id = co_await probe.xadd(wake_key, fields, {.id = "1-0"});
+                published = id && *id == "1-0";
+                finished = true;
+            };
+            cnetmod::spawn(*io, producer());
+            auto woken = co_await probe.xreadgroup(wake_key, "g", "reader",
+                {.count = 1, .block = std::chrono::milliseconds{1500}});
+            while (!finished) co_await cnetmod::async_sleep(*io, std::chrono::milliseconds{1});
+            expect.check(ready && published && woken && woken->size() == 1 && woken->front().id == "1-0",
+                "concurrent producer wakes a blocked consumer on the shared pool");
+            (void)co_await probe.del(wake_key);
             auto store = std::make_shared<cnetmod::redis::redis_template>(
                 cnetmod::redis::redis_template{pool, {.ns = {.prefix = unique_prefix()}},
                     {}, {}, io.get()});
@@ -394,6 +513,7 @@ auto main() -> int
                 "long handler renews its one-second lease and publishes a replay");
             co_await exercise_guard(store, expect);
             co_await exercise_sessions(store, expect);
+            co_await exercise_template(store, expect);
             co_await exercise_redis_stream_mq(store, expect);
         });
     if (!reachable)
@@ -409,7 +529,7 @@ auto main() -> int
             auto store = std::make_shared<cnetmod::redis::redis_template>(
                 cnetmod::redis::redis_template{pool, {.ns = {.prefix = unique_prefix()}},
                     {}, {}, io.get()});
-            cnetboot::system::login_guard guard{store, {}};
+            cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_store>(store), {}};
             const auto admitted = co_await guard.admit("alice", "203.0.113.10");
             expect.check(!admitted && admitted.error() == error_code::upstream_unavailable,
                 "login guard fails closed without Redis");

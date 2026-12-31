@@ -103,28 +103,7 @@ auto platform_module::on_started(app::application_runtime& runtime)
     // 3. Idempotent RBAC permission catalog sync into sys_menu
     if (auto_sync_permissions_ && routes_ != nullptr && mysql_ != nullptr)
     {
-        const auto synced = co_await cnetboot::security::sync_permissions(
-            *routes_,
-            [mysql = mysql_](const cnetboot::security::permission_descriptor& perm)
-                -> cnetmod::task<std::expected<void, std::string>>
-            {
-                auto conn = co_await mysql->acquire();
-                if (!conn)
-                    co_return std::unexpected{conn.error().message()};
-                const auto res = co_await (*conn)->execute(
-                    cnetmod::mysql::with_params(
-                        "INSERT IGNORE INTO sys_menu "
-                        "(parent_id, menu_name, menu_type, permission, status, visible, route_permission) "
-                        "SELECT 0, LEFT({}, 64), 'F', {}, 0, 1, {} FROM DUAL "
-                        "WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = {})",
-                        {cnetmod::mysql::param_value::from_string(perm.code),
-                         cnetmod::mysql::param_value::from_string(perm.code),
-                         cnetmod::mysql::param_value::from_string(perm.code),
-                         cnetmod::mysql::param_value::from_string(perm.code)}));
-                if (!res.ok())
-                    co_return std::unexpected{res.error_msg};
-                co_return {};
-            });
+        const auto synced = co_await cnetboot::security::sync_mysql_permissions(*routes_, *mysql_);
         if (synced)
             logger::info{"cnetboot: synced {} route RBAC permission(s) into sys_menu", *synced};
         else

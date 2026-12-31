@@ -1,4 +1,5 @@
 import std;
+import cnetboot.tenant.service.workspace_service;
 import cnetmod.core.net_init;
 import cnetmod.application;
 import cnetmod.application.mysql_orm;
@@ -6,6 +7,16 @@ import cnetmod.coro;
 import cnetmod.io;
 import cnetmod.protocol.mysql;
 import cnetboot.framework.error;
+import cnetboot.framework.feature_flags;
+import cnetboot.framework.feature_flags.record;
+import cnetboot.framework.feature_flags.mysql;
+import cnetmod.orm;
+import cnetboot.framework.db.mysql_statements;
+import cnetmod.protocol.http;
+import cnetboot.framework.security.authorization;
+import cnetboot.framework.security.permission_sync;
+import cnetboot.framework.migration;
+import cnetboot.framework.migration.mysql;
 import cnetboot.framework.outbox;
 import cnetboot.framework.outbox.mysql;
 import cnetboot.framework.saas.event_spine;
@@ -13,13 +24,13 @@ import cnetboot.framework.saas.mysql_store;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.billing.domain.money_ledger;
-import cnetboot.billing.domain.records;
-import cnetboot.billing.mapper;
-import cnetboot.tenant.mapper;
-import cnetboot.tenant.service.commands;
-import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.billing.domain.billing_records;
+import cnetboot.billing.mapper.billing_mapper;
+import cnetboot.tenant.mapper.tenant_mapper;
+import cnetboot.tenant.service.api_key_service;
+import cnetboot.tenant.service.webhook_service;
 import cnetboot.tenant.service.tenant_hydrator;
-import cnetboot.tenant.domain.records;
+import cnetboot.tenant.domain.tenant_record;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 
@@ -235,6 +246,7 @@ auto main(int argc, char** argv) -> int
 
         // Apply the real settlement and checkout migrations verbatim.
         for (const char* file : {
+                 "V001__system_schema.sql",
                  "V007__outbox_and_feature_flags.sql",
                  "V008__saas_core.sql",
                  "V009__billing_and_payments.sql",
@@ -245,6 +257,89 @@ auto main(int argc, char** argv) -> int
             expect.check(ok.has_value(), std::string{"apply migration "} + file);
             if (!ok)
                 std::println("migration error: {}", ok.error());
+        }
+
+        {
+            cnetboot::framework::db::mysql_statements probe{
+                R"(<mapper namespace="Probe"><select id="checkNull">SELECT #{value} IS NULL AS is_null</select></mapper>)"};
+            auto missing = co_await probe.execute(probe_conn->get(), "Probe.checkNull");
+            cnetmod::orm::param_context params;
+            params.set("value", cnetmod::orm::param_value::null());
+            auto bound = co_await probe.execute(probe_conn->get(), "Probe.checkNull", std::move(params));
+            expect.check(!missing.ok() && missing.error_msg.contains("Probe.checkNull") && missing.error_msg.contains("value") &&
+                bound.ok() && bound.rows.size() == 1, "distinguish a missing binding from explicit NULL");
+        }
+        {
+            namespace mg = cnetboot::framework::migration;
+            mg::mysql_migration_executor first{mysql}, second{mysql};
+            constexpr auto name = "cnetboot_tx_it_lock";
+            auto held = co_await first.acquire_lock(name, 1);
+            auto busy = co_await second.acquire_lock(name, 0);
+            auto ready = co_await first.ensure_history_table();
+            const auto version = -std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count();
+            mg::migration_script script{.version = version, .description = "mapper probe", .checksum = "test"};
+            std::vector<std::string> statements{"SELECT 1"};
+            auto recorded = co_await first.apply_script(script, statements);
+            auto history = co_await first.load_applied();
+            if (recorded)
+            {
+                auto cleanup = co_await (*probe_conn)->execute(std::format(
+                    "DELETE FROM schema_migrations WHERE version = {}", version));
+                expect.check(cleanup.ok(), "clean migration probe");
+            }
+            co_await first.release_lock(name);
+            auto takeover = co_await second.acquire_lock(name, 1);
+            co_await second.release_lock(name);
+            auto free_lock = co_await count_rows(probe_conn->get(), "SELECT IS_FREE_LOCK('cnetboot_tx_it_lock')");
+            expect.check(held && !busy && takeover && free_lock == 1, "migration lock ownership and release");
+            expect.check(ready && recorded && history && std::ranges::any_of(*history, [&](const auto& row) {
+                return row.version == version && row.description == script.description && row.checksum == script.checksum;
+            }), "migration history round trip");
+        }
+        {
+            namespace sec = cnetboot::security;
+            auto has_column = co_await count_rows(probe_conn->get(),
+                "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() "
+                "AND table_name = 'sys_menu' AND column_name = 'route_permission'");
+            if (has_column == 0)
+            {
+                auto upgraded = co_await execute_sql_file(probe_conn->get(),
+                    migrations_dir / "V011__route_permission_sync.sql");
+                expect.check(upgraded.has_value(), "apply permission migration");
+            }
+            cnetmod::http::router routes;
+            routes.get("/probe", [](cnetmod::http::request_context&) -> cnetmod::task<void> { co_return; },
+                sec::requires_permission("tx_it:mapper:probe"));
+            auto first = co_await sec::sync_mysql_permissions(routes, mysql);
+            auto again = co_await sec::sync_mysql_permissions(routes, mysql);
+            auto count = co_await count_rows(probe_conn->get(),
+                "SELECT COUNT(*) FROM sys_menu WHERE route_permission='tx_it:mapper:probe'");
+            auto cleanup = co_await (*probe_conn)->execute(
+                "DELETE FROM sys_menu WHERE route_permission='tx_it:mapper:probe'");
+            expect.check(has_column >= 0 && first && again && count == 1 && cleanup.ok(), "repeat permission sync");
+        }
+
+        namespace ff = cnetboot::framework::feature_flags;
+        ff::feature_flag_service flags;
+        ff::mysql_feature_flag_loader loader{make_repo<ff::feature_flag_record>(mysql), flags};
+        const auto flag_key = std::format("test.flags.{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto seeded = co_await (*probe_conn)->execute(std::format(
+            "INSERT INTO sys_feature_flag (flag_key, enabled, rollout_percentage, tenant_allowlist, user_allowlist) "
+            "VALUES ('{}', 1, 0, ' org_a , org_b ', ' user_a , user_b ')", flag_key));
+        auto loaded = co_await loader.sync_once();
+        expect.check(seeded.ok() && loaded && *loaded > 0 &&
+            flags.is_enabled(flag_key, {.tenant_id = "org_b"}) &&
+            flags.is_enabled(flag_key, {.user_id = "user_a"}) &&
+            !flags.is_enabled(flag_key, {.tenant_id = "other"}),
+            "feature flags load typed columns and trimmed allowlists");
+        if (seeded.ok())
+        {
+            auto removed = co_await (*probe_conn)->execute(std::format(
+                "DELETE FROM sys_feature_flag WHERE flag_key = '{}'", flag_key));
+            auto refreshed = co_await loader.sync_once();
+            expect.check(removed.ok() && refreshed && !flags.is_enabled(flag_key, {.tenant_id = "org_b"}),
+                "feature flag refresh removes deleted rules");
         }
 
         // Clean previous test artifacts for our isolated tenant.
@@ -286,6 +381,31 @@ auto main(int argc, char** argv) -> int
             auto due = co_await store->fetch_due(250, 64);
             expect.check(claim && *claim && busy && !*busy && takeover && *takeover &&
                 sent && !stale && due && due->empty(), "stale relay cannot overwrite a successful delivery");
+
+            ev.event_key = "dead-replay";
+            ev.lease_version = 0;
+            auto fresh = co_await store->append(ev);
+            expect.check(fresh.has_value(), "append replay fixture");
+            if (fresh)
+            {
+                ev.id = *fresh;
+                auto got = co_await store->claim(ev, 0, 100);
+                ++ev.lease_version;
+                auto renewed = co_await store->renew(ev, 5, 150);
+                auto dead = co_await store->mark_dead_letter(ev, 2, "fixture");
+                auto depth = co_await store->count_by_status(ob::outbox_status::dead_letter);
+                auto backlog = co_await store->backlog(200);
+                auto replay = co_await store->replay_dead_letter(ev.id, 201);
+                auto pending = co_await store->fetch_due(201, 64);
+                expect.check(got && *got && renewed && *renewed && dead && depth && *depth > 0 &&
+                    backlog && backlog->dead_letters > 0 && replay && *replay && pending &&
+                    std::ranges::any_of(*pending, [&](const auto& row) {
+                        return row.id == ev.id && row.event_key == ev.event_key &&
+                            row.retry_count == 0 && row.last_error.empty();
+                    }), "outbox lease renewal and dead letter replay");
+                (void)co_await (*probe_conn)->execute(std::format(
+                    "DELETE FROM sys_outbox_event WHERE id = {}", ev.id));
+            }
         }
 
         {
@@ -299,27 +419,27 @@ auto main(int argc, char** argv) -> int
             saas::tenant_capsule_store caps;
             caps.put({.tenant_id = tid, .plan = "pro"});
             const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, tid);
-            tenant::tenant_commands commands{std::make_shared<tenant::tenant_mapper>(connect())};
-            tenant::api_key_store keys;
-            saas::workspace_directory directory;
+            auto mapper = std::make_shared<tenant::tenant_mapper>(connect());
+            tenant::api_key_service keys{std::make_shared<tenant::api_key_store>(), mapper};
+            tenant::workspace_service invites{std::make_shared<saas::workspace_directory>(), mapper};
             auto key = tenant::api_key_store::prepare_issue(scope, "db-test", {"saas:read"});
             auto invitation = saas::workspace_directory::prepare_create_invite(
                 scope, "test@example.org", "member", 7, 60000, 1000);
-            auto issued = co_await commands.issue(keys, key);
-            auto invited = co_await commands.invite(directory, invitation);
+            auto issued = co_await keys.issue(key);
+            auto invited = co_await invites.invite(invitation);
             auto restored = std::make_shared<tenant::api_key_store>();
             auto workspaces = std::make_shared<saas::workspace_directory>();
             auto loaded = co_await tenant::hydrate_tenant_control_plane({
-                .mapper = std::make_shared<tenant::tenant_mapper>(connect()),
+                .source = std::make_shared<tenant::tenant_mapper>(connect()),
                 .api_keys = restored, .workspaces = workspaces});
             expect.check(issued && invited && loaded.warnings.empty() &&
                 restored->authenticate(key.plaintext) &&
                 workspaces->accept_invite(invitation.token, 42, 2000),
                 "fresh stores recover confirmed keys and invitations from MySQL");
-            auto revoked = co_await commands.revoke(keys, scope, key.record.key_id);
+            auto revoked = co_await keys.revoke(scope, key.record.key_id);
             restored = std::make_shared<tenant::api_key_store>();
             loaded = co_await tenant::hydrate_tenant_control_plane({
-                .mapper = std::make_shared<tenant::tenant_mapper>(connect()), .api_keys = restored});
+                .source = std::make_shared<tenant::tenant_mapper>(connect()), .api_keys = restored});
             auto persisted = restored->find_by_id(key.record.key_id);
             expect.check(revoked && loaded.warnings.empty() && persisted && persisted->revoked &&
                 !restored->authenticate(key.plaintext), "revocation survives cold startup");
@@ -727,10 +847,14 @@ auto main(int argc, char** argv) -> int
         expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id) &&
             (co_await restarted.get_invoice(scope, co_res->invoice.invoice_id)).has_value() &&
             restarted.ledger().is_balanced("CNY"), "settled history reloads after local eviction");
-        exit_code = expect.report("cnetboot_billing_mysql_tx");
         co_await pool.cancel();
         while (!pool_done)
             co_await cnetmod::async_sleep(io, std::chrono::milliseconds{2});
+        flags.upsert({.key = flag_key, .enabled = true, .rollout_percentage = 100});
+        auto unavailable = co_await loader.sync_once();
+        expect.check(!unavailable && flags.is_enabled(flag_key),
+            "database failure retains the previous feature flag snapshot");
+        exit_code = expect.report("cnetboot_billing_mysql_tx");
         io.stop();
     };
 

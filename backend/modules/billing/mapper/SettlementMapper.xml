@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="SettlementMapper">
+  <insert id="deduplicate">
+    INSERT IGNORE INTO billing_payment_fact_dedup (rail_name, provider_event_id, fact_kind, invoice_id,
+    processed_at_ms)
+    VALUES (#{railName}, #{providerEventId}, #{factKind}, #{invoiceId}, #{processedMs})
+  </insert>
+
+  <select id="lockInvoice">
+    SELECT status,refunded_minor,pending_refund_minor,captured_minor
+    FROM billing_invoice
+    WHERE invoice_id=#{invoiceId} AND tenant_id=#{tenantId} FOR UPDATE
+  </select>
+
+  <select id="lockRefund">
+    SELECT refund_id
+    FROM billing_refund
+    WHERE invoice_id=#{invoiceId} AND refund_id=#{refundId} AND status='pending' AND
+    amount_minor=#{amountMinor} FOR UPDATE
+  </select>
+
+  <insert id="saveInvoice">
+    INSERT INTO billing_invoice (invoice_id, tenant_id, subscription_id, plan_id, status, amount_minor,
+    captured_minor, refunded_minor, pending_refund_minor, currency, rail_name, external_payment_id,
+    idempotency_key, created_at_ms, paid_at_ms)
+    VALUES (#{invoiceId}, #{tenantId}, #{subscriptionId}, #{planId}, #{status}, #{amountMinor},
+    #{capturedMinor}, #{refundedMinor}, #{pendingRefundMinor}, #{currency}, #{railName},
+    #{externalPaymentId}, #{idempotencyKey}, #{nowMs}, #{paidMs})
+    ON DUPLICATE KEY UPDATE status=VALUES(status), captured_minor=VALUES(captured_minor),
+    refunded_minor=VALUES(refunded_minor), pending_refund_minor=VALUES(pending_refund_minor),
+    external_payment_id=VALUES(external_payment_id), paid_at_ms=VALUES(paid_at_ms)
+  </insert>
+
+  <insert id="saveSubscription">
+    INSERT INTO billing_subscription (subscription_id, tenant_id, plan_id, status, rail_name,
+    current_period_start_ms, current_period_end_ms, cancel_at_period_end, updated_at_ms)
+    VALUES (#{subscriptionId}, #{tenantId}, #{planId}, #{status}, #{railName}, #{currentPeriodStartMs},
+    #{currentPeriodEndMs}, #{cancelAtPeriodEnd}, #{nowMs})
+    ON DUPLICATE KEY UPDATE plan_id=VALUES(plan_id), status=VALUES(status),
+    current_period_start_ms=VALUES(current_period_start_ms),
+    current_period_end_ms=VALUES(current_period_end_ms),
+    cancel_at_period_end=VALUES(cancel_at_period_end), updated_at_ms=VALUES(updated_at_ms)
+  </insert>
+
+  <insert id="saveRefund">
+    INSERT INTO billing_refund (refund_id, invoice_id, tenant_id, status, amount_minor, currency,
+    rail_name, external_refund_id, reason, clawback_policy, idempotency_key, created_at_ms,
+    settled_at_ms)
+    VALUES (#{refundId}, #{invoiceId}, #{tenantId}, #{status}, #{amountMinor}, #{currency}, #{railName},
+    #{externalRefundId}, #{reason}, #{clawback}, #{idempotencyKey}, #{nowMs}, #{succeededMs})
+    ON DUPLICATE KEY UPDATE status=VALUES(status), external_refund_id=VALUES(external_refund_id),
+    settled_at_ms=VALUES(settled_at_ms)
+  </insert>
+
+  <insert id="appendLedger">
+    INSERT INTO billing_ledger_journal (journal_id, tenant_id, debit_account, credit_account,
+    amount_minor, currency, reference, created_at_ms)
+    VALUES (#{journalId}, #{tenantId}, #{debitAccount}, #{creditAccount}, #{amountMinor}, #{currency},
+    #{reference}, #{createdAtMs})
+  </insert>
+</mapper>

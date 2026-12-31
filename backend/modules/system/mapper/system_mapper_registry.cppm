@@ -1,4 +1,4 @@
-export module cnetboot.system.mapper.registry;
+export module cnetboot.system.mapper.system_mapper_registry;
 
 import std;
 import cnetmod.application;

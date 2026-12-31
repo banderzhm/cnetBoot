@@ -3,7 +3,7 @@ module cnetboot.system.service.role_service;
 import std;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
-import cnetboot.system.service.failure;
+import cnetboot.system.service.service_failure;
 import cnetmod.coro.task;
 import cnetmod.orm;
 

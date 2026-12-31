@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="TenantCapsuleMapper">
+  <insert id="upsert">
+    INSERT INTO saas_tenant_capsule (tenant_id, plan, version, allowed_models_json, allow_thinking,
+    allow_fast_mode, max_thinking_budget, max_concurrent_streams, gas_exempt, byok_provider,
+    features_json, status, created_at, updated_at)
+    VALUES (#{tenantId}, #{plan}, #{version}, #{allowedModelsJson}, #{allowThinking}, #{allowFastMode},
+    #{maxThinkingBudget}, #{maxConcurrentStreams}, #{gasExempt}, #{byokProvider}, #{featuresJson},
+    'active', #{nowMs}, #{nowMs})
+    ON DUPLICATE KEY UPDATE plan=VALUES(plan), version=VALUES(version),
+    allowed_models_json=VALUES(allowed_models_json), allow_thinking=VALUES(allow_thinking),
+    allow_fast_mode=VALUES(allow_fast_mode), max_thinking_budget=VALUES(max_thinking_budget),
+    max_concurrent_streams=VALUES(max_concurrent_streams), gas_exempt=VALUES(gas_exempt),
+    byok_provider=VALUES(byok_provider), features_json=VALUES(features_json), status='active',
+    updated_at=VALUES(updated_at)
+  </insert>
+</mapper>

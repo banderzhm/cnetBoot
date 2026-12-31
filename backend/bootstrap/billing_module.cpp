@@ -6,10 +6,10 @@ import cnetmod.application;
 import cnetmod.core.log;
 import cnetmod.coro.cancel;
 import cnetmod.coro.task;
-import cnetboot.billing.controller.billing_routes;
+import cnetboot.billing.controller.billing_controller;
 import cnetboot.billing.domain.money_ledger;
-import cnetboot.billing.domain.records;
-import cnetboot.billing.mapper;
+import cnetboot.billing.domain.billing_records;
+import cnetboot.billing.mapper.billing_mapper;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
@@ -204,14 +204,11 @@ auto billing_module::register_components(app::registration_context& context)
     return {};
 }
 
-auto billing_module::compose(app::composition_context& context)
+auto billing_module::prepare(app::composition_context& context)
     -> std::expected<void, std::string>
 {
     auto& di = context.components;
-    auto capsules = di.shared<saas::tenant_capsule_store>();
-    auto rails = di.shared<billing_mod::payment_rail_registry>();
     auto engine = di.shared<billing_mod::billing_engine>();
-    auto openapi = di.shared<web::openapi_builder>();
 
     // Materialize ORM-backed billing mapper and retain references for cold-start hydration.
     mapper_ = di.shared<billing_mod::billing_mapper>();
@@ -254,20 +251,16 @@ auto billing_module::compose(app::composition_context& context)
         }
     }
 
-    billing_mod::declare_billing_routes(context.routes, {
-        .capsules = std::move(capsules),
-        .rails = std::move(rails),
-        .engine = std::move(engine),
-        .openapi = std::move(openapi),
-    });
     return {};
 }
 
-void billing_module::declare_offline_contract(const offline_contract_context& context) const
+void billing_module::bind(module_builder& builder) const
 {
-    billing_mod::declare_billing_routes(context.routes, {
-        .openapi = context.openapi,
-        .mode = cnetboot::framework::web::route_mode::contract,
+    billing_mod::declare_billing_routes(builder.routes, {
+        .capsules = builder.shared<saas::tenant_capsule_store>(),
+        .engine = builder.shared<billing_mod::billing_engine>(),
+        .openapi = builder.openapi,
+        .mode = builder.mode(),
     });
 }
 

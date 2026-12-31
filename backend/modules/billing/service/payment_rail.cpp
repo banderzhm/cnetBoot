@@ -1,9 +1,31 @@
-
 module cnetboot.billing.service.payment_rail;
 
 import std;
 
 namespace cnetboot::billing {
+
+auto payment_rail::find_header(const header_table& headers, std::string_view target)
+    -> std::string_view
+{
+    for (const auto& [k, v] : headers)
+    {
+        if (k.size() != target.size())
+            continue;
+        bool eq = true;
+        for (std::size_t i = 0; i < k.size(); ++i)
+        {
+            if (std::tolower(static_cast<unsigned char>(k[i])) !=
+                std::tolower(static_cast<unsigned char>(target[i])))
+            {
+                eq = false;
+                break;
+            }
+        }
+        if (eq)
+            return v;
+    }
+    return {};
+}
 
 void payment_rail_registry::register_rail(std::shared_ptr<payment_rail> rail)
 {

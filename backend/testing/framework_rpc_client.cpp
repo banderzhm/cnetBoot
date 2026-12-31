@@ -6,7 +6,7 @@ import cnetmod.coro;
 import cnetmod.protocol.grpc;
 import cnetboot.framework.web.rpc_client;
 import cnetboot.framework.web.wire;
-import cnetboot.ai.dto;
+import cnetboot.ai.dto.llm_dto;
 #endif
 
 int main(int argc, char** argv)

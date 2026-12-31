@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="RefundMapper">
+  <update id="linkProvider">
+    UPDATE billing_refund SET external_refund_id=#{externalRefundId}
+    WHERE refund_id=#{refundId} AND tenant_id=#{tenantId}
+  </update>
+
+  <update id="reserve">
+    UPDATE billing_invoice SET pending_refund_minor=#{amountMinor}
+    WHERE invoice_id=#{invoiceId} AND tenant_id=#{tenantId} AND status IN ('paid','partially_refunded')
+    AND pending_refund_minor=0 AND refunded_minor=#{refundedMinor} AND captured_minor=#{capturedMinor}
+    AND captured_minor-refunded_minor &gt;= #{amountMinor}
+  </update>
+
+  <insert id="insertRefund">
+    INSERT INTO billing_refund (refund_id, invoice_id, tenant_id, status, amount_minor, currency,
+    rail_name, external_refund_id, reason, clawback_policy, idempotency_key, created_at_ms,
+    settled_at_ms)
+    VALUES (#{refundId}, #{invoiceId}, #{tenantId}, #{status}, #{amountMinor}, #{currency}, #{railName},
+    #{externalRefundId}, #{reason}, #{clawback}, #{idempotencyKey}, #{nowMs}, #{succeededMs})
+  </insert>
+</mapper>

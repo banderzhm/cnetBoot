@@ -1,6 +1,7 @@
-module cnetboot.system.mapper.user;
+module cnetboot.system.mapper.user_mapper;
 
 import std;
+import cnetboot.system.mapper.mapper_error;
 import cnetmod.coro.task;
 import cnetmod.orm;
 
@@ -11,17 +12,6 @@ namespace {
         "SystemUserMapper.countPage";
     constexpr std::string_view find_page_statement =
         "SystemUserMapper.findPage";
-
-    template <typename T>
-    [[nodiscard]] auto failure_of(const cnetmod::orm::model_result<T>& result)
-        -> std::string
-    {
-        if (!result.error_msg.empty())
-            return result.error_msg;
-        if (result.framework_error)
-            return result.framework_error.message();
-        return "database operation failed";
-    }
 
     [[nodiscard]] auto parameters_for(std::string_view user_name,
         std::size_t offset, std::size_t limit)
@@ -37,12 +27,22 @@ namespace {
 } // namespace
 
 user_mapper::user_mapper(
-    cnetmod::application::managed_repository<sys_user>& users,
+    cnetmod::application::managed_repository<sys_user> users,
     std::shared_ptr<system_mapper_registry> registry)
-    : users_(users), registry_(std::move(registry))
+    : users_(std::move(users)), registry_(std::move(registry))
 {
     if (!registry_)
         throw std::invalid_argument("mapper registry is required");
+}
+
+auto user_mapper::find(std::int64_t id)
+    -> cnetmod::task<std::expected<std::optional<sys_user>, std::string>>
+{
+    auto result = co_await users_.get_by_id(cnetmod::orm::param_value::from_int(id));
+    if (!result.ok()) co_return std::unexpected{failure_of(result)};
+    auto row = result.first();
+    if (!row) co_return std::optional<sys_user>{};
+    co_return std::optional<sys_user>{std::move(*row)};
 }
 
 auto user_mapper::find_page(std::size_t page_number, std::size_t page_size,
@@ -66,6 +66,30 @@ auto user_mapper::find_page(std::size_t page_number, std::size_t page_size,
         .total = count.data.empty()
             ? 0U
             : static_cast<std::size_t>(count.data.front().total)};
+}
+
+auto user_mapper::create(sys_user& user)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    auto result = co_await users_.save(user);
+    if (!result.ok()) co_return std::unexpected{failure_of(result)};
+    co_return {};
+}
+
+auto user_mapper::update(sys_user& user)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    auto result = co_await users_.update_by_id(user);
+    if (!result.ok()) co_return std::unexpected{failure_of(result)};
+    co_return {};
+}
+
+auto user_mapper::remove(std::int64_t id)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    auto result = co_await users_.remove_by_id(cnetmod::orm::param_value::from_int(id));
+    if (!result.ok()) co_return std::unexpected{failure_of(result)};
+    co_return {};
 }
 
 } // namespace cnetboot::system

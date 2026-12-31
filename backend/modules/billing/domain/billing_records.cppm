@@ -2,7 +2,7 @@ module;
 
 #include <cnetmod/orm.hpp>
 
-export module cnetboot.billing.domain.records;
+export module cnetboot.billing.domain.billing_records;
 
 import std;
 import cnetmod.orm;

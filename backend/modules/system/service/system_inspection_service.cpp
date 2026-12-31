@@ -6,15 +6,9 @@ import cnetmod.orm;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.time;
-import cnetboot.system.service.failure;
+import cnetboot.system.service.service_failure;
 
 namespace cnetboot::system {
-
-auto audit_created_at(const cnetboot::framework::audit_log_record& value) -> std::string
-{
-    const auto seconds = cnetmod::database::unix_seconds_from_datetime(value.created_at).value_or(0);
-    return cnetboot::framework::iso8601_utc(seconds);
-}
 
 system_inspection_service::system_inspection_service(
     cnetmod::application::managed_repository<sys_menu> menus,

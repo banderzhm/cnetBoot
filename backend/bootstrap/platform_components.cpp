@@ -10,6 +10,7 @@ import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetmod.protocol.mysql;
 import cnetmod.protocol.redis;
+import cnetboot.framework.cache.redis_cache;
 import cnetboot.framework.audit;
 import cnetboot.framework.audit.mysql;
 import cnetboot.framework.audit.record;
@@ -17,6 +18,7 @@ import cnetboot.framework.concurrency.distributed_lock;
 import cnetboot.framework.config.saas_settings;
 import cnetboot.framework.feature_flags;
 import cnetboot.framework.feature_flags.mysql;
+import cnetboot.framework.feature_flags.record;
 import cnetboot.framework.health.preflight;
 import cnetboot.framework.health.readiness_probe;
 import cnetboot.framework.migration;
@@ -172,6 +174,10 @@ auto platform_module::register_components(app::registration_context& context)
                 r.get<app::redis_service>(std::string{session_cache}).make_template());
         });
 
+    defaults.provide<fw::cache::redis_cache>([](app::component_resolver& r) {
+        return std::make_shared<fw::cache::redis_cache>(
+            r.shared<cnetmod::redis::redis_template>(std::string{session_cache}));
+    });
     defaults.provide<concurrency::lock_store>(
         [](app::component_resolver& r) -> std::shared_ptr<concurrency::lock_store> {
             auto& redis = r.get<cnetmod::redis::redis_template>(std::string{session_cache});
@@ -223,10 +229,10 @@ auto platform_module::register_components(app::registration_context& context)
     defaults.provide<flags::feature_flag_service>([](app::component_resolver&) {
         return std::make_shared<flags::feature_flag_service>();
     });
+    app::add_repository<flags::feature_flag_record>(di, primary_source());
     defaults.provide<flags::mysql_feature_flag_loader>([](app::component_resolver& r) {
-        auto& mysql = r.get<app::mysql_service>(std::string{primary_data_source});
         return std::make_shared<flags::mysql_feature_flag_loader>(
-            mysql, r.get<flags::feature_flag_service>());
+            owned_repository<flags::feature_flag_record>(r), r.get<flags::feature_flag_service>());
     });
     defaults.provide<health::readiness_aggregator>([](app::component_resolver&) {
         return std::make_shared<health::readiness_aggregator>();

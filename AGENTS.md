@@ -34,6 +34,8 @@ New product domains belong in `backend/modules/<bounded-context>/`, must be regi
 
 Business code must not depend on `application_runtime`, use runtime as a service locator, or use two-phase `attach()` initialization. Inject dependencies through constructors or explicit factories. Missing dependencies must fail Application construction before traffic is accepted.
 
+Use technical packages within each business context. Name files after their business responsibility. For example, `system/controller/user_controller.cppm` declares `cnetboot.system.controller.user_controller`. Use the same module in the matching implementation. Keep login and permission routes together in `system/controller/auth_controller.cpp`. Do not add parallel feature directories.
+
 Each business module uses sibling directories:
 
 ```text
@@ -53,6 +55,7 @@ Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap`
   - **ORM records (`CNETMOD_MODEL`) belong exclusively in `domain/`**, never in `mapper/` or `service/`.
   - **ORM mappers and XML mappers (`*Mapper.xml`) belong exclusively in `mapper/`**. NEVER place `*_repository.{cppm,cpp}` or persistence mappers inside `service/`.
   - Mappers handle persistence and conversion and must not hold runtime objects.
+  - Keep shared transaction inputs in domain. Mapper and domain units must not import services, controllers, or web adapters. DTOs must not import services, controllers, or mappers. Inject storage through services in bootstrap.
 - Services use domain names. `batch_service`, `common_service`, `base_service`, `manager_service`, and `helper_service` are forbidden.
 - Shared HTTP, time, crypto, encoding, security, observability, and SaaS spine facilities belong in `backend/framework/`.
 - `.cppm` exports interfaces; non-template implementation belongs in matching `.cpp` files.
@@ -95,9 +98,9 @@ recover -> request_id -> tracing -> metrics -> access_log -> cors
 
 ## End-to-End Checklist: Adding a New Business Module or Feature
 
-1. **Domain & Persistence**: Define `CNETMOD_MODEL` records (`tenant_id`, `dept_id`, `owner_user_id`) in `modules/<ctx>/domain/*_record.cppm` and append `backend/migrations/V0xx__<name>.sql`.
+1. **Domain & Persistence**: Define `CNETMOD_MODEL` records (`tenant_id`, `dept_id`, `owner_user_id`) in `modules/<ctx>/domain/*.cppm` and append `backend/migrations/V0xx__<name>.sql`.
 2. **Service**: Implement named use cases in `modules/<ctx>/service/` using `managed_repository<T>` (1st-class) or XML mappers (2nd-class) with `tenant_scope` and hierarchical `data_scope`.
-3. **Controller**: Expose endpoints in `modules/<ctx>/controller/` via `api_router` or `resource_engine`, attach `dto.validate(v)` for RFC 9457 validation, and accept the global `openapi_builder` singleton.
+3. **Controller**: Expose endpoints in `modules/<ctx>/controller/` via `api_router` or `service_api`, attach `dto.validate(v)` for RFC 9457 validation, and accept the global `openapi_builder` singleton.
 4. **CMake & Bootstrap**: Register `cnetboot_<ctx>` + `cnetboot_<ctx>_web` in `backend/modules/CMakeLists.txt`; wire the Application module in `backend/bootstrap/` and pass the global `openapi_builder`.
 5. **Architecture Gate & Tests**: Add `<ctx>` to `allowed_modules` in `backend/testing/framework_layering_boundaries.cpp` (only for new bounded contexts), and add deterministic in-process E2E tests using `web::test_client` covering RBAC, RFC 9457 validation, cross-tenant RLS (`404`), and hierarchy boundaries.
 
@@ -114,6 +117,8 @@ recover -> request_id -> tracing -> metrics -> access_log -> cors
 ## Canonical Web & Controller Patterns (Mandatory)
 
 Follow these exact patterns so every controller in the repository stays uniform, concise, and free of ad-hoc boilerplate:
+
+For typed request-scoped CRUD use `service_api::scoped_crud` and for paginated service queries use `service_api::page`. Keep field-whitelisted tenant resources on `service_api::crud`. File storage operations and webhook persistence belong in services.
 
 ### 1. Always use `api_router` (`cnetboot.framework.web.api_router`)
 
@@ -203,7 +208,7 @@ web::service_api{api, store}.crud<flag_spec>([&](auto& resource) {
 Always respect the three-tier persistence hierarchy:
 
 1. **First-class citizen — `CNETMOD_MODEL` ORM Entities + `managed_repository<T>`**:
-   - Define entities in `modules/<ctx>/domain/*_record.cppm` with `CNETMOD_MODEL` / `CNETMOD_FIELD`.
+   - Define entities in `modules/<ctx>/domain/*.cppm` with `CNETMOD_MODEL` / `CNETMOD_FIELD`.
    - Use `managed_repository<T>` (`save`, `save_or_update`, `find_by_id`, `list(query_wrapper)`).
    - Always pass compile-time member pointers to `query_wrapper`: `query.eq(&Record::tenant_id, tid)` — string column names are deprecated.
 2. **Second-class citizen — XML Mappers (`mapper/*.xml` + `mapper_registry`)**:
@@ -223,7 +228,7 @@ Always respect the three-tier persistence hierarchy:
 
 When extending the platform with new integrations or cross-cutting capabilities, plug into the existing seams instead of inventing parallel mechanisms:
 
-- **AI Providers (`modules/ai/service/model/provider_dialect`)**: Implement a `provider_dialect` and register it in `provider_dialect_registry`. Never hardcode provider allow-lists or brittle legacy model-name heuristics. Support `thinking` / `reasoning_effort` / `service_tier` (fast mode) declaratively; stream via `cnetmod::async_generator<std::variant<...>>` and `sse_writer`.
+- **AI Providers (`modules/ai/service/provider_dialect.cppm`)**: Implement a `provider_dialect` and register it in `provider_dialect_registry`. Never hardcode provider allow-lists or brittle legacy model-name heuristics. Support `thinking` / `reasoning_effort` / `service_tier` (fast mode) declaratively; stream via `cnetmod::async_generator<std::variant<...>>` and `sse_writer`.
 - **Payment Rails (`modules/billing/service/payment_rail`)**: Implement `payment_rail` with an injectable `http_transport` for deterministic testing. Verify real cryptographic signatures via `cnetboot.framework.crypto` / BoringSSL, feed all push webhooks and pull reconciliations through `billing_engine::ingest_fact` / `reconcile_open_invoices`, and record all balances in `money_ledger` using **strict `std::int64_t` integer minor units** (zero floating-point math).
 - **Object Storage & Secrets**: Persist blobs through `cnetboot.framework.storage.object_storage` (`s3_object_storage` with AWS SigV4). Protect tenant credentials/BYOK keys via `cnetboot.framework.security.secret_vault` (AES-256-GCM with tenant-bound AAD and `rewrap` key rotation).
 - **Async Events, Realtime & Graceful Shutdown**: Publish domain events through `event_spine` + transactional `outbox`; fan out cross-instance live updates via `realtime_hub`; run background work through `async_job_runner` wired to `drain_tracker` for zero-drop graceful shutdown.
@@ -348,7 +353,7 @@ Install prefixes are `3rdparty/windows/` and `3rdparty/wsl-clang/`; build/instal
 
 - [ ] Current `3rdparty/cnetmod/AGENTS.md` and relevant skills were read.
 - [ ] cnetmod was prebuilt after revision changes.
-- [ ] New endpoints use `api_router` or `resource_engine` and receive the global `openapi_builder`.
+- [ ] New endpoints use `api_router` or `service_api` and receive the global `openapi_builder`.
 - [ ] Shared `time`, `encoding`, `crypto`, and native `cnetmod` middleware were reused (no duplicated helpers).
 - [ ] Zero floating-point math in billing/money/gas paths.
 - [ ] Architecture gate passed (`cnetboot_framework_layering_boundaries`).

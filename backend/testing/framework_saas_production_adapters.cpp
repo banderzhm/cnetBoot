@@ -1,8 +1,10 @@
-
 import std;
+import cnetboot.tenant.service.workspace_service;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetmod.protocol.http.semantics;
+import cnetmod.core.buffer;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.saas.access_scope;
@@ -14,8 +16,13 @@ import cnetboot.framework.storage.object_storage;
 import cnetboot.framework.tenant;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.test_client;
-import cnetboot.tenant.service.api_key_webhook;
-import cnetboot.tenant.controller.tenant_control_routes;
+import cnetboot.framework.web.file_transfer;
+import cnetboot.tenant.service.api_key_service;
+import cnetboot.tenant.service.file_service;
+import cnetboot.tenant.service.webhook_resource_store;
+import cnetboot.tenant.service.webhook_resource_service;
+import cnetboot.tenant.service.webhook_service;
+import cnetboot.tenant.controller.tenant_control_controller;
 
 namespace {
 
@@ -154,15 +161,31 @@ void check_control_routes_and_openapi(checklist& expect)
 {
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
+    auto capsules = std::make_shared<saas::tenant_capsule_store>();
+    capsules->put({.tenant_id = "acme", .plan = "pro"});
     cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
-        .capsules = std::make_shared<saas::tenant_capsule_store>(),
-        .api_keys = std::make_shared<cnetboot::tenant::api_key_store>(),
-        .webhooks = std::make_shared<cnetboot::tenant::webhook_dispatcher>(
-            cnetboot::tenant::webhook_transport{}),
-        .workspaces = std::make_shared<saas::workspace_directory>(),
+        .capsules = capsules,
+        .api_keys = std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>()),
+        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(
+            std::make_shared<cnetboot::tenant::webhook_resource_store>(),
+            std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
+            nullptr),
+        .workspaces = std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>()),
         .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = openapi,
     });
+
+    web::test_client client{router, {cnetboot::framework::tenant::tenant_middleware({
+        .enabled = true, .require_header = true, .header_name = "X-Tenant-ID", .default_tenant = "default",
+    })}};
+    const cnetmod::http::header_map headers{{"X-Tenant-ID", "acme"}, {"Content-Type", "application/json"}};
+    const auto created = client.request("POST", "/api/v1/saas/api-keys", R"({"name":"test"})", headers);
+    expect.check(created.status == 201 && created.body.contains("\"keyId\""),
+        "API key controller creates a key with the injected service");
+    const auto invited = client.request("POST", "/api/v1/saas/workspaces/invites",
+        R"({"email":"test@example.org"})", headers);
+    expect.check(invited.status == 201 && invited.body.contains("\"token\"") && invited.body.contains("acme"),
+        "workspace controller creates an invitation with the injected service");
 
     const auto spec_json =
         cnetmod::json::write_document(openapi->build_document()).value_or("");
@@ -195,7 +218,7 @@ void check_local_file_upload_download(checklist& expect)
     cnetmod::http::router router;
     cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
         .capsules = capsules,
-        .storage = storage,
+        .files = std::make_shared<cnetboot::tenant::file_service>(storage),
         .openapi = openapi,
     });
 
@@ -235,6 +258,73 @@ void check_local_file_upload_download(checklist& expect)
             downloaded.header("X-Content-Type-Options") == "nosniff" &&
             downloaded.header("Content-Disposition") == "attachment; filename=\"logo.bin\"",
         "GET /api/v1/files returns exact bytes with nosniff and attachment headers");
+
+    const auto form = client.request("PUT", "/api/v1/files?key=form.bin",
+        "--cnb\r\nContent-Disposition: form-data; name=\"file\"; filename=\"form.bin\"\r\n"
+        "Content-Type: application/octet-stream\r\n\r\n" + binary_payload + "\r\n--cnb--\r\n",
+        {{"X-Tenant-ID", "acme"}, {"Content-Type", "multipart/form-data; boundary=cnb"}});
+    expect.check(form.status == 201 && client.request("GET", "/api/v1/files?key=form.bin", {},
+            {{"X-Tenant-ID", "acme"}}).body == binary_payload,
+        "form upload preserves embedded NUL bytes from request-owned storage");
+
+    cnetmod::http::router broken;
+    broken.get("/short", [](cnetmod::http::request_context& req) -> cnetmod::task<void> {
+        web::send_attachment(req, "short.bin", 2,
+            [](std::uint64_t offset, std::uint64_t)
+                -> cnetmod::task<std::expected<std::vector<std::byte>, error_code>> {
+                if (offset != 0) co_return std::unexpected{error_code::upstream_unavailable};
+                co_return std::vector<std::byte>{std::byte{65}};
+            });
+        co_return;
+    });
+    const auto short_read = web::test_client{broken}.get("/short");
+    expect.check(short_read.stream_cancelled && short_read.body == "A" && !downloaded.stream_cancelled,
+        "failed attachment read signals cancellation instead of successful EOF");
+
+    const auto matched = router.match("PUT", "/api/v1/files");
+    expect.check(matched && matched->request_stream &&
+            matched->request_stream->max_bytes == cnetboot::tenant::file_service::max_upload_bytes,
+        "PUT registers a bounded body stream on the actual router");
+    auto incoming = std::make_shared<cnetmod::http::request_body_stream>();
+    for (const auto text : {std::string_view{"one"}, std::string_view{"two"}})
+    {
+        const auto bytes = std::as_bytes(std::span{text.data(), text.size()});
+        expect.check(incoming->push({bytes.begin(), bytes.end()}), "enqueue file data");
+    }
+    incoming->close();
+    const auto streamed = client.request("PUT", "/api/v1/files?key=stream.bin", {},
+        {{"X-Tenant-ID", "acme"}}, true, incoming);
+    const auto get_streamed = [&] {
+        return client.request("GET", "/api/v1/files?key=stream.bin", {}, {{"X-Tenant-ID", "acme"}});
+    };
+    expect.check(streamed.status == 201 && get_streamed().body == "onetwo",
+        "binary stream preserves chunk order");
+    auto interrupted = std::make_shared<cnetmod::http::request_body_stream>();
+    interrupted->fail(std::make_error_code(std::errc::connection_reset));
+    const auto failed = client.request("PUT", "/api/v1/files?key=stream.bin", {},
+        {{"X-Tenant-ID", "acme"}}, true, interrupted);
+    const auto oversized = client.request("PUT", "/api/v1/files?key=stream.bin", "bad",
+        {{"X-Tenant-ID", "acme"}, {"Content-Length", "10485761"}});
+    expect.check(failed.status == 400 && oversized.status == 400 && get_streamed().body == "onetwo",
+        "failed or oversized upload leaves committed data intact");
+
+    auto scope = saas::tenant_scope_issuer::issue_from_store(*capsules, "acme");
+    auto partial_write = [n = 0]() mutable
+        -> cnetmod::task<std::expected<std::span<const std::byte>, error_code>> {
+        if (n++ == 0) co_return std::as_bytes(std::span{"part", 4});
+        co_return std::unexpected{error_code::upstream_unavailable};
+    };
+    const auto interrupted_write = cnetmod::sync_wait(storage->put_stream(*scope, "stream.bin",
+        partial_write, 32, "application/octet-stream"));
+    const auto limited = cnetmod::sync_wait(storage->put_stream(*scope, "stream.bin",
+        partial_write, 3, "application/octet-stream"));
+    bool staged = false;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(temp_root))
+        if (entry.path().extension() == ".tmp") staged = true;
+    expect.check(!interrupted_write && interrupted_write.error() == error_code::upstream_unavailable &&
+            !limited && limited.error() == error_code::request_invalid_argument &&
+            !staged && get_streamed().body == "onetwo",
+        "mid-write error and byte limit discard staging data without replacing the file");
 
     const auto cross_tenant = client.request(
         "GET",
@@ -346,6 +436,16 @@ void check_local_file_upload_download(checklist& expect)
             range_resp.header("Content-Range") == "bytes 69995-70004/140000" &&
             range_resp.body == "AAAAABBBBB",
         "GET /api/v1/files with Range returns 206 Partial Content across merged boundary");
+
+    const auto open_range = client.request("GET", "/api/v1/files?key=videos/demo.bin", {},
+        {{"X-Tenant-ID", "acme"}, {"Range", "bytes=139996-"}});
+    expect.check(open_range.status == 206 && open_range.body == "BBBB" &&
+            open_range.header("Content-Length") == "4",
+        "open-ended download reads to the last byte");
+    const auto multi_range = client.request("GET", "/api/v1/files?key=videos/demo.bin", {},
+        {{"X-Tenant-ID", "acme"}, {"Range", "bytes=0-1,4-5"}});
+    expect.check(multi_range.status == 416 && multi_range.header("Content-Range") == "bytes */140000",
+        "unsupported multiple ranges return the resource length");
 
     // Suffix Range download (last 4 bytes => "BBBB")
     const auto suffix_resp = client.request(

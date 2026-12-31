@@ -8,7 +8,7 @@ import cnetboot.framework.error;
 import cnetboot.framework.integration.ip_geolocation;
 import cnetboot.framework.time;
 import cnetboot.system.domain.sys_login_history;
-import cnetboot.system.service.failure;
+import cnetboot.system.service.service_failure;
 
 namespace cnetboot::system {
 namespace {

@@ -1,4 +1,3 @@
-
 #include <openssl/bio.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -20,7 +19,7 @@ import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.payment_rails;
 import cnetboot.billing.service.settlement_engine;
 import cnetboot.framework.web.openapi;
-import cnetboot.billing.controller.billing_routes;
+import cnetboot.billing.controller.billing_controller;
 
 namespace {
 
@@ -241,8 +240,14 @@ void check_all_three_rails_and_settlement(checklist& expect)
         engine->find_invoice(acme, ali_co->invoice.invoice_id)->status == billing::invoice_status::open,
         "a competing instance blocks settlement before local changes");
     if (held && *held) (void)cnetmod::sync_wait((**held).release());
-    const auto settled1 = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
-    const auto settled_dup = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
+    const billing::header_table headers{{"X-Alipay-Signature", *ali_sig}};
+    const auto unknown = cnetmod::sync_wait(engine->ingest_webhook("unknown", headers, ali_body));
+    const auto invalid = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, {}, ali_body));
+    expect.check(!unknown && unknown.error() == error_code::request_not_found && !invalid &&
+        engine->find_invoice(acme, ali_co->invoice.invoice_id)->status == billing::invoice_status::open,
+        "unknown rails and unsigned callbacks cannot apply a settlement");
+    const auto settled1 = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, headers, ali_body));
+    const auto settled_dup = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, headers, ali_body));
     expect.check(settled1.has_value() && settled1->applied &&
             settled_dup.has_value() && settled_dup->deduplicated && !settled_dup->applied,
         "settlement engine applies once and deduplicates replayed Alipay webhook");
@@ -361,7 +366,6 @@ void check_all_three_rails_and_settlement(checklist& expect)
     auto openapi = std::make_shared<web::openapi_builder>();
     billing::declare_billing_routes(router, {
         .capsules = capsules,
-        .rails = rails,
         .engine = engine,
         .openapi = openapi,
     });

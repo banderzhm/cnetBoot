@@ -1,4 +1,3 @@
-
 export module cnetboot.ai.domain.llm_contract;
 
 import std;

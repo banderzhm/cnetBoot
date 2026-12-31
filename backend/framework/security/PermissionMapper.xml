@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mapper namespace="PermissionMapper">
+  <insert id="insertMissing">
+    INSERT IGNORE INTO sys_menu
+      (parent_id, menu_name, menu_type, permission, status, visible, route_permission)
+    SELECT 0, LEFT(#{code}, 64), 'F', #{code}, 0, 1, #{code}
+    FROM DUAL
+    WHERE NOT EXISTS (SELECT 1 FROM sys_menu WHERE permission = #{code})
+  </insert>
+</mapper>

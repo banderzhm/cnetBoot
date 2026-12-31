@@ -10,9 +10,6 @@ import cnetboot.system.domain.sys_menu;
 
 export namespace cnetboot::system {
 
-[[nodiscard]] auto audit_created_at(
-    const cnetboot::framework::audit_log_record& value) -> std::string;
-
 class system_inspection_service
 {
 public:

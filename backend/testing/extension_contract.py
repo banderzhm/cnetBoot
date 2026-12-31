@@ -22,6 +22,7 @@ with tempfile.TemporaryDirectory() as directory:
     spec = json.loads((root / "openapi.json").read_text(encoding="utf8"))
     assert spec["info"]["title"] == "SampleExtension API"
     assert list(spec["paths"]) == ["/sample_extension/echo"]
+    assert spec["paths"]["/sample_extension/echo"]["post"]["summary"] == "Echo the submitted value"
     proto = (root / "cnetboot.proto").read_text(encoding="utf8")
     if catalog["rpc"]:
         assert "rpc EchoSampleExtension" in proto, proto

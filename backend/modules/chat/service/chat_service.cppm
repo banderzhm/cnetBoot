@@ -1,4 +1,3 @@
-
 module;
 
 #include <cnetmod/json_codec.hpp>
@@ -9,7 +8,7 @@ import std;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
-import cnetboot.chat.domain.chat_domain;
+export import cnetboot.chat.domain.chat_domain;
 import cnetboot.chat.domain.chat_repository;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
@@ -56,29 +55,6 @@ struct chat_session_patch
 };
 
 
-struct chat_message_request
-{
-    std::string content;
-
-
-    std::string reference_context;
-    std::string provider;
-    std::string model;
-    std::string reasoning_effort;
-    std::optional<bool> thinking_enabled;
-    std::optional<int> thinking_budget;
-    std::string service_tier;
-};
-
-
-struct chat_turn
-{
-    cnetboot::chat::chat_message user_message;
-    cnetboot::chat::chat_message assistant_message;
-    std::string reasoning_content;
-};
-
-
 using chat_stream_event = std::variant<
     cnetboot::ai::reasoning_delta,
     cnetboot::ai::content_delta,
@@ -111,19 +87,11 @@ struct chat_context_assembly
 class chat_service
 {
 public:
-    chat_service(chat_repository& mapper, cnetboot::ai::llm_service& llm,
-        cnetboot::framework::audit_log_service* audit) noexcept
-        : mapper_{&mapper},
-          llm_{&llm},
-          audit_{audit}
-    {
-    }
+    chat_service(std::unique_ptr<chat_repository> repository, cnetboot::ai::llm_service& llm,
+        cnetboot::framework::audit_log_service* audit, chat_options options);
 
     chat_service(const chat_service&) = delete;
     chat_service(chat_service&&) = delete;
-
-
-    void set_options(chat_options options);
 
 
     [[nodiscard]] auto options() const noexcept -> const chat_options&
@@ -161,17 +129,17 @@ public:
             error::error_code>>;
 
 
-    [[nodiscard]] auto send_message(std::uint64_t session_id, const chat_message_request& request,
+    [[nodiscard]] auto send_message(std::uint64_t session_id, const validated_message& request,
         const cnetboot::framework::audit_actor& actor)
         -> cnetmod::task<std::expected<chat_turn, error::error_code>>;
 
 
-    [[nodiscard]] auto stream_message(std::uint64_t session_id, const chat_message_request& request,
+    [[nodiscard]] auto stream_message(std::uint64_t session_id, const validated_message& request,
         const cnetboot::framework::audit_actor& actor, const chat_delta_sink& sink)
         -> cnetmod::task<std::expected<chat_turn, error::error_code>>;
 
 
-    [[nodiscard]] auto stream_events(std::uint64_t session_id, chat_message_request request,
+    [[nodiscard]] auto stream_events(std::uint64_t session_id, validated_message request,
         cnetboot::framework::audit_actor actor,
         std::optional<cnetboot::chat::chat_session> preloaded_session = std::nullopt)
         -> cnetmod::async_generator<chat_stream_event>;
@@ -191,7 +159,7 @@ private:
     };
 
 
-    [[nodiscard]] auto prepare_turn(std::uint64_t session_id, const chat_message_request& request,
+    [[nodiscard]] auto prepare_turn(std::uint64_t session_id, const validated_message& request,
         const cnetboot::framework::audit_actor& actor,
         std::optional<cnetboot::chat::chat_session> preloaded_session = std::nullopt)
         -> cnetmod::task<std::expected<turn_plan, error::error_code>>;
@@ -210,7 +178,7 @@ private:
         std::string_view content, const cnetboot::framework::audit_actor& actor)
         -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error::error_code>>;
 
-    chat_repository* mapper_;
+    std::unique_ptr<chat_repository> mapper_;
     cnetboot::ai::llm_service* llm_;
     cnetboot::framework::audit_log_service* audit_{nullptr};
     chat_options options_{};

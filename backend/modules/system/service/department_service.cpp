@@ -2,7 +2,7 @@ module cnetboot.system.service.department_service;
 
 import std;
 import cnetboot.framework.error;
-import cnetboot.system.service.failure;
+import cnetboot.system.service.service_failure;
 import cnetmod.coro.task;
 import cnetmod.orm;
 

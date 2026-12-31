@@ -9,15 +9,16 @@ import cnetmod.coro.task;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.security.secret_vault;
-import cnetboot.tenant.mapper;
-import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.service.api_key_service;
+import cnetboot.tenant.service.webhook_service;
 import cnetboot.tenant.service.webhook_resource_store;
 
 export namespace cnetboot::tenant {
 
 struct tenant_hydration_targets
 {
-    std::shared_ptr<tenant_mapper> mapper;
+    std::shared_ptr<tenant_snapshot_reader> source;
     std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store> capsules;
     std::shared_ptr<api_key_store> api_keys;
     std::shared_ptr<webhook_dispatcher> webhooks;

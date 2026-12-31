@@ -56,10 +56,13 @@ cnetboot_module(framework_infra
         audit/audit_log.cppm
         audit/audit_record.cppm
         audit/mysql_audit_log.cppm
+        cache/redis_cache.cppm
         config/llm_settings.cppm
         config/saas_settings.cppm
         concurrency/distributed_lock.cppm
         db/sql_debug.cppm
+        db/mysql_statements.cppm
+        feature_flags/feature_flag_record.cppm
         feature_flags/mysql_feature_flag_loader.cppm
         integration/ip_geolocation.cppm
         migration/mysql_migration_executor.cppm
@@ -81,7 +84,10 @@ endforeach()
 cnetboot_module(framework_web
     SOURCES
         web/query.cpp
+        web/file_transfer.cpp
         web/wire.cpp
+        web/wire_protobuf.cpp
+        web/wire_schema.cpp
         web/rpc_runtime.cpp
         web/error_response.cpp
         web/sse_stream.cpp
@@ -96,6 +102,7 @@ cnetboot_module(framework_web
         health/readiness_probe.cpp
     MODULES
         web/query.cppm
+        web/file_transfer.cppm
         web/wire.cppm
         web/rpc_client.cppm
         web/error_response.cppm
@@ -109,9 +116,16 @@ cnetboot_module(framework_web
         web/openapi.cppm
         web/ts_sdk_emitter.cppm
         web/outbound_http_client.cppm
+        web/route_contract.cppm
+        web/resource_access.cppm
         web/api_router.cppm
         web/resource_firewall.cppm
+        web/request_service.cppm
+        web/service_action.cppm
         web/resource_engine.cppm
+        web/resource_builder.cppm
+        web/resource_crud.cppm
+        web/resource_routes.cppm
         web/test_client.cppm
         tenant/tenant_context.cppm
         health/readiness_probe.cppm
@@ -150,14 +164,17 @@ cnetboot_module(security
     SOURCES
         health/preflight.cpp
         security/jwt_security.cpp
+        security/jwt_session_store.cpp
         security/authorization.cpp
         security/permission_sync.cpp
+        security/mysql_permission_store.cpp
         security/request_identity.cpp
         security/secret_vault.cpp
     MODULES
         health/preflight.cppm
         security/current_user.cppm
         security/jwt_security.cppm
+        security/jwt_session_store.cppm
         security/authorization.cppm
         security/permission_sync.cppm
         security/request_identity.cppm
@@ -181,3 +198,8 @@ target_link_libraries(cnetboot_kernel INTERFACE
     cnetboot::framework_infra
     cnetboot::framework_web
     cnetboot::security)
+
+cnetboot_embed_mapper(cnetboot_framework_infra outbox/OutboxMapper.xml)
+cnetboot_embed_mapper(cnetboot_framework_infra migration/MigrationMapper.xml)
+cnetboot_embed_mapper(cnetboot_framework_infra migration/schema_history.sql)
+cnetboot_embed_mapper(cnetboot_security security/PermissionMapper.xml)

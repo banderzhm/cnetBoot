@@ -37,6 +37,7 @@ private:
     cnetmod::application::mysql_service* mysql_;
     bool ambiguous_{};
     std::optional<cnetmod::mysql::pooled_connection> active_conn_;
+    std::optional<cnetmod::mysql::transaction_guard> transaction_;
 };
 
 } // namespace cnetboot::framework::transaction

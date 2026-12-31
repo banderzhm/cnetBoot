@@ -5,6 +5,7 @@
 export module cnetboot.framework.security.permission_sync;
 
 import std;
+import cnetmod.application;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 
@@ -43,6 +44,10 @@ struct route_security_audit
 /// discovered permission code so database permission tables never drift from code.
 [[nodiscard]] auto render_permission_seed_sql(
     const std::vector<permission_descriptor>& catalog) -> std::string;
+
+[[nodiscard]] auto sync_mysql_permissions(const cnetmod::http::router& routes,
+    cnetmod::application::mysql_service& mysql)
+    -> cnetmod::task<std::expected<std::size_t, std::string>>;
 
 /// Pluggable async sink for synchronizing discovered permissions into a backing store.
 using permission_upsert_fn = std::function<cnetmod::task<std::expected<void, std::string>>(

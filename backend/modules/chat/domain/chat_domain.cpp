@@ -119,4 +119,19 @@ auto build_chat_context(const chat_session& session, std::span<const chat_messag
     return chat_context{.messages = std::move(messages), .trim = trim};
 }
 
+auto validated_message::make(chat_message_request request) -> std::expected<validated_message, std::string>
+{
+    if (request.content.empty())
+        return std::unexpected{std::string{"content must not be empty"}};
+    const auto size = count_characters(request.content);
+    if (size > max_message_characters)
+        return std::unexpected{std::format("content is too long ({} characters; maximum {})",
+            size, max_message_characters)};
+    const auto context_size = count_characters(request.reference_context);
+    if (context_size > max_reference_context_characters)
+        return std::unexpected{std::format("reference context is too long ({} characters; maximum {})",
+            context_size, max_reference_context_characters)};
+    return validated_message{std::move(request)};
+}
+
 } // namespace cnetboot::chat

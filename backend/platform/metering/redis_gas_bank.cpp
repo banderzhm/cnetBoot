@@ -1,4 +1,3 @@
-
 module cnetboot.framework.saas.redis_gas_bank;
 
 import std;
@@ -15,7 +14,7 @@ namespace {
 // KEYS[1]=balance_key, KEYS[2]=active_key
 // ARGV[1]=estimated_gas, ARGV[2]=max_concurrency, ARGV[3]=exempt(0|1)
 // Returns: 1=ok, -1=insufficient_gas, -2=concurrency_limit_exceeded
-constexpr std::string_view reserve_gas_lua =
+constexpr cnetmod::redis::integer_script<2, 3> reserve_gas_lua =
     "local max_c = tonumber(ARGV[2]) "
     "local cur_c = tonumber(redis.call('GET', KEYS[2]) or '0') "
     "if max_c > 0 and cur_c >= max_c then return -2 end "
@@ -30,7 +29,7 @@ constexpr std::string_view reserve_gas_lua =
 
 // KEYS[1]=balance_key, KEYS[2]=active_key
 // ARGV[1]=refund_gas, ARGV[2]=exempt(0|1)
-constexpr std::string_view settle_gas_lua =
+constexpr cnetmod::redis::integer_script<2, 2> settle_gas_lua =
     "local cur_c = tonumber(redis.call('GET', KEYS[2]) or '0') "
     "if cur_c > 0 then redis.call('DECR', KEYS[2]) end "
     "if tonumber(ARGV[2]) == 0 then "
@@ -39,10 +38,10 @@ constexpr std::string_view settle_gas_lua =
     "end "
     "return 1";
 
-constexpr std::string_view credit_gas_lua =
+constexpr cnetmod::redis::integer_script<1, 1> credit_gas_lua =
     "return redis.call('INCRBY', KEYS[1], tonumber(ARGV[1]))";
 
-constexpr std::string_view get_balance_lua =
+constexpr cnetmod::redis::integer_script<1, 0> get_balance_lua =
     "return tonumber(redis.call('GET', KEYS[1]) or '0')";
 
 using cnetboot::framework::now_ms;
@@ -74,7 +73,7 @@ auto redis_gas_bank::credit(std::string_view tenant_id, std::int64_t amount)
         co_return std::unexpected{"invalid credit request"};
     const std::array<std::string, 1> keys{balance_key(tenant_id)};
     const std::array<std::string, 1> args{std::to_string(amount)};
-    const auto res = co_await redis_->eval_integer(credit_gas_lua, keys, args);
+    const auto res = co_await redis_->run(credit_gas_lua, keys, args);
     if (!res)
         co_return std::unexpected{res.error().message()};
     co_return *res;
@@ -85,7 +84,7 @@ auto redis_gas_bank::balance(std::string_view tenant_id) const
 {
     const std::array<std::string, 1> keys{balance_key(tenant_id)};
     const std::array<std::string, 0> args{};
-    const auto res = co_await redis_->eval_integer(get_balance_lua, keys, args);
+    const auto res = co_await redis_->run(get_balance_lua, keys, args);
     if (!res)
         co_return std::unexpected{res.error().message()};
     co_return *res;
@@ -107,7 +106,7 @@ auto redis_gas_bank::reserve(const tenant_scope& scope,
         caps.gas_exempt ? "1" : "0",
     };
 
-    const auto res = co_await redis_->eval_integer(reserve_gas_lua, keys, args);
+    const auto res = co_await redis_->run(reserve_gas_lua, keys, args);
     if (!res)
     {
         logger::warn{"redis_gas_bank reserve failed: tenant={} err={}",
@@ -142,7 +141,7 @@ auto redis_gas_bank::settle(const gas_reservation& reservation,
     const std::array<std::string, 2> args{
         std::to_string(refund), reservation.exempt ? "1" : "0"};
 
-    if (const auto res = co_await redis_->eval_integer(settle_gas_lua, keys, args); !res)
+    if (const auto res = co_await redis_->run(settle_gas_lua, keys, args); !res)
     {
         logger::warn{"redis_gas_bank settle failed: tenant={} res_id={} err={}",
             reservation.tenant_id, reservation.reservation_id, res.error().message()};

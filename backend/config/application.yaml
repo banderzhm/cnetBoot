@@ -170,6 +170,8 @@ mq:
   stream_maxlen: 10000
   # Redis 6.2+ XAUTOCLAIM. Set above the longest normal batch processing time.
   claim_idle_ms: 60000
+  # Wait for new entries only when no pending deliveries were reclaimed.
+  stream_block_ms: 0
   batch_size: 64
   broker_url: ${CNETBOOT_MQ_BROKER_URL:-}
   username: ${CNETBOOT_MQ_USERNAME:-}

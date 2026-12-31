@@ -1,4 +1,3 @@
-
 export module cnetboot.chat.mapper.chat_mapper;
 
 import std;

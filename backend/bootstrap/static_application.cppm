@@ -7,75 +7,12 @@
  */
 export module cnetboot.bootstrap.static_application;
 
+export import cnetboot.bootstrap.module_bindings;
 import std;
 import cnetmod.application;
-import cnetboot.framework.web.api_router;
-import cnetboot.framework.saas.tenant_capsule;
-export import cnetboot.framework.web.resource_engine;
-import cnetboot.framework.web.openapi;
 import cnetboot.bootstrap.kernel;
 
 export namespace cnetboot::bootstrap {
-
-template <typename... Ts>
-struct type_list {};
-
-/// Declarative alias for module dependency lists:
-///   using dependencies = cnetboot::bootstrap::requires_modules<tenant_module>;
-template <typename... Ts>
-using requires_modules = type_list<Ts...>;
-
-template<class... Types>
-auto module_types(type_list<Types...>) -> std::vector<std::type_index>
-{
-    return {std::type_index{typeid(Types)}...};
-}
-
-template<class Derived, class Service, class... Dependencies>
-class service_module : public cnetboot_module
-{
-public:
-    auto name() const -> std::string_view override { return Derived::module_name; }
-
-    auto requirements() const -> std::vector<std::type_index> override
-    {
-        if constexpr (requires { typename Derived::dependencies; })
-            return module_types(typename Derived::dependencies{});
-        else
-            return {};
-    }
-
-    using service_type = Service;
-    static void install(cnetmod::application::component_collection& components)
-    {
-        default_service<Service, Dependencies...>(components);
-    }
-
-    auto register_components(cnetmod::application::registration_context& ctx)
-        -> std::expected<void, std::string> override
-    {
-        install(ctx.components);
-        return {};
-    }
-
-    auto compose(cnetmod::application::composition_context& ctx)
-        -> std::expected<void, std::string> override
-    {
-        auto instance = ctx.components.shared<Service>();
-        if (!instance) return std::unexpected{std::format("Missing service in {}", name())};
-        cnetboot::framework::web::service_api<Service> routes{{ctx.routes,
-            ctx.components.shared<cnetboot::framework::web::openapi_builder>(),
-            ctx.components.shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(instance)};
-        Derived::bind(routes);
-        return {};
-    }
-
-    void declare_offline_contract(const offline_contract_context& ctx) const override
-    {
-        auto routes = cnetboot::framework::web::service_api<Service>::offline(ctx.routes, ctx.openapi);
-        Derived::bind(routes);
-    }
-};
 
 template <typename T>
 inline constexpr bool is_type_list_v = false;

@@ -54,6 +54,16 @@ void billing_engine::register_plan(plan_definition plan)
     plans_[plan.plan_id] = std::move(plan);
 }
 
+auto billing_engine::ingest_webhook(std::string_view name, const header_table& headers, std::string_view body)
+    -> cnetmod::task<std::expected<settlement_outcome, error_code>>
+{
+    const auto rail = rails_->find(name);
+    if (!rail) co_return std::unexpected{error_code::request_not_found};
+    const auto fact = rail->verify_and_parse_webhook(headers, body);
+    if (!fact) co_return std::unexpected{fact.error()};
+    co_return co_await ingest_fact(*fact);
+}
+
 auto billing_engine::ingest_fact(const payment_fact& fact)
     -> cnetmod::task<std::expected<settlement_outcome, error_code>>
 {

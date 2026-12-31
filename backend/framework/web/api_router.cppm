@@ -10,10 +10,13 @@ module;
  */
 export module cnetboot.framework.web.api_router;
 
+export import cnetboot.framework.web.route_contract;
+
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
+import cnetmod.protocol.http.semantics;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.tenant;
@@ -55,37 +58,6 @@ using task_expected_value_t =
     typename task_expected_value<std::remove_cvref_t<TaskT>>::type;
 
 } // namespace detail
-
-struct api_route_spec
-{
-    std::string path;         ///< Express/cnetmod style, e.g. "/api/v1/billing/invoices/:id"
-    std::string summary;
-    std::string operation_id;
-    std::string tag;
-    std::string permission;   ///< Non-empty attaches RBAC required_permissions + OpenAPI x-permission.
-    std::size_t max_body_bytes{4 * 1024 * 1024};
-    bool is_anonymous{false}; ///< True attaches allow_anonymous + OpenAPI requires_auth=false.
-    int success_status{200};
-    /// Optional explicit endpoint_metadata override (e.g. rate-limited or optional-auth routes).
-    std::optional<cnetmod::http::endpoint_metadata> metadata{};
-    /// When > 0, attaches automatic payload-fingerprint anti-repeat-submit protection (409 on duplicate).
-    std::int64_t repeat_submit_seconds{0};
-    /// When > 0, attaches explicit Idempotency-Key protection with completed-response replay.
-    std::int64_t idempotency_ttl_seconds{0};
-    bool require_idempotency_key{false};
-    std::vector<openapi_parameter> parameters{};
-    bool binary_request{false};
-    bool binary_response{false};
-    bool event_stream{false};
-    std::optional<cnetmod::json::document> optional_body_schema{};
-    // A handler can require fields that are optional during decoding for diagnostics.
-    std::vector<std::string> required_body_fields{};
-    std::function<cnetmod::http::handler_fn(cnetmod::http::handler_fn)> decorate{};
-    std::optional<cnetmod::json::document> request_schema{};
-    std::optional<cnetmod::json::document> response_schema{};
-    std::string rpc_operation{};
-    bool external_callback{};
-};
 
 class api_router
 {
@@ -353,7 +325,7 @@ public:
         std::conditional_t<std::is_void_v<Output>, wire::message<Reply>, Output> output;
         wire::contract binding{};
         binding.max_bytes = spec.max_body_bytes;
-        auto meta = build_metadata(spec);
+        auto meta = detail::build_metadata(spec);
         std::string rpc_path;
         if (wire::enabled())
         {
@@ -395,9 +367,9 @@ public:
         }
         const bool optional = spec.optional_body_schema.has_value();
         if constexpr (std::same_as<BodyDto, wire::empty_request>)
-            record_openapi<void, RespT>(verb, spec, rpc_path);
+            detail::record_openapi<void, RespT>(openapi_, verb, spec, rpc_path);
         else
-            record_openapi<BodyDto, RespT>(verb, spec, rpc_path);
+            detail::record_openapi<BodyDto, RespT>(openapi_, verb, spec, rpc_path);
         auto fn = std::make_shared<std::decay_t<Handler>>(std::forward<Handler>(handler));
         cnetmod::http::handler_fn dispatch = [binding = std::move(binding), fn, optional, status = spec.success_status,
                             input = std::move(input), output = std::move(output)](
@@ -444,42 +416,44 @@ public:
                     respond_expected(req, co_await (*fn)(req, *dto), status);
                 co_return;
             }
-            co_await wire::invoke(req, binding, *media, status,
-                [&](std::string_view payload) -> cnetmod::task<std::optional<std::string>>
+            // The awaited invocation finishes before this dispatch frame is
+            // destroyed. Pass a reference so the erased callback stays small.
+            auto serve = [&](std::string_view payload) -> cnetmod::task<std::optional<std::string>>
+            {
+                auto dto = decode(payload);
+                if (!dto)
+                    co_return std::nullopt;
+                auto result = co_await (*fn)(req, *dto);
+                if (!result)
                 {
-                    auto dto = decode(payload);
-                    if (!dto)
-                        co_return std::nullopt;
-                    auto result = co_await (*fn)(req, *dto);
-                    if (!result)
+                    respond_error(req, result.error());
+                    co_return std::nullopt;
+                }
+                if constexpr (std::is_void_v<RespT>)
+                    co_return media->output == wire::format::grpc_json ? R"({"success":true})" : "";
+                else
+                {
+                    if (media->output == wire::format::protobuf || media->output == wire::format::grpc_proto)
                     {
-                        respond_error(req, result.error());
+                        if constexpr (!std::is_void_v<Output>)
+                            co_return output.serialize(*result);
+                        else if constexpr (std::same_as<RespT, cnetmod::json::document>)
+                            co_return output.serialize({encode_typed_json(*result).value()});
+                        else if constexpr (detail::is_vector_v<RespT>)
+                            co_return output.serialize({std::move(*result)});
+                        else
+                            co_return output.serialize(*result);
+                    }
+                    auto json = encode_typed_json(*result);
+                    if (!json)
+                    {
+                        respond_serialization_failure(req, json.error().message());
                         co_return std::nullopt;
                     }
-                    if constexpr (std::is_void_v<RespT>)
-                        co_return media->output == wire::format::grpc_json ? R"({"success":true})" : "";
-                    else
-                    {
-                        if (media->output == wire::format::protobuf || media->output == wire::format::grpc_proto)
-                        {
-                            if constexpr (!std::is_void_v<Output>)
-                                co_return output.serialize(*result);
-                            else if constexpr (std::same_as<RespT, cnetmod::json::document>)
-                                co_return output.serialize({encode_typed_json(*result).value()});
-                            else if constexpr (detail::is_vector_v<RespT>)
-                                co_return output.serialize({std::move(*result)});
-                            else
-                                co_return output.serialize(*result);
-                        }
-                        auto json = encode_typed_json(*result);
-                        if (!json)
-                        {
-                            respond_serialization_failure(req, json.error().message());
-                            co_return std::nullopt;
-                        }
-                        co_return std::move(*json);
-                    }
-                });
+                    co_return std::move(*json);
+                }
+            };
+            co_await wire::invoke(req, binding, *media, status, std::ref(serve));
         };
         if (wire::enabled() && (spec.idempotency_ttl_seconds || spec.require_idempotency_key || spec.repeat_submit_seconds))
             dispatch = [fn = std::move(dispatch)](cnetmod::http::request_context& req) -> cnetmod::task<void> {
@@ -509,16 +483,16 @@ public:
     template <typename Handler>
     auto raw_get(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<void, void>("GET", spec);
-        routes_->get(spec.path, std::forward<Handler>(handler), build_metadata(spec));
+        detail::record_openapi<void, void>(openapi_, "GET", spec);
+        routes_->get(spec.path, std::forward<Handler>(handler), detail::build_metadata(spec));
         return *this;
     }
 
     template <typename Handler>
     auto raw_delete(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<void, void>("DELETE", spec);
-        routes_->del(spec.path, std::forward<Handler>(handler), build_metadata(spec));
+        detail::record_openapi<void, void>(openapi_, "DELETE", spec);
+        routes_->del(spec.path, std::forward<Handler>(handler), detail::build_metadata(spec));
         return *this;
     }
 
@@ -528,7 +502,7 @@ public:
     template <typename Handler>
     auto raw_head(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<void, void>("HEAD", spec);
+        detail::record_openapi<void, void>(openapi_, "HEAD", spec);
         routes_->any(
             spec.path,
             [fn = std::forward<Handler>(handler)](
@@ -542,7 +516,7 @@ public:
                 }
                 co_await fn(req);
             },
-            build_metadata(spec));
+            detail::build_metadata(spec));
         return *this;
     }
 
@@ -550,8 +524,18 @@ public:
     template <typename BodyDto = void, typename Reply = void, typename Handler>
     auto raw_post(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<BodyDto, Reply>("POST", spec);
-        routes_->post(spec.path, std::forward<Handler>(handler), build_metadata(spec));
+        detail::record_openapi<BodyDto, Reply>(openapi_, "POST", spec);
+        routes_->post(spec.path, std::forward<Handler>(handler), detail::build_metadata(spec));
+        return *this;
+    }
+
+    /// Register a pull-based request body with the transport before dispatch.
+    template <typename Reply = void, typename Handler>
+    auto stream_put(api_route_spec spec, Handler&& handler) -> api_router&
+    {
+        detail::record_openapi<void, Reply>(openapi_, "PUT", spec);
+        routes_->stream_put(spec.path, std::forward<Handler>(handler),
+            {.max_bytes = spec.max_body_bytes}, detail::build_metadata(spec));
         return *this;
     }
 
@@ -559,8 +543,8 @@ public:
     template <typename Reply = void, typename Handler>
     auto raw_put(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<void, Reply>("PUT", spec);
-        routes_->put(spec.path, std::forward<Handler>(handler), build_metadata(spec));
+        detail::record_openapi<void, Reply>(openapi_, "PUT", spec);
+        routes_->put(spec.path, std::forward<Handler>(handler), detail::build_metadata(spec));
         return *this;
     }
 
@@ -579,97 +563,6 @@ public:
     }
 
 private:
-    [[nodiscard]] static auto to_openapi_path(std::string_view path) -> std::string
-    {
-        std::string out;
-        out.reserve(path.size() + 4);
-        std::size_t i = 0;
-        while (i < path.size())
-        {
-            if (path[i] == ':')
-            {
-                ++i;
-                out.push_back('{');
-                while (i < path.size() && path[i] != '/')
-                    out.push_back(path[i++]);
-                out.push_back('}');
-            }
-            else
-            {
-                out.push_back(path[i++]);
-            }
-        }
-        return out;
-    }
-
-    [[nodiscard]] static auto build_metadata(const api_route_spec& spec)
-        -> cnetmod::http::endpoint_metadata
-    {
-        cnetmod::http::endpoint_metadata meta;
-        if (spec.metadata)
-            meta = *spec.metadata;
-        else if (spec.is_anonymous)
-            meta = anonymous();
-        else if (!spec.permission.empty())
-            meta = cnetmod::http::endpoint_metadata{
-                cnetmod::http::required_permissions{.all_of = {spec.permission}}};
-
-        if (spec.repeat_submit_seconds > 0)
-            meta = with_repeat_submit(std::move(meta), spec.repeat_submit_seconds);
-        if (spec.idempotency_ttl_seconds > 0 || spec.require_idempotency_key)
-        {
-            const auto ttl = spec.idempotency_ttl_seconds > 0
-                ? spec.idempotency_ttl_seconds
-                : 86400;
-            meta = with_idempotency(std::move(meta), ttl, spec.require_idempotency_key);
-        }
-        return meta;
-    }
-
-    template <typename ReqDto, typename RespDto>
-    void record_openapi(std::string_view method, const api_route_spec& spec,
-        std::string_view rpc_path = {}) const
-    {
-        if (!openapi_)
-            return;
-        openapi_operation op{
-            .method = std::string{method},
-            .path = to_openapi_path(spec.path),
-            .summary = spec.summary,
-            .operation_id = spec.operation_id,
-            .parameters = spec.parameters,
-            .permission = spec.permission,
-            .requires_auth = !spec.is_anonymous,
-            .success_status = spec.success_status,
-            .request_schema = spec.optional_body_schema,
-            .binary_request = spec.binary_request,
-            .binary_response = spec.binary_response,
-            .event_stream = spec.event_stream,
-            .optional_body = spec.optional_body_schema.has_value(),
-        };
-        op.rpc_path = rpc_path;
-        op.external_callback = spec.external_callback;
-        if (!spec.tag.empty())
-            op.tags.push_back(spec.tag);
-        if constexpr (!std::same_as<ReqDto, void> && !std::same_as<ReqDto, cnetmod::json::document>)
-        {
-            op.request_schema = json_schema_for<ReqDto>();
-            if (!spec.required_body_fields.empty())
-            {
-                auto required = cnetmod::json::array();
-                for (const auto& field : spec.required_body_fields)
-                    required.get_array().emplace_back(field);
-                (*op.request_schema)["required"] = std::move(required);
-            }
-        }
-        if constexpr (!std::same_as<RespDto, void> &&
-            !std::same_as<std::remove_cvref_t<RespDto>, cnetmod::json::document>)
-            op.response_schema = json_schema_for<RespDto>();
-        if (spec.request_schema) op.request_schema = spec.request_schema;
-        if (spec.response_schema) op.response_schema = spec.response_schema;
-        openapi_->add_operation(std::move(op));
-    }
-
     cnetmod::http::router* routes_;
     std::shared_ptr<openapi_builder> openapi_;
     std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store> capsules_;

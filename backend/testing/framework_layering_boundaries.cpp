@@ -109,6 +109,11 @@ auto main() -> int
             expect.require(allowed_modules.contains(entry.path().filename().string()),
                 std::format("unexpected business module: {}", entry.path().string()));
 
+    const std::regex inline_sql{
+        R"sql("\s*(select\s+|insert\s+(ignore\s+)?into\s+|update\s+[a-z0-9_]+\s+set\s+|delete\s+from\s+|create\s+table\s+))sql"};
+    const std::regex business_file{R"(^backend/modules/([a-z0-9_]+)/(controller|service|domain|mapper|dto)/([a-z][a-z0-9_]+)[.]cppm?$)"};
+    const std::set<std::string> roles{"controller", "service", "domain", "mapper", "dto"};
+    std::map<std::string, std::set<std::string>> context_roles;
     const std::array forbidden_business{
         std::string{"zhou"} + "yi",
         std::string{"xuan"} + "xue",
@@ -150,27 +155,80 @@ auto main() -> int
             expect.require(text.find(term) == std::string::npos,
                 std::format("vertical-business term '{}' leaked into {}", term, path));
 
+        if ((path.starts_with("backend/framework/") || path.starts_with("backend/modules/") ||
+                path.starts_with("backend/platform/") || path.starts_with("backend/bootstrap/")) &&
+            (path.ends_with(".cpp") || path.ends_with(".cppm") || path.ends_with(".hpp")))
+            expect.require(!std::regex_search(text, inline_sql) && !text.contains("cnetmod::mysql::with_params("),
+                "move inline SQL to a typed repository, XML mapper or migration: " + path);
+
+        if (path.starts_with("backend/bootstrap/") && path.ends_with("_bootstrap.cppm") &&
+                !path.ends_with("/kernel_bootstrap.cppm"))
+            expect.require(!text.contains("public cnetboot_module") && !text.contains("declare_offline_contract("),
+                "business modules must use bind for live and offline routes: " + path);
+        if (path.starts_with("backend/modules/") && path.contains("/controller/") &&
+                (path.ends_with(".cpp") || path.ends_with(".cppm")))
+            expect.require(!text.contains("route_mode::contract") && !text.contains("bool contract") &&
+                    !text.contains("::offline(") && !text.contains("declare_offline_contract("),
+                "controllers must delegate contract handling to the binding layer: " + path);
+
+        if (path.starts_with("backend/framework/feature_flags/") &&
+            (path.ends_with(".cpp") || path.ends_with(".cppm")))
+            expect.require(!text.contains("cnetmod.protocol.mysql") && !text.contains("mysql_service") &&
+                    !text.contains("->execute(") && !text.contains(".execute(") &&
+                    !text.contains(".rows") && !text.contains("\"select "),
+                "feature flag loading must use typed repository records: " + path);
+
         if (path.find("backend/modules/") == std::string::npos)
             continue;
-        if (path.find("/controller/") != std::string::npos)
+        if (path.ends_with(".xml"))
         {
+            expect.require(std::ranges::count(path, '/') == 4 &&
+                    entry.path().parent_path().filename() == "mapper" &&
+                    path.ends_with("mapper.xml"), "place Mapper.xml in mapper/: " + path);
+            continue;
+        }
+        if (!path.ends_with(".cpp") && !path.ends_with(".cppm")) continue;
+        std::smatch parts;
+        if (!std::regex_match(path, parts, business_file) || roles.contains(parts[3].str()))
+        {
+            expect.require(false, "expected modules/<context>/<layer>/<business_name>.cpp[m]: " + path);
+            continue;
+        }
+        const auto role = parts[2].str();
+        context_roles[parts[1].str()].insert(role);
+        if (role != "mapper")
+            expect.require(!text.contains("cnetmod::redis::") && !text.contains("cnetmod::mysql::"),
+                "keep Redis and MySQL driver types inside persistence adapters: " + path);
+        expect.require(role == "domain" || !text.contains("cnetmod_model("),
+            "ORM records must live in domain/: " + path);
+        if (role == "service")
+            expect.require(!text.contains(".select_xml") && !text.contains("->select_xml") &&
+                    !text.contains(".execute_xml") && !text.contains("->execute_xml"),
+                "XML statements belong to persistence adapters: " + path);
+        if (role == "controller")
+        {
+            for (const auto call : {".get_json(", ".post_json", ".del_json(", ".put_json", ".patch_json",
+                     ".bind_unary", "jwt_session_store", ".with_sse(", ".parse_form(", "api_key_store::prepare_issue(",
+                     "workspace_directory::prepare_create_invite(", "->revoke_user("})
+                expect.require(!text.contains(call),
+                    std::format("controller must delegate '{}' to a service or web adapter: {}", call, path));
             expect.require(path.find("_dto.") == std::string::npos,
-                std::format("DTO must live in the sibling dto directory: {}", path));
+                std::format("DTO must live in dto/: {}", path));
             expect.require(text.find("_status_str(") == std::string::npos &&
                     text.find("_status_name(") == std::string::npos,
                 std::format("enum to_string must live beside the enum definition, not in controller: {}", path));
             const std::regex inline_dto_pattern{R"(\bstruct\s+[a-z0-9_]+_(body|request|response)\b)"};
             expect.require(!std::regex_search(text, inline_dto_pattern),
-                std::format("request/response DTO structs must live in dto/, not inline in controller: {}", path));
+                std::format("request/response DTO structs must live in a DTO module, not inline in controller: {}", path));
             expect.require(text.find("cnetmod::json::object(") == std::string::npos,
                 std::format("controllers must return typed DTOs, not hand-build cnetmod::json::object: {}", path));
         }
-        if (path.find("/dto/") != std::string::npos)
+        if (role == "dto")
         {
             expect.require(text.find("cnetmod::json::object(") == std::string::npos,
                 std::format("DTOs must use compile-time reflection (cnetmod::json::to_document), not manual cnetmod::json::object: {}", path));
         }
-        if (path.find("/mapper/") != std::string::npos)
+        if (role == "mapper")
         {
             expect.require(path.find("_record.cppm") == std::string::npos,
                 std::format("database entities must live in domain: {}", path));
@@ -178,27 +236,24 @@ auto main() -> int
                     text.find("_status_name(") == std::string::npos,
                 std::format("enum to_string must live beside the enum definition, not in mapper: {}", path));
         }
-        if (path.find("/service/") != std::string::npos)
+        if (role == "service")
         {
             const auto name = entry.path().filename().string();
             expect.require(name != "batch_service.cpp" && name != "batch_service.cppm" &&
                     name != "common_service.cpp" && name != "common_service.cppm",
                 std::format("service must be named after a concrete capability: {}", path));
             expect.require(name.find("_repository.") == std::string::npos,
-                std::format("ORM repositories/mappers must live in the sibling mapper directory: {}", path));
+                std::format("ORM repositories/mappers must live in mapper/: {}", path));
         }
     }
 
-    for (const auto mod : {"system", "chat", "billing", "tenant"})
-    {
-        for (const auto layer : {"controller", "dto", "domain", "mapper", "service"})
-        {
-            expect.require(std::filesystem::exists(modules / mod / layer),
-                std::format("module '{}' must maintain sibling '{}' directory", mod, layer));
-        }
-    }
-    expect.require(std::filesystem::exists(modules / "ai" / "service" / "model"),
-        "AI provider integration must stay behind the ai service/model boundary");
+    for (const auto& ctx : allowed_modules)
+        for (const auto& role : roles)
+            if (ctx != "ai" || role != "mapper")
+                expect.require(context_roles[ctx].contains(role),
+                    std::format("context '{}' is missing its '{}' role", ctx, role));
+    expect.require(std::filesystem::exists(modules / "ai" / "service" / "provider_dialect.cppm"),
+        "AI dialects belong in the AI service layer");
 
     // -------------------------------------------------------------------------
     // C++23 Module Import Dependency Graph Gate (real architectural invariants)
@@ -275,20 +330,51 @@ auto main() -> int
             const bool is_in_kernel_dir = rel.starts_with("backend/framework/");
             const bool is_framework = current_module.starts_with("cnetboot.framework.") ||
                 current_module.starts_with("cnetboot.security.");
-            const bool is_domain = !src_ctx.empty() && current_module.contains(".domain.");
-            const bool is_controller = !src_ctx.empty() && current_module.contains(".controller.");
+            std::smatch parts;
+            const bool business = std::regex_match(rel, parts, business_file);
+            if (business)
+            {
+                const auto prefix = std::format("cnetboot.{}.{}.", parts[1].str(), parts[2].str());
+                expect.require(current_module.starts_with(prefix) &&
+                        (ext == ".cpp" || current_module == prefix + parts[3].str()),
+                    std::format("{} declares a module outside its package: {}", rel, current_module));
+            }
+            const bool is_mapper = business && parts[2] == "mapper";
+            const bool is_domain = business && parts[2] == "domain";
+            const bool is_controller = business && parts[2] == "controller";
             const bool is_platform_kernel = current_module == "cnetboot.bootstrap.kernel";
 
             for (const auto& imp : imports)
             {
                 const auto dst_ctx = extract_bounded_context(imp);
+                if (!rel.starts_with("backend/bootstrap/"))
+                    expect.require(!imp.starts_with("cnetboot.bootstrap."),
+                        std::format("{} imports the composition root '{}'", rel, imp));
+                if (rel.starts_with("backend/platform/") || is_in_kernel_dir)
+                    expect.require(dst_ctx.empty(),
+                        std::format("infrastructure '{}' imports business module '{}' ({})",
+                            current_module, imp, rel));
+                if (business && parts[2] == "service")
+                    expect.require(!imp.contains(".mapper.") && !imp.ends_with(".mapper"),
+                        std::format("service '{}' must depend on a repository contract instead of '{}' ({})",
+                            current_module, imp, rel));
+                if (business && parts[1] == "chat" && parts[2] == "service")
+                    expect.require(imp != "cnetmod.application" && imp != "cnetmod.orm",
+                        std::format("{} must use the chat repository contract instead of '{}'", rel, imp));
+                if (business && !is_mapper)
+                    expect.require(imp != "cnetmod.protocol.redis" && !imp.starts_with("cnetmod.protocol.redis.") &&
+                            imp != "cnetmod.protocol.mysql" && !imp.starts_with("cnetmod.protocol.mysql."),
+                        std::format("{} imports driver '{}' outside the mapper layer", rel, imp));
+                if (!src_ctx.empty() && !dst_ctx.empty() && src_ctx != dst_ctx)
+                    expect.require(!imp.contains(".mapper.") && !imp.contains(".controller."),
+                        std::format("{} depends on another context's adapter '{}'", rel, imp));
                 if (is_in_kernel_dir)
                 {
                     expect.require(!platform_owned_modules.contains(imp),
                         std::format("technical kernel '{}' must not import SaaS platform module '{}' ({})",
                             current_module, imp, rel));
                 }
-                if (is_framework)
+                if (is_framework && !is_in_kernel_dir)
                 {
                     expect.require(dst_ctx.empty(),
                         std::format("framework module '{}' must not import business module '{}' ({})",
@@ -300,17 +386,34 @@ auto main() -> int
                         std::format("kernel platform_module must not import business module '{}' ({})",
                             imp, rel));
                 }
-                if (is_domain)
-                {
-                    expect.require(!imp.starts_with("cnetboot.framework.web.") &&
+                if (business && parts[2] == "service")
+                    expect.require(!imp.contains(".controller.") && !imp.ends_with(".controller") &&
+                            !imp.starts_with("cnetboot.framework.web.") &&
+                            !imp.starts_with("cnetmod.protocol.http"),
+                        std::format("service '{}' imports transport '{}' ({})", current_module, imp, rel));
+                if (business && parts[2] == "dto")
+                    expect.require(!imp.contains(".service.") && !imp.contains(".mapper.") &&
                             !imp.contains(".controller."),
-                        std::format("domain module '{}' must not import web/controller '{}' ({})",
+                        std::format("DTO '{}' imports implementation '{}' ({})", current_module, imp, rel));
+                if (is_mapper || is_domain)
+                {
+                    expect.require(!imp.contains(".service.") && !imp.ends_with(".service") &&
+                            !imp.contains(".controller.") && !imp.ends_with(".controller") &&
+                            !imp.starts_with("cnetboot.framework.web."),
+                        std::format("mapper/domain '{}' imports an upper layer '{}' ({})",
+                            current_module, imp, rel));
+                }
+                if (is_domain || is_controller)
+                {
+                    expect.require(!imp.contains(".mapper.") && !imp.ends_with(".mapper"),
+                        std::format("domain/controller '{}' imports mapper '{}' directly ({})",
                             current_module, imp, rel));
                 }
                 if (is_controller)
                 {
-                    expect.require(!imp.contains(".mapper."),
-                        std::format("controller module '{}' must not import mapper '{}' directly ({})",
+                    expect.require(!imp.starts_with("cnetboot.framework.storage.") &&
+                            imp != "cnetboot.framework.saas.tenant_lifecycle",
+                        std::format("controller '{}' imports infrastructure '{}' directly ({})",
                             current_module, imp, rel));
                 }
                 // Fully qualified module names and short context names form

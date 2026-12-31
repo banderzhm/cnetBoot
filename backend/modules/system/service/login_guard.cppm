@@ -1,4 +1,3 @@
-
 module;
 
 #include <cnetmod/json_codec.hpp>
@@ -8,11 +7,10 @@ export module cnetboot.system.service.login_guard;
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
-import cnetmod.protocol.redis;
+import cnetboot.system.domain.login_attempt_store;
 import cnetboot.framework.error;
 
 export namespace cnetboot::system {
-
 
 struct login_protection_options
 {
@@ -22,32 +20,28 @@ struct login_protection_options
     std::int64_t lock_seconds{900};
 };
 
-
 [[nodiscard]] auto validate_login_protection(const login_protection_options& options)
     -> std::expected<void, std::string>;
 
 class login_guard
 {
 public:
-    login_guard(std::shared_ptr<cnetmod::redis::redis_template> store,
+    login_guard(std::shared_ptr<login_attempt_store> store,
         login_protection_options options);
-
 
     [[nodiscard]] auto admit(std::string_view username, std::string_view client)
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
 
-
     [[nodiscard]] auto record_failure(std::string_view username, std::string_view client)
         -> cnetmod::task<void>;
-
 
     [[nodiscard]] auto record_success(std::string_view username) -> cnetmod::task<void>;
 
 private:
-    [[nodiscard]] auto count(std::string key, std::uint32_t limit, std::string lock)
+    [[nodiscard]] auto count(login_subject subject, std::string_view value, std::uint32_t limit)
         -> cnetmod::task<void>;
 
-    std::shared_ptr<cnetmod::redis::redis_template> store_;
+    std::shared_ptr<login_attempt_store> store_;
     login_protection_options options_;
 };
 

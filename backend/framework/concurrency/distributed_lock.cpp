@@ -8,18 +8,6 @@ import cnetmod.coro.task;
 import cnetmod.protocol.redis;
 
 namespace cnetboot::framework::concurrency {
-namespace {
-
-constexpr std::string_view acquire_lock_script =
-    "if redis.call('SET',KEYS[1],ARGV[1],'NX','PX',ARGV[2]) then return 1 else return 0 end";
-
-constexpr std::string_view release_lock_script =
-    "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) else return 0 end";
-
-constexpr std::string_view extend_lock_script =
-    "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('PEXPIRE',KEYS[1],ARGV[2]) else return 0 end";
-
-} // namespace
 
 auto in_memory_lock_store::try_acquire(
     std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
@@ -72,37 +60,26 @@ auto redis_lock_store::try_acquire(
     std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    const auto ttl_ms = std::to_string(std::max<std::int64_t>(1, ttl.count()));
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 2> args{std::string{token}, ttl_ms};
-    const auto res = co_await redis_->eval_integer(acquire_lock_script, keys, args);
-    if (!res)
-        co_return std::unexpected{res.error().message()};
-    co_return *res == 1;
+    const auto res = co_await redis_->acquire_lease(key, token, std::max(ttl, std::chrono::milliseconds{1}));
+    if (!res) co_return std::unexpected{res.error().message()};
+    co_return *res;
 }
 
 auto redis_lock_store::release(std::string_view key, std::string_view token)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 1> args{std::string{token}};
-    const auto res = co_await redis_->eval_integer(release_lock_script, keys, args);
-    if (!res)
-        co_return std::unexpected{res.error().message()};
-    co_return *res == 1;
+    const auto res = co_await redis_->release_lease(key, token);
+    if (!res) co_return std::unexpected{res.error().message()};
+    co_return *res;
 }
 
 auto redis_lock_store::extend(
     std::string_view key, std::string_view token, std::chrono::milliseconds ttl)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    const auto ttl_ms = std::to_string(std::max<std::int64_t>(1, ttl.count()));
-    const std::array<std::string, 1> keys{std::string{key}};
-    const std::array<std::string, 2> args{std::string{token}, ttl_ms};
-    const auto res = co_await redis_->eval_integer(extend_lock_script, keys, args);
-    if (!res)
-        co_return std::unexpected{res.error().message()};
-    co_return *res == 1;
+    const auto res = co_await redis_->renew_lease(key, token, std::max(ttl, std::chrono::milliseconds{1}));
+    if (!res) co_return std::unexpected{res.error().message()};
+    co_return *res;
 }
 
 lock_lease::lock_lease(lock_store& store, std::string key, std::string token) noexcept

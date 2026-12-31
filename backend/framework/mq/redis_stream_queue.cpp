@@ -30,15 +30,9 @@ auto redis_stream_message_queue::ensure_group(std::string_view stream)
             co_return {};
     }
 
-    auto pipe = redis_->pipeline();
-    const std::vector<std::string> cmd{
-        "XGROUP", "CREATE", std::string{stream}, options_.consumer_group, "0", "MKSTREAM",
-    };
-    pipe.raw_command(cmd);
-    const auto res = co_await redis_->execute(pipe);
-    if (!res)
-        co_return std::unexpected{res.error().message()};
-    // BUSYGROUP error means the consumer group already exists, which is healthy.
+    const auto created = co_await redis_->xgroup_create(stream, options_.consumer_group);
+    if (!created)
+        co_return std::unexpected{created.error().message()};
     {
         std::lock_guard lock{group_mutex_};
         ensured_streams_.insert(std::string{stream});
@@ -63,22 +57,11 @@ auto redis_stream_message_queue::publish(mq_message message)
         cnetmod::io_context::current(), 3, std::chrono::milliseconds{150},
         [&]() -> cnetmod::task<std::expected<std::string, std::string>>
         {
-            auto pipe = redis_->pipeline();
-            const std::vector<std::string> cmd{
-                "XADD", key, "MAXLEN", "~", std::to_string(options_.stream_maxlen),
-                "*", "envelope", envelope,
-            };
-            pipe.raw_command(cmd);
-            const auto res = co_await redis_->execute(pipe);
-            if (!res)
-                co_return std::unexpected{res.error().message()};
-            if (res->empty() || !(*res)[0])
-                co_return std::unexpected{"redis XADD returned empty or error reply"};
-
-            const auto& nodes = (*res)[0].value();
-            if (!nodes.empty() && !nodes[0].value.empty())
-                co_return nodes[0].value;
-            co_return std::format("{}-0", message.created_at_ms);
+            cnetmod::redis::stream_fields fields{{"envelope", envelope}};
+            const cnetmod::redis::xadd_options trim{.maxlen = static_cast<std::size_t>(options_.stream_maxlen)};
+            auto id = co_await redis_->xadd(key, std::move(fields), trim);
+            if (!id) co_return std::unexpected{id.error().message()};
+            co_return std::move(*id);
         },
         []() {});
 }
@@ -110,54 +93,36 @@ auto redis_stream_message_queue::consume_batch(std::string_view topic,
                     cursor = it->second;
             }
             std::vector<mq_message> batch;
-            const auto append_entries = [&](const auto& nodes)
+            const auto append_entries = [&](const std::vector<cnetmod::redis::stream_entry>& entries)
             {
-                // Both commands return [id, [field, value, ...]] entries. Do not
-                // mistake the claim cursor or deleted IDs for message IDs.
-                for (std::size_t i = 2; i + 1 < nodes.size(); ++i)
+                for (const auto& entry : entries)
                 {
-                    if (nodes[i].value == "envelope" && nodes[i - 1].is_aggregate() &&
-                        !nodes[i - 2].value.empty())
+                    for (const auto& [field, value] : entry.fields)
                     {
-                        batch.push_back(detail::decode_envelope(nodes[i - 2].value, topic, nodes[i + 1].value));
-                        ++i;
+                        if (field != "envelope") continue;
+                        batch.push_back(detail::decode_envelope(entry.id, topic, value));
+                        break;
                     }
                 }
             };
-            auto claim = redis_->pipeline();
-            const std::vector<std::string> pending{
-                "XAUTOCLAIM", key, options_.consumer_group, options_.consumer_name,
-                std::to_string(options_.claim_idle_ms), cursor, "COUNT", std::to_string(max_count),
-            };
-            claim.raw_command(pending);
-            const auto claimed = co_await redis_->execute(claim);
+            auto claimed = co_await redis_->xautoclaim(key, options_.consumer_group,
+                options_.consumer_name, std::chrono::milliseconds{options_.claim_idle_ms}, cursor, max_count);
             if (!claimed)
-                co_return std::unexpected{claimed.error().message()};
-            if (claimed->empty() || !claimed->front() || claimed->front()->size() < 3 ||
-                !claimed->front()->front().is_aggregate())
-                co_return std::unexpected{"Redis XAUTOCLAIM failed (requires Redis 6.2+)"};
-            const auto& reply = *claimed->front();
+                co_return std::unexpected{"Redis XAUTOCLAIM: " + claimed.error().message()};
             {
                 std::lock_guard lock{group_mutex_};
-                claim_cursors_[key] = reply[1].value;
+                claim_cursors_[key] = std::move(claimed->next);
             }
-            append_entries(reply);
-            if (batch.size() >= max_count)
-                co_return batch;
+            append_entries(claimed->entries);
+            if (batch.size() >= max_count) co_return batch;
 
-            auto pipe = redis_->pipeline();
-            const std::vector<std::string> cmd{
-                "XREADGROUP", "GROUP", options_.consumer_group, options_.consumer_name,
-                "COUNT", std::to_string(max_count - batch.size()), "STREAMS", key, ">",
-            };
-            pipe.raw_command(cmd);
-            const auto res = co_await redis_->execute(pipe);
-            if (!res)
-                co_return std::unexpected{res.error().message()};
-            if (res->empty() || !res->front() ||
-                (!res->front()->empty() && res->front()->front().is_error()))
-                co_return std::unexpected{"Redis XREADGROUP failed"};
-            append_entries(*res->front());
+            const cnetmod::redis::xreadgroup_options read{
+                .count = max_count - batch.size(),
+                .block = std::chrono::milliseconds{batch.empty() ? options_.stream_block_ms : 0}};
+            const auto fresh = co_await redis_->xreadgroup(key, options_.consumer_group,
+                options_.consumer_name, read);
+            if (!fresh) co_return std::unexpected{"Redis XREADGROUP: " + fresh.error().message()};
+            append_entries(*fresh);
             co_return batch;
         },
         [this, &key]() {
@@ -167,29 +132,20 @@ auto redis_stream_message_queue::consume_batch(std::string_view topic,
     if (!batch_res)
         co_return std::unexpected{batch_res.error()};
 
-    std::size_t acked = 0;
-    for (const auto& msg : *batch_res)
+    std::vector<std::string> ids;
+    ids.reserve(batch_res->size());
+    for (auto& msg : *batch_res)
     {
-        const auto handled = co_await detail::dispatch(handler, msg);
-        if (handled && !msg.id.empty())
-        {
-            auto ack_pipe = redis_->pipeline();
-            const std::vector<std::string> ack_cmd{
-                "XACK", key, options_.consumer_group, msg.id,
-            };
-            ack_pipe.raw_command(ack_cmd);
-            const auto ack = co_await redis_->execute(ack_pipe);
-            if (!ack)
-                co_return std::unexpected{ack.error().message()};
-            if (ack->empty() || !ack->front() || ack->front()->size() != 1 ||
-                ack->front()->front().data_type != cnetmod::redis::resp3_type::number ||
-                ack->front()->front().value != "1")
-                co_return std::unexpected{"Redis XACK did not confirm the pending entry"};
-            ++acked;
-        }
+        if (co_await detail::dispatch(handler, msg) && !msg.id.empty())
+            ids.push_back(std::move(msg.id));
     }
-    co_return acked;
+    if (ids.empty()) co_return std::size_t{0};
+    const auto handled = ids.size();
+    auto ack = co_await redis_->xack(key, options_.consumer_group, std::move(ids));
+    if (!ack) co_return std::unexpected{ack.error().message()};
+    if (*ack != handled)
+        co_return std::unexpected{std::format("Redis XACK confirmed {} of {} entries", *ack, handled)};
+    co_return *ack;
 }
-
 
 } // namespace cnetboot::framework::mq

@@ -8,6 +8,12 @@ export namespace cnetboot::framework::web {
 
 enum class route_mode { live, contract };
 
+template<class... Dependencies>
+bool route_enabled(route_mode mode, const Dependencies&... dependencies)
+{
+    return mode == route_mode::contract || (static_cast<bool>(dependencies) && ...);
+}
+
 struct openapi_info
 {
     std::string title{"cnetBoot SaaS API"};

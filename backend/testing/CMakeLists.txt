@@ -134,6 +134,7 @@ add_test(NAME cnetboot_module_services COMMAND cnetboot_module_services_test)
 
 add_executable(cnetboot_billing_mysql_tx_test billing_mysql_tx.cpp)
 target_link_libraries(cnetboot_billing_mysql_tx_test PRIVATE
+    cnetboot::security
     cnetmod::runtime cnetmod::application cnetmod::mysql cnetmod::orm
     cnetboot::framework_core cnetboot::framework_infra
     cnetboot::platform cnetboot::billing cnetboot::tenant)
@@ -163,10 +164,19 @@ if(TARGET cnetboot_server)
         endif()
         set(generator "${CMAKE_CURRENT_SOURCE_DIR}/../../script/new_module.py")
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${generator}")
-        execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${generator}" sample_extension
-            OUTPUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/sample_extension.cpp"
-            COMMAND_ERROR_IS_FATAL ANY)
-        add_executable(cnetboot_extension_test "${CMAKE_CURRENT_BINARY_DIR}/sample_extension.cpp")
+        file(SHA256 "${generator}" scaffold_hash)
+        string(SUBSTRING "${scaffold_hash}" 0 12 scaffold_id)
+        set(sample "${CMAKE_CURRENT_BINARY_DIR}/scaffold-${scaffold_id}")
+        if(NOT EXISTS "${sample}/CMakeLists.txt")
+            execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${generator}" sample_extension --out "${sample}"
+                COMMAND_ERROR_IS_FATAL ANY)
+        endif()
+        add_executable(cnetboot_extension_test "${sample}/main.cpp")
+        target_sources(cnetboot_extension_test PRIVATE FILE_SET CXX_MODULES
+            BASE_DIRS "${sample}" FILES
+            "${sample}/modules/sample_extension/dto/echo_dto.cppm"
+            "${sample}/modules/sample_extension/service/echo_service.cppm"
+            "${sample}/modules/sample_extension/controller/echo_controller.cppm")
         target_link_libraries(cnetboot_extension_test PRIVATE cnetmod::runtime cnetboot::bootstrap)
         cnetboot_configure_profile("${CMAKE_CURRENT_BINARY_DIR}/sample_extension" kernel)
         target_compile_definitions(cnetboot_extension_test PRIVATE CNETBOOT_MODULE_SELF_TEST)
@@ -174,6 +184,17 @@ if(TARGET cnetboot_server)
         add_test(NAME cnetboot_extension_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/extension_contract.py"
                 $<TARGET_FILE:cnetboot_extension_test> "${CMAKE_CURRENT_BINARY_DIR}/sample_extension")
+        if(CNETBOOT_SERVER_PROFILE MATCHES "^(saas|full)$")
+            set(crud "${CMAKE_CURRENT_BINARY_DIR}/crud-${scaffold_id}")
+            if(NOT EXISTS "${crud}/CMakeLists.txt")
+                execute_process(COMMAND "${Python3_EXECUTABLE}" -B "${generator}" sample_crud --crud --out "${crud}"
+                    COMMAND_ERROR_IS_FATAL ANY)
+            endif()
+            add_subdirectory("${crud}" "${CMAKE_CURRENT_BINARY_DIR}/crud-host")
+            add_test(NAME cnetboot_crud_contract
+                COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/crud_contract.py"
+                    $<TARGET_FILE:sample_crud_server>)
+        endif()
         add_test(NAME cnetboot_cli_contract
             COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/cli_contract.py"
                 $<TARGET_FILE:cnetboot_server> "${CMAKE_BINARY_DIR}/application.yaml" "${CNETBOOT_SERVER_PROFILE}")

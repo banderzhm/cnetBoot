@@ -20,6 +20,7 @@ struct test_response
     int status{};
     std::string body;
     cnetmod::http::header_map headers;
+    bool stream_cancelled{};
 
     [[nodiscard]] auto header(std::string_view name) const -> std::string_view
     {
@@ -71,7 +72,8 @@ public:
     [[nodiscard]] auto request(std::string_view method, std::string_view target,
         std::string body = {},
         cnetmod::http::header_map extra_headers = {},
-        bool http2 = false) const -> test_response
+        bool http2 = false,
+        std::shared_ptr<cnetmod::http::request_body_stream> stream = {}) const -> test_response
     {
         auto io = cnetmod::make_io_context();
         cnetmod::socket peer;
@@ -90,7 +92,7 @@ public:
         cnetmod::http::route_params params = matched ? matched->params : cnetmod::http::route_params{};
 
         cnetmod::http::request_context ctx{
-            *io, peer, method, target, headers, body, resp, std::move(params)};
+            *io, peer, method, target, headers, body, resp, std::move(params), std::move(stream)};
 
         auto terminal = [&matched, &ctx]() -> cnetmod::task<void>
         {
@@ -121,9 +123,10 @@ public:
         cnetmod::sync_wait(run_chain(run_chain, 0));
 
         std::string response_body{resp.body()};
+        bool stream_cancelled = false;
         if (auto source = resp.take_body_source())
         {
-            auto drain_stream = [&source, &response_body]() -> cnetmod::task<void>
+            auto drain_stream = [&source, &response_body, &stream_cancelled]() -> cnetmod::task<void>
             {
                 cnetmod::cancel_token token;
                 while (auto chunk = co_await source->next(token))
@@ -132,6 +135,7 @@ public:
                         response_body.append(
                             reinterpret_cast<const char*>(chunk->data()), chunk->size());
                 }
+                stream_cancelled = token.is_cancelled();
             };
             cnetmod::sync_wait(drain_stream());
         }
@@ -140,6 +144,7 @@ public:
             .status = resp.status_code(),
             .body = std::move(response_body),
             .headers = resp.headers(),
+            .stream_cancelled = stream_cancelled,
         };
     }
 

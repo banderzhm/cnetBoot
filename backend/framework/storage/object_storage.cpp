@@ -1,4 +1,3 @@
-
 module cnetboot.framework.storage.object_storage;
 
 import std;
@@ -91,6 +90,24 @@ auto object_storage::get_range(const cnetboot::framework::saas::tenant_scope& sc
     };
 }
 
+auto object_storage::put_stream(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key, upload_source next, std::size_t limit, std::string content_type)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    // Backends requiring a complete payload (e.g. signed PUT) buffer at most limit bytes.
+    std::vector<std::byte> payload;
+    for (;;)
+    {
+        auto chunk = co_await next();
+        if (!chunk) co_return std::unexpected{chunk.error()};
+        if (chunk->empty()) break;
+        if (chunk->size() > limit - payload.size())
+            co_return std::unexpected{error_code::request_invalid_argument};
+        payload.insert(payload.end(), chunk->begin(), chunk->end());
+    }
+    co_return co_await put(scope, key, payload, std::move(content_type));
+}
+
 auto object_storage::init_multipart(
     const cnetboot::framework::saas::tenant_scope&,
     std::string_view, std::string)
@@ -143,40 +160,55 @@ auto local_object_storage::put(const cnetboot::framework::saas::tenant_scope& sc
     std::string_view key, std::span<const std::byte> data, std::string content_type)
     -> cnetmod::task<std::expected<stored_object, error_code>>
 {
-    const auto path = resolve_path(scope, key);
-    if (!path)
-        co_return std::unexpected{path.error()};
+    auto once = [data]() mutable -> cnetmod::task<std::expected<std::span<const std::byte>, error_code>> {
+        co_return std::exchange(data, std::span<const std::byte>{});
+    };
+    co_return co_await put_stream(scope, key, std::move(once), data.size(), std::move(content_type));
+}
 
+auto local_object_storage::put_stream(const cnetboot::framework::saas::tenant_scope& scope,
+    std::string_view key, upload_source next, std::size_t limit, std::string content_type)
+    -> cnetmod::task<std::expected<stored_object, error_code>>
+{
+    const auto path = resolve_path(scope, key);
+    if (!path) co_return std::unexpected{path.error()};
     std::error_code ec;
     std::filesystem::create_directories(path->parent_path(), ec);
-    if (ec)
-        co_return std::unexpected{error_code::system_internal_error};
+    if (ec) co_return std::unexpected{error_code::system_internal_error};
 
-    auto temp = *path;
-    temp += ".tmp";
+    struct staging_file
     {
-        std::ofstream out{temp, std::ios::binary | std::ios::trunc};
-        if (!out)
-            co_return std::unexpected{error_code::system_internal_error};
-        if (!data.empty())
-            out.write(reinterpret_cast<const char*>(data.data()),
-                static_cast<std::streamsize>(data.size()));
-        if (!out)
-            co_return std::unexpected{error_code::system_internal_error};
-    }
-
-    std::filesystem::rename(temp, *path, ec);
-    if (ec)
+        std::filesystem::path path;
+        ~staging_file()
+        {
+            std::error_code ignored;
+            if (!path.empty()) std::filesystem::remove(path, ignored);
+        }
+    };
+    staging_file temp{*path};
+    temp.path += "." + generate_upload_id() + ".tmp";
+    std::ofstream out{temp.path, std::ios::binary | std::ios::trunc};
+    if (!out) co_return std::unexpected{error_code::system_internal_error};
+    std::size_t size = 0;
+    for (;;)
     {
-        std::filesystem::remove(temp, ec);
-        co_return std::unexpected{error_code::system_internal_error};
+        auto chunk = co_await next();
+        if (!chunk) co_return std::unexpected{chunk.error()};
+        if (chunk->empty()) break;
+        if (chunk->size() > limit - size)
+            co_return std::unexpected{error_code::request_invalid_argument};
+        out.write(reinterpret_cast<const char*>(chunk->data()), static_cast<std::streamsize>(chunk->size()));
+        if (!out) co_return std::unexpected{error_code::system_internal_error};
+        size += chunk->size();
     }
-
+    out.close();
+    if (!out) co_return std::unexpected{error_code::system_internal_error};
+    std::filesystem::rename(temp.path, *path, ec);
+    if (ec) co_return std::unexpected{error_code::system_internal_error};
+    temp.path.clear();
     co_return stored_object{
-        .tenant_id = std::string{scope.tenant_id()},
-        .key = std::string{key},
-        .content_type = std::move(content_type),
-        .size_bytes = data.size(),
+        .tenant_id = std::string{scope.tenant_id()}, .key = std::string{key},
+        .content_type = std::move(content_type), .size_bytes = size,
     };
 }
 

@@ -1,4 +1,3 @@
-
 export module cnetboot.chat.domain.chat_domain;
 
 import std;
@@ -75,6 +74,38 @@ struct chat_message
     std::int64_t created_at{};
 };
 
+
+struct chat_message_request
+{
+    std::string content;
+    std::string reference_context;
+    std::string provider;
+    std::string model;
+    std::string reasoning_effort;
+    std::optional<bool> thinking_enabled;
+    std::optional<int> thinking_budget;
+    std::string service_tier;
+};
+
+
+struct chat_turn
+{
+    cnetboot::chat::chat_message user_message;
+    cnetboot::chat::chat_message assistant_message;
+    std::string reasoning_content;
+};
+
+
+class validated_message
+{
+    chat_message_request value_;
+    explicit validated_message(chat_message_request value) : value_{std::move(value)} {}
+
+public:
+    [[nodiscard]] static auto make(chat_message_request request)
+        -> std::expected<validated_message, std::string>;
+    [[nodiscard]] auto value() const noexcept -> const chat_message_request& { return value_; }
+};
 
 struct chat_session_query
 {

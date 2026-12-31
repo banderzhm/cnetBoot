@@ -71,6 +71,9 @@ with tempfile.TemporaryDirectory() as temp:
     paths = json.loads((root / "openapi.json").read_text(encoding="utf8"))["paths"]
     for path, methods in paths.items():
         for operation in methods.values():
+            assert operation.get("summary", "").strip(), path
+            assert operation.get("operationId", "").strip(), path
+            assert operation.get("tags"), path
             params = operation.get("parameters", [])
             for key in re.findall(r"\{([^}]+)\}", path):
                 assert sum(p["in"] == "path" and p["name"] == key and p["required"]
