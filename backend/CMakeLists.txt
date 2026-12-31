@@ -55,6 +55,13 @@ target_link_libraries(cnetboot_http_kernel PUBLIC
     cnetboot::framework_web)
 
 add_library(cnetboot_kernel_bootstrap STATIC
+    bootstrap/platform_components.cpp
+    bootstrap/platform_startup.cpp
+    bootstrap/application_host.cpp
+    bootstrap/configuration_reload.cpp
+    bootstrap/platform_health.cpp
+    bootstrap/platform_metrics.cpp
+    bootstrap/platform_middleware.cpp
     bootstrap/platform_module.cpp)
 add_library(cnetboot::kernel_bootstrap ALIAS cnetboot_kernel_bootstrap)
 target_sources(cnetboot_kernel_bootstrap PUBLIC

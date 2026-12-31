@@ -168,6 +168,35 @@ struct billing_snapshot
     std::vector<std::pair<std::string, std::string>> processed_facts;
 };
 
+/// Borrowed immutable input, valid for the synchronous planning call.
+struct settlement_view
+{
+    const invoice_record* invoice{};
+    const subscription_record* subscription{};
+    const refund_record* refund{};
+    const plan_definition* product{};
+    bool manage_capsule{};
+    std::optional<std::uint64_t> capsule_version;
+};
+
+struct planned_transition
+{
+    bool skip{};
+    bool applied{false};
+    std::optional<invoice_record> invoice;
+    std::optional<subscription_record> subscription;
+    std::optional<refund_record> refund;
+    std::optional<journal_entry> journal;
+    std::optional<cnetboot::framework::saas::tenant_capsule> capsule;
+    std::optional<cnetboot::framework::saas::tenant_event> event;
+    std::string tenant_id;
+    std::int64_t gas_credit{0};
+    std::int64_t gas_clawback{0};
+};
+
+[[nodiscard]] auto plan_settlement(const payment_fact&, settlement_view, std::int64_t now)
+    -> std::expected<planned_transition, cnetboot::framework::error::error_code>;
+
 /**
  * @brief Atomic settlement write bundle committed inside a single database
  *        transaction (payment fact dedup + invoice/subscription/refund/journal
@@ -332,7 +361,8 @@ private:
         invoice_pin(const invoice_pin&) = delete;
     };
     std::uint64_t evictions_{};
-    std::atomic<std::uint64_t> sequence_{0};
+    auto commit_transition(const payment_fact&, planned_transition&)
+        -> cnetmod::task<std::expected<settlement_outcome, cnetboot::framework::error::error_code>>;
 };
 
 } // namespace cnetboot::billing

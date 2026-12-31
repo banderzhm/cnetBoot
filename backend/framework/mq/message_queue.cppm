@@ -2,6 +2,7 @@ export module cnetboot.framework.mq.message_queue;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.coro.timer;
 import cnetmod.io.io_context;
 import cnetmod.protocol.redis;
 import cnetboot.framework.config.saas_settings;
@@ -105,3 +106,57 @@ private:
     -> std::expected<std::shared_ptr<message_queue>, std::string>;
 
 } // namespace cnetboot::framework::mq
+
+namespace cnetboot::framework::mq::detail {
+
+struct parsed_broker
+{
+    std::string host{"127.0.0.1"};
+    std::uint16_t port{0};
+    bool tls{false};
+};
+auto parse_broker_url(std::string_view, std::uint16_t) -> parsed_broker;
+auto encode_envelope(const mq_message&) -> std::string;
+auto decode_envelope(std::string_view, std::string_view, std::string_view) -> mq_message;
+auto dispatch(const mq_consumer_handler&, const mq_message&)
+    -> cnetmod::task<std::expected<void, std::string>>;
+auto consume_buffer(std::deque<mq_message>&, std::mutex&, std::size_t, mq_consumer_handler)
+    -> cnetmod::task<std::expected<std::size_t, std::string>>;
+
+/// Exponential-backoff retry wrapper for transient MQ network jitter.
+/// Resets stale transport/channel state between attempts via on_reset().
+template <typename T, typename OpFn, typename ResetFn>
+[[nodiscard]] auto retry_on_jitter(cnetmod::io_context* io, int max_attempts,
+    std::chrono::milliseconds base_delay, OpFn&& op, ResetFn&& on_reset)
+    -> cnetmod::task<std::expected<T, std::string>>
+{
+    std::string last_error;
+    for (int attempt = 0; attempt < max_attempts; ++attempt)
+    {
+        auto res = co_await op();
+        if (res)
+            co_return res;
+        last_error = std::move(res.error());
+        on_reset();
+        if (attempt + 1 < max_attempts && io != nullptr)
+        {
+            const auto delay = base_delay * (1 << std::min(attempt, 4));
+            co_await cnetmod::async_sleep(*io, delay);
+        }
+    }
+    co_return std::unexpected{std::move(last_error)};
+}
+
+auto make_amqp091(cnetmod::io_context& io, const cnetboot::framework::config::mq_options& options)
+    -> std::shared_ptr<message_queue>;
+
+auto make_amqp10(cnetmod::io_context& io, const cnetboot::framework::config::mq_options& options)
+    -> std::shared_ptr<message_queue>;
+
+auto make_kafka(cnetmod::io_context& io, const cnetboot::framework::config::mq_options& options)
+    -> std::shared_ptr<message_queue>;
+
+auto make_mqtt(cnetmod::io_context& io, const cnetboot::framework::config::mq_options& options)
+    -> std::shared_ptr<message_queue>;
+
+} // namespace cnetboot::framework::mq::detail

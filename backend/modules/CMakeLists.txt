@@ -152,6 +152,12 @@ cnetboot_module(billing
         billing/service/payment_rail.cpp
         billing/service/payment_rails.cpp
         billing/service/settlement_engine.cpp
+        billing/service/settlement_planner.cpp
+        billing/service/settlement_commit.cpp
+        billing/service/settlement_cache.cpp
+        billing/service/reconciliation_service.cpp
+        billing/service/checkout_service.cpp
+        billing/service/refund_service.cpp
     MODULES
         billing/domain/money_ledger.cppm
         billing/domain/billing_records.cppm

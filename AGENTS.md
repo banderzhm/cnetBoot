@@ -81,7 +81,7 @@ Every new business module MUST be designed for multi-tenant B2B SaaS with hierar
 
 ## Middleware Onion Order (Do Not Reorder)
 
-The HTTP middleware chain in `bootstrap/platform_module.cpp` and `bootstrap/identity_module.cpp` relies on a strict outer-to-inner order:
+The HTTP middleware chain in `bootstrap/platform_middleware.cpp` and `bootstrap/identity_module.cpp` relies on a strict outer-to-inner order:
 
 ```text
 recover -> request_id -> tracing -> metrics -> access_log -> cors

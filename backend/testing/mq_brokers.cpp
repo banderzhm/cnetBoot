@@ -43,9 +43,12 @@ auto run_broker_roundtrip(cnetmod::io_context& io, const std::string& backend,
         co_return std::unexpected{queue.error()};
 
     std::vector<mq::mq_message> received;
-    auto handler = [&received](const mq::mq_message& m)
+    bool retry = backend == "mqtt" || backend == "kafka";
+    auto handler = [&received, &retry](const mq::mq_message& m)
         -> cnetmod::task<std::expected<void, std::string>>
     {
+        if (std::exchange(retry, false))
+            co_return std::unexpected{"retry first delivery"};
         received.push_back(m);
         co_return {};
     };
@@ -67,12 +70,27 @@ auto run_broker_roundtrip(cnetmod::io_context& io, const std::string& backend,
     if (!pub)
         co_return std::unexpected{std::format("publish failed: {}", pub.error())};
 
+    const bool ordered = backend == "kafka" && !env_or("CNETBOOT_TEST_KAFKA_SECOND_TOPIC", "").empty();
+    if (ordered)
+    {
+        auto second = co_await (*queue)->publish({
+            .topic = topic_name, .tenant_id = "acme", .event_type = "second", .payload_json = "{}"});
+        if (!second) co_return std::unexpected{second.error()};
+    }
+    const bool fail_commit = backend == "kafka" && env_or("CNETBOOT_TEST_KAFKA_FAIL_COMMIT", "") == "1";
+
     // Poll briefly until the broker delivers the message (up to 5s).
     for (int i = 0; i < 50 && received.empty(); ++i)
     {
         const auto got = co_await (*queue)->consume_batch(topic_name, 10, handler);
         if (!got)
+        {
+            if (fail_commit && received.size() == 1 && got.error().starts_with("Kafka commit failed"))
+                co_return {};
             co_return std::unexpected{std::format("consume failed: {}", got.error())};
+        }
+        if (fail_commit && !received.empty())
+            co_return std::unexpected{"injected Kafka commit failure was counted as success"};
         if (!received.empty())
             break;
         co_await cnetmod::async_sleep(io, std::chrono::milliseconds{100});
@@ -87,6 +105,30 @@ auto run_broker_roundtrip(cnetmod::io_context& io, const std::string& backend,
         co_return std::unexpected{std::format(
             "unexpected payload: tenant={} event={} payload={}",
             received[0].tenant_id, received[0].event_type, received[0].payload_json)};
+    }
+
+    if (ordered)
+    {
+        if (received.size() == 1)
+        {
+            auto next = co_await (*queue)->consume_batch(topic_name, 1, handler);
+            if (!next) co_return std::unexpected{next.error()};
+        }
+        if (received.size() != 2 || received.back().event_type != "second")
+            co_return std::unexpected{"failed Kafka delivery did not preserve order"};
+        auto other = env_or("CNETBOOT_TEST_KAFKA_SECOND_TOPIC", "");
+        auto published = co_await (*queue)->publish({
+            .topic = other, .tenant_id = "acme", .event_type = "switched", .payload_json = "{}"});
+        if (!published) co_return std::unexpected{published.error()};
+        for (int i = 0; i < 20 && received.size() == 2; ++i)
+        {
+            auto switched = co_await (*queue)->consume_batch(other, 1, handler);
+            if (!switched) co_return std::unexpected{"Kafka switch: " + switched.error()};
+            if (*switched == 0) co_await cnetmod::async_sleep(io, std::chrono::milliseconds{100});
+        }
+        if (received.size() != 3 || received.back().event_type != "switched" || received.back().topic != other)
+            co_return std::unexpected{std::format("Kafka switch: {} messages, last event {} on {}",
+                received.size(), received.back().event_type, received.back().topic)};
     }
 
     // Optional live network-jitter / broker-restart chaos test:
@@ -181,7 +223,7 @@ auto main() -> int
         });
         if (result)
         {
-            std::println("PASS [{}]: live publish -> consume -> ack verified ({})", name, url);
+            std::println("PASS [{}]: delivery and confirmation checks", name);
         }
         else
         {

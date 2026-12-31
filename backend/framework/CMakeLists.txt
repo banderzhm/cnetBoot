@@ -40,7 +40,14 @@ cnetboot_module(framework_infra
         feature_flags/mysql_feature_flag_loader.cpp
         integration/ip_geolocation.cpp
         migration/mysql_migration_executor.cpp
-        mq/message_queue.cpp
+        mq/message_queue_factory.cpp
+        mq/message_envelope.cpp
+        mq/in_memory_queue.cpp
+        mq/redis_stream_queue.cpp
+        mq/amqp091_queue.cpp
+        mq/amqp10_queue.cpp
+        mq/kafka_queue.cpp
+        mq/mqtt_queue.cpp
         outbox/mysql_outbox_store.cpp
         scheduler/job_scheduler.cpp
         storage/s3_object_storage.cpp

@@ -163,10 +163,13 @@ void check_all_three_rails_and_settlement(checklist& expect)
         },
     });
 
-    auto engine = std::make_shared<billing::billing_engine>(
+    bool callback_read_cache = false;
+    std::shared_ptr<billing::billing_engine> engine;
+    engine = std::make_shared<billing::billing_engine>(
         *rails, capsules.get(),
-        [&gas_bank](std::string_view tenant, std::int64_t amount)
+        [&gas_bank, &engine, &callback_read_cache](std::string_view tenant, std::int64_t amount)
         {
+            callback_read_cache = !engine->cache_metrics().empty();
             gas_bank.credit(tenant, amount);
         },
         &spine);
@@ -221,6 +224,11 @@ void check_all_three_rails_and_settlement(checklist& expect)
             {{"X-Alipay-Signature", "invalid_base64=="}}, ali_body, 1'700'000'000).has_value(),
         "Alipay rejects tampered RSA2 signature");
 
+    const auto forecast = billing::plan_settlement(*ali_fact, {.invoice = &ali_co->invoice}, 123);
+    expect.check(forecast && forecast->applied && forecast->invoice && forecast->journal &&
+        forecast->invoice->status == billing::invoice_status::paid &&
+        forecast->journal->created_at_ms == 123 && ali_co->invoice.status == billing::invoice_status::open,
+        "settlement planning is deterministic and leaves the input invoice unchanged");
     const auto settled1 = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
     const auto settled_dup = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
     expect.check(settled1.has_value() && settled1->applied &&
@@ -228,7 +236,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         "settlement engine applies once and deduplicates replayed Alipay webhook");
     expect.check(capsules->find("acme")->plan == "pro_cny" &&
             capsules->find("acme")->allow_fast_mode &&
-            gas_bank.balance("acme") == 10'000,
+            callback_read_cache && gas_bank.balance("acme") == 10'000,
         "paid invoice upgrades tenant_capsule and credits gas_bank");
 
     // Partial refund 6000 fen + attempted concurrent 5000 fen (must be rejected: 6000+5000 > 9900!).

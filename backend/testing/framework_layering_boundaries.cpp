@@ -277,7 +277,7 @@ auto main() -> int
                 current_module.starts_with("cnetboot.security.");
             const bool is_domain = !src_ctx.empty() && current_module.contains(".domain.");
             const bool is_controller = !src_ctx.empty() && current_module.contains(".controller.");
-            const bool is_platform_kernel = rel.ends_with("bootstrap/platform_module.cpp");
+            const bool is_platform_kernel = current_module == "cnetboot.bootstrap.kernel";
 
             for (const auto& imp : imports)
             {

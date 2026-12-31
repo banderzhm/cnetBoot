@@ -184,8 +184,9 @@ private:
     std::shared_ptr<startup_migration_state> migration_state_;
     std::shared_ptr<durable_wiring_state> wiring_state_;
     std::shared_ptr<cnetboot::framework::feature_flags::mysql_feature_flag_loader> flag_loader_;
-    std::shared_ptr<cnetboot::framework::mq::message_queue> mq_;
-    cnetboot::framework::config::mq_options mq_options_;
+    void register_health(cnetmod::application::composition_context&);
+    void register_metrics(cnetmod::application::composition_context&);
+    void register_middleware(cnetmod::application::composition_context&);
     std::shared_ptr<cnetmod::application::mysql_service> mysql_;
     const cnetmod::http::router* routes_{nullptr};
     cnetboot::framework::health::runtime_profile profile_{
@@ -285,6 +286,10 @@ auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cne
     const bootstrap_options& options) -> int;
 
 } // namespace cnetboot::bootstrap
+
+namespace cnetboot::bootstrap {
+auto watch_configuration(cnetmod::application::application_host&, const std::string&) -> std::jthread;
+}
 
 CNETMOD_JSON(cnetboot::bootstrap::diagnostics_options,
     CNETMOD_JSON_FIELD(slow_job_ms),

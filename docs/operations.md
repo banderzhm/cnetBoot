@@ -120,6 +120,16 @@ a typed create route alongside generated list, read, update and delete routes.
 * Configure settlement persistence in one call. For row-based writers, supply the transaction backend through settlement_persistence_sink.transaction and keep it alive for the engine lifetime. For atomic settlement, use commit_atomic without row writers or an outer transaction.
 * Refresh the checked-in Protobuf baseline only from a full build with gRPC enabled. Other profiles can export their contracts to a separate directory.
 
+## Queue delivery and settlement
+
+The platform resolves the configured queue at startup. The container owns it, and the tenant consumer requests batches from it. A handler returning an error or throwing does not count as an acknowledged message. In-memory and MQTT consumers restore failed deliveries to the front of their local inbox. The MQTT retry buffer does not survive a process restart. Redis Streams leaves failures pending for reclamation. AMQP consumers require broker confirmation of the local settlement operation.
+
+Kafka retains a polled batch and stops at the first handler failure. This can delay other partitions in that batch. Successful commits remove the confirmed prefix. A topic change closes the existing consumer before joining the new subscription. An interrupted session resumes from broker offsets. Handlers should use outbox_id for idempotency because delivery may repeat after an uncertain commit.
+
+For the broker integration test, set CNETBOOT_TEST_KAFKA_URL and optionally CNETBOOT_TEST_KAFKA_SECOND_TOPIC to exercise two ordered records and a subscription change. Use a separate run with CNETBOOT_TEST_KAFKA_FAIL_COMMIT=1 only with a fixture that rejects the first OffsetCommit. For AMQP 1.0 provision the queue named by the configured prefix and topic before starting the test.
+
+Billing IDs are opaque. New invoices, subscriptions and refunds use the existing inv-, sub- and ref- prefixes with random suffixes. Existing stored IDs continue to be read unchanged. The planner computes candidate changes synchronously from a borrowed view. Only a confirmed, nonduplicate commit updates the local cache and triggers quota callbacks. Callbacks run outside the cache lock.
+
 ## Job ownership
 
 Register jobs during composition. The final host module starts the driver after all startup hooks succeed. Use local_only for maintenance of process-local state. Distributed jobs should use guarded_handler and check job_context.cancelled() after each asynchronous call and before committing changes. The owner string is a lease identity valid during the callback. It is not a monotonically increasing database version. Use transactional version checks or idempotency keys for irreversible work. Cancellation cannot undo an external request already accepted by a remote system.
