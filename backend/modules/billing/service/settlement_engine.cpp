@@ -106,14 +106,13 @@ auto billing_engine::cache_metrics() const -> std::string
         unresolved_.size(), evictions_);
 }
 
-void billing_engine::set_persistence_sink(settlement_persistence_sink sink) noexcept
+void billing_engine::set_persistence_sink(settlement_persistence_sink sink)
 {
+    if (sink.commit_atomic && (sink.transaction || sink.save_invoice || sink.save_subscription ||
+        sink.save_refund || sink.append_journal || sink.save_capsule || sink.record_payment_fact ||
+        sink.append_outbox))
+        throw std::invalid_argument{"atomic settlement cannot be combined with row writers or an outer transaction"};
     sink_ = std::move(sink);
-}
-
-void billing_engine::set_transaction_backend(tx::transaction_backend* backend) noexcept
-{
-    tx_backend_ = backend;
 }
 
 void billing_engine::set_gas_clawback(gas_credit_fn clawback) noexcept
@@ -288,7 +287,7 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
 
     // Never start a provider checkout with a partially configured split writer.
     if (!already_created && !sink_.commit_checkout && (sink_.save_invoice || sink_.save_subscription) &&
-        (!tx_backend_ || !sink_.save_invoice || !sink_.save_subscription))
+        (!sink_.transaction || !sink_.save_invoice || !sink_.save_subscription))
         co_return std::unexpected{error_code::upstream_unavailable};
 
     if (already_created && invoice.status != invoice_status::open)
@@ -354,9 +353,9 @@ auto billing_engine::create_subscription_checkout(const saas::tenant_scope& scop
                 co_return std::unexpected{pending.uncertain ? error_code::system_commit_unknown : result.error()};
             }
         }
-        else if (tx_backend_ != nullptr)
+        else if (sink_.transaction != nullptr)
         {
-            tx::unit_of_work uow{*tx_backend_};
+            tx::unit_of_work uow{*sink_.transaction};
             persisted = co_await uow.execute<void>(
                 [&](tx::transaction_scope&) -> cnetmod::task<std::expected<void, std::string>>
                 {
@@ -1025,9 +1024,9 @@ auto billing_engine::ingest_fact(const payment_fact& fact)
         }
     };
 
-    if (tx_backend_ != nullptr)
+    if (sink_.transaction != nullptr)
     {
-        tx::unit_of_work uow{*tx_backend_};
+        tx::unit_of_work uow{*sink_.transaction};
         tx::transaction_report outer;
         const auto tx_res = co_await uow.execute<void>(
             [&](tx::transaction_scope& scope) -> cnetmod::task<std::expected<void, std::string>>

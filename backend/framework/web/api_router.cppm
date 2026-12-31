@@ -33,30 +33,8 @@ using typed_api_result = std::expected<T, cnetboot::framework::error::error_code
 
 using api_result = typed_api_result<cnetmod::json::document>;
 
-// The original HTTP URL always wins on HTTP endpoints.
-inline auto route_parameter(const cnetmod::http::request_context& req, std::string_view key)
-    -> std::string_view
-{
-    const auto* ep = req.endpoint();
-    const auto* binding = ep ? ep->metadata.find<wire::contract>() : nullptr;
-    if (!binding || req.path() != binding->rpc_path) return req.param(key);
-    if (const auto* args = req.scope().find<wire::arguments>())
-        if (auto it = args->path.find(key); it != args->path.end()) return it->second;
-    std::string name{key};
-    for (auto& ch : name)
-        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-    return req.get_header("x-cnetboot-path-" + name);
-}
-
-inline auto route_query(const cnetmod::http::request_context& req) -> std::string_view
-{
-    const auto* ep = req.endpoint();
-    const auto* binding = ep ? ep->metadata.find<wire::contract>() : nullptr;
-    if (const auto* args = req.scope().find<wire::arguments>(); args && !args->query.empty())
-        return args->query;
-    return binding && req.path() == binding->rpc_path
-        ? req.get_header("x-cnetboot-query") : req.query_string();
-}
+using wire::route_parameter;
+using wire::route_query;
 
 namespace detail {
 
@@ -106,6 +84,7 @@ struct api_route_spec
     std::optional<cnetmod::json::document> request_schema{};
     std::optional<cnetmod::json::document> response_schema{};
     std::string rpc_operation{};
+    bool external_callback{};
 };
 
 class api_router
@@ -145,33 +124,9 @@ public:
     {
     }
 
-    [[nodiscard]] auto raw_router() noexcept -> cnetmod::http::router& { return *routes_; }
     [[nodiscard]] auto openapi() const noexcept -> const std::shared_ptr<openapi_builder>& { return openapi_; }
     [[nodiscard]] auto capsules() const noexcept
         -> const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& { return capsules_; }
-
-    /// Extracts a verified tenant_scope from the current request using the configured store.
-    [[nodiscard]] static auto resolve_tenant_scope(
-        const cnetmod::http::request_context& req,
-        const cnetboot::framework::saas::tenant_capsule_store* capsules)
-        -> std::expected<cnetboot::framework::saas::tenant_scope,
-            cnetboot::framework::error::error_code>
-    {
-        return extract_scope(req, capsules);
-    }
-
-    /// Converts Express-style ":id" paths to OpenAPI "{id}" paths.
-    [[nodiscard]] static auto format_openapi_path(std::string_view path) -> std::string
-    {
-        return to_openapi_path(path);
-    }
-
-    /// Builds endpoint_metadata from an api_route_spec.
-    [[nodiscard]] static auto make_metadata(const api_route_spec& spec)
-        -> cnetmod::http::endpoint_metadata
-    {
-        return build_metadata(spec);
-    }
 
     /// Writes an RFC 9457 Problem Details JSON response for validation failures.
     static void respond_validation_problem(cnetmod::http::request_context& req,
@@ -254,18 +209,6 @@ public:
             else
                 respond_serialization_failure(req, encoded.error().message());
         }
-    }
-
-    /// Adapts a coroutine returning task<expected<T, error_code>> into a standard HTTP handler.
-    template <typename Handler>
-    [[nodiscard]] static auto adapt_json(Handler&& handler,
-        int status = cnetmod::http::status::ok)
-    {
-        return [fn = std::forward<Handler>(handler), status](
-                   cnetmod::http::request_context& req) -> cnetmod::task<void>
-        {
-            respond_expected(req, co_await fn(req), status);
-        };
     }
 
     template<typename BodyDto, typename Handler>
@@ -604,19 +547,19 @@ public:
     }
 
     /// Escape hatch for raw POST handlers (e.g. signed payment webhooks or SSE streams).
-    template <typename BodyDto = void, typename Handler>
+    template <typename BodyDto = void, typename Reply = void, typename Handler>
     auto raw_post(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<BodyDto, void>("POST", spec);
+        record_openapi<BodyDto, Reply>("POST", spec);
         routes_->post(spec.path, std::forward<Handler>(handler), build_metadata(spec));
         return *this;
     }
 
     /// Escape hatch for raw PUT handlers (e.g. binary file uploads).
-    template <typename Handler>
+    template <typename Reply = void, typename Handler>
     auto raw_put(api_route_spec spec, Handler&& handler) -> api_router&
     {
-        record_openapi<void, void>("PUT", spec);
+        record_openapi<void, Reply>("PUT", spec);
         routes_->put(spec.path, std::forward<Handler>(handler), build_metadata(spec));
         return *this;
     }
@@ -705,6 +648,7 @@ private:
             .optional_body = spec.optional_body_schema.has_value(),
         };
         op.rpc_path = rpc_path;
+        op.external_callback = spec.external_callback;
         if (!spec.tag.empty())
             op.tags.push_back(spec.tag);
         if constexpr (!std::same_as<ReqDto, void> && !std::same_as<ReqDto, cnetmod::json::document>)

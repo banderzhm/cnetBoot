@@ -17,6 +17,7 @@ struct file_routes_context
     std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store> capsules;
     std::shared_ptr<cnetboot::framework::storage::object_storage> storage;
     std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi;
+    cnetboot::framework::web::route_mode mode{cnetboot::framework::web::route_mode::live};
 };
 
 void declare_file_routes(cnetmod::http::router& routes, file_routes_context context);

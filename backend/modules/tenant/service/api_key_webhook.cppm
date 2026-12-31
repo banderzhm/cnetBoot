@@ -13,7 +13,6 @@ using cnetboot::framework::saas::tenant_scope;
 using cnetboot::framework::saas::tenant_capsule_store;
 using cnetboot::framework::saas::event_reactor;
 
-
 struct api_key_record
 {
     std::string key_id;
@@ -29,17 +28,18 @@ struct api_key_record
     [[nodiscard]] auto has_scope(std::string_view scope) const noexcept -> bool;
 };
 
-
 struct issued_api_key
 {
     api_key_record record;
     std::string plaintext; ///< Returned once on creation; never stored.
 };
 
-
 class api_key_store
 {
 public:
+    [[nodiscard]] static auto prepare_issue(const tenant_scope& scope, std::string name,
+        std::vector<std::string> scopes, std::int64_t ttl_ms = 0) -> issued_api_key;
+
     [[nodiscard]] auto issue(const tenant_scope& scope, std::string name,
         std::vector<std::string> scopes, std::int64_t ttl_ms = 0) -> issued_api_key;
 
@@ -58,9 +58,7 @@ private:
     mutable std::shared_mutex mutex_;
     std::map<std::string, api_key_record, std::less<>> by_id_;
     std::map<std::string, std::string, std::less<>> hash_to_id_;
-    std::atomic<std::uint64_t> sequence_{0};
 };
-
 
 struct webhook_subscription
 {
@@ -71,7 +69,6 @@ struct webhook_subscription
     std::set<std::string, std::less<>> events;
     bool enabled{true};
 };
-
 
 struct webhook_delivery
 {
@@ -85,18 +82,14 @@ struct webhook_delivery
     std::string signature; ///< "v1=<hex-hmac-sha256>"
 };
 
-
 using webhook_transport = std::function<cnetmod::task<bool>(const webhook_delivery&)>;
-
 
 [[nodiscard]] auto sign_webhook_payload(std::string_view secret,
     std::int64_t timestamp_sec, std::string_view payload) -> std::string;
 
-
 [[nodiscard]] auto verify_webhook_signature(std::string_view secret,
     std::int64_t timestamp_sec, std::string_view payload,
     std::string_view signature) noexcept -> bool;
-
 
 struct webhook_dispatch_result
 {
@@ -132,7 +125,6 @@ private:
     std::atomic<std::uint64_t> sequence_{0};
     webhook_transport transport_;
 };
-
 
 [[nodiscard]] auto make_webhook_reactor(webhook_dispatcher& dispatcher,
     const tenant_capsule_store& capsules, std::string topic_pattern = "*")

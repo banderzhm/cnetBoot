@@ -62,6 +62,8 @@ public:
             cnetboot::framework::error::error_code>>;
 
 private:
+    [[nodiscard]] auto check_email_available(const std::string& email)
+        -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
     [[nodiscard]] auto issue_token(std::int64_t user_id,
         const std::string& session_id)
         -> cnetmod::task<std::expected<token_response,

@@ -6,6 +6,7 @@ import cnetmod.json;
 
 export namespace cnetboot::framework::web {
 
+enum class route_mode { live, contract };
 
 struct openapi_info
 {
@@ -13,7 +14,6 @@ struct openapi_info
     std::string version{"1.0.0"};
     std::string description;
 };
-
 
 struct openapi_parameter
 {
@@ -23,7 +23,6 @@ struct openapi_parameter
     bool required{false};
     std::string description;
 };
-
 
 struct openapi_operation
 {
@@ -43,8 +42,8 @@ struct openapi_operation
     bool event_stream{false};
     bool optional_body{false};
     std::string rpc_path{};
+    bool external_callback{};
 };
-
 
 class openapi_builder
 {

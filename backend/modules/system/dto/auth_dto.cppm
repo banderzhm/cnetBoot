@@ -61,10 +61,6 @@ struct logout_response
     bool revoked{true};
 };
 
-[[nodiscard]] auto to_document(const token_response& value)
-    -> cnetmod::json::document;
-[[nodiscard]] auto revoked_document() -> cnetmod::json::document;
-
 } // namespace cnetboot::system
 
 CNETMOD_JSON(cnetboot::system::email_registration_request,

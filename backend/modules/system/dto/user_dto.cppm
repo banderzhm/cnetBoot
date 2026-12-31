@@ -44,12 +44,6 @@ struct user_page_response
     };
 }
 
-[[nodiscard]] auto to_document(const user_dto& value)
-    -> cnetmod::json::document;
-[[nodiscard]] auto to_document(
-    const cnetboot::framework::pagination::page_result<user_dto>& value)
-    -> cnetmod::json::document;
-
 } // namespace cnetboot::system
 
 CNETMOD_JSON(cnetboot::system::user_dto,

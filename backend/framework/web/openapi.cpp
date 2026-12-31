@@ -26,6 +26,10 @@ openapi_builder::openapi_builder(openapi_info info)
 
 auto openapi_builder::add_operation(openapi_operation op) -> openapi_builder&
 {
+    if (!op.operation_id.empty() && std::ranges::any_of(operations_, [&](const auto& existing) {
+        return existing.operation_id == op.operation_id;
+    }))
+        throw std::invalid_argument("Duplicate OpenAPI operation ID: " + op.operation_id);
     // OpenAPI requires a declaration for each templated path segment.
     for (auto start = op.path.find('{'); start != std::string::npos; )
     {

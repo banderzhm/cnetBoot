@@ -397,11 +397,22 @@ void check_all_three_rails_and_settlement(checklist& expect)
         .included_gas = 0,
         .capsule_template = {.plan = "pro_cny", .allow_fast_mode = true, .max_concurrent_streams = 4},
     });
-    tx_engine->set_transaction_backend(&tx_backend);
+
+    bool mixed_rejected = false;
+    try
+    {
+        tx_engine->set_persistence_sink({
+            .transaction = &tx_backend,
+            .commit_atomic = [](const billing::settlement_commit_bundle&)
+                -> cnetmod::task<std::expected<bool, std::string>> { co_return true; }});
+    }
+    catch (const std::invalid_argument&) { mixed_rejected = true; }
+    expect.check(mixed_rejected, "atomic settlement rejects an outer transaction");
 
     bool fail_journal = true;
     std::set<std::pair<std::string, std::string>> db_facts;
     tx_engine->set_persistence_sink({
+        .transaction = &tx_backend,
         .save_invoice = [](const billing::invoice_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
         .save_subscription = [](const billing::subscription_record&) -> cnetmod::task<std::expected<void, std::string>> { co_return {}; },
         .append_journal = [&](const billing::journal_entry&) -> cnetmod::task<std::expected<void, std::string>>

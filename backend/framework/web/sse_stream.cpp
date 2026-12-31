@@ -42,20 +42,6 @@ CNETMOD_JSON(cnetboot::framework::web::sse_tool_finished_dto,
 
 namespace cnetboot::framework::web {
 
-auto sse_options_for(const cnetmod::http::request_context& context)
-    -> cnetmod::http::sse_stream_options
-{
-    cnetmod::http::sse_stream_options options;
-    const auto& budget = context.request_deadline();
-    if (!budget.is_unlimited())
-    {
-        options.max_duration = std::max(
-            std::chrono::milliseconds{1},
-            std::chrono::duration_cast<std::chrono::milliseconds>(budget.remaining()));
-    }
-    return options;
-}
-
 void format_sse_delta_into(std::string& out, std::string_view text)
 {
     out.clear();
@@ -97,11 +83,6 @@ auto sse_delta_payload(std::string_view text) -> std::string
     return out;
 }
 
-auto sse_reasoning_payload(std::string_view text) -> std::string
-{
-    return sse_delta_payload(text);
-}
-
 auto sse_error_payload(cnetboot::framework::error::error_code code) -> std::string
 {
     return error_body_json(code);
@@ -112,7 +93,6 @@ sse_writer::sse_writer(cnetmod::http::sse_stream& stream) noexcept
 
 auto sse_writer::started() const noexcept -> bool
 {
-
 
     return stream_->started();
 }
@@ -125,9 +105,6 @@ auto sse_writer::begin() -> cnetmod::task<bool>
 
 auto sse_writer::write_event(std::string_view payload, std::string_view event) -> cnetmod::task<bool>
 {
-
-
-
 
     co_return co_await stream_->send(payload, event);
 }
@@ -175,14 +152,6 @@ auto sse_writer::finish() -> cnetmod::task<bool>
 {
 
     co_return co_await stream_->finish();
-}
-
-auto sse_delta_callback(sse_writer& writer) -> std::function<cnetmod::task<bool>(std::string_view)>
-{
-    return [&writer](std::string_view delta) -> cnetmod::task<bool>
-    {
-        co_return co_await writer.delta(delta);
-    };
 }
 
 auto sse_requested(std::string_view query) -> std::expected<bool, cnetboot::framework::error::error_code>

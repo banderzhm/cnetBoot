@@ -36,6 +36,30 @@ auto tenant_mapper::remove_webhook(std::string id)
     co_return {};
 }
 
+// Update only the requested columns. Never upsert on PATCH, including after a concurrent delete.
+auto tenant_mapper::patch_webhook(const saas_webhook_record& row,
+    bool endpoint, bool events, bool enabled)
+    -> cnetmod::task<std::expected<std::optional<saas_webhook_record>, std::string>>
+{
+    using record = saas_webhook_record;
+    if (endpoint || events || enabled)
+    {
+        cnetmod::orm::update_wrapper<record> update;
+        if (endpoint) update.set(&record::endpoint_url, row.endpoint_url);
+        if (events) update.set(&record::events_json, row.events_json);
+        if (enabled) update.set(&record::enabled, row.enabled);
+        update.eq(&record::subscription_id, row.subscription_id).eq(&record::tenant_id, row.tenant_id);
+        const auto result = co_await webhooks_.update(update);
+        if (!result.ok()) co_return std::unexpected{result.error_msg};
+    }
+    cnetmod::orm::query_wrapper<record> query;
+    query.eq(&record::subscription_id, row.subscription_id).eq(&record::tenant_id, row.tenant_id);
+    auto current = co_await webhooks_.list(query);
+    if (!current.ok()) co_return std::unexpected{current.error_msg};
+    if (current.data.empty()) co_return std::optional<record>{};
+    co_return std::optional<record>{std::move(current.data.front())};
+}
+
 auto tenant_mapper::save_webhook(const saas_webhook_record& row)
     -> cnetmod::task<std::expected<void, std::string>>
 {

@@ -136,7 +136,7 @@ add_executable(cnetboot_billing_mysql_tx_test billing_mysql_tx.cpp)
 target_link_libraries(cnetboot_billing_mysql_tx_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::mysql cnetmod::orm
     cnetboot::framework_core cnetboot::framework_infra
-    cnetboot::platform cnetboot::billing)
+    cnetboot::platform cnetboot::billing cnetboot::tenant)
 add_test(NAME cnetboot_billing_mysql_tx
     COMMAND cnetboot_billing_mysql_tx_test "${CMAKE_SOURCE_DIR}/migrations")
 set_tests_properties(cnetboot_billing_mysql_tx PROPERTIES

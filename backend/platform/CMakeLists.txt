@@ -62,21 +62,7 @@ cnetboot_module(platform_eventing
     DEPENDS
         cnetboot::framework_core)
 
-# Umbrella targets preserved for convenience and backward compatibility.
-add_library(cnetboot_platform_core INTERFACE)
-add_library(cnetboot::platform_core ALIAS cnetboot_platform_core)
-target_link_libraries(cnetboot_platform_core INTERFACE
-    cnetboot::platform_tenancy
-    cnetboot::platform_metering
-    cnetboot::platform_eventing)
-
-add_library(cnetboot_platform_infra INTERFACE)
-add_library(cnetboot::platform_infra ALIAS cnetboot_platform_infra)
-target_link_libraries(cnetboot_platform_infra INTERFACE
-    cnetboot::platform_tenancy
-    cnetboot::platform_metering
-    cnetboot::platform_organization)
-
+# Explicit opt-in aggregate for consumers of the full platform.
 add_library(cnetboot_platform INTERFACE)
 add_library(cnetboot::platform ALIAS cnetboot_platform)
 target_link_libraries(cnetboot_platform INTERFACE

@@ -47,13 +47,6 @@ struct authorization_dto
     std::vector<menu_dto> menus;
 };
 
-[[nodiscard]] auto to_document(const role_dto& value)
-    -> cnetmod::json::document;
-[[nodiscard]] auto to_document(const menu_dto& value)
-    -> cnetmod::json::document;
-[[nodiscard]] auto to_document(const authorization_dto& value)
-    -> cnetmod::json::document;
-
 } // namespace cnetboot::system
 
 CNETMOD_JSON(cnetboot::system::role_dto,

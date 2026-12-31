@@ -81,7 +81,7 @@ args = parser.parse_args()
 if not re.fullmatch(r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*", args.name):
     parser.error("Use lower_snake_case starting with a letter")
 name = args.name
-if name in {"platform", "rpc_stream_registry", "cnetboot"}:
+if name in {"platform", "host_finalizer", "cnetboot"}:
     parser.error("Choose a name distinct from framework-owned modules and targets")
 source = SOURCE.replace("@NAME@", name).replace("@TYPE@", name.title().replace("_", ""))
 if args.out:

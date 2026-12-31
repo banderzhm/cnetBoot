@@ -19,6 +19,10 @@ def run(*args, success=True, failure_code=1):
 
 
 with tempfile.TemporaryDirectory() as temp:
+    for args in [("modules", "--out"), ("modules", "--profile"), ("doctor", "--config"),
+                 ("doctor", "--bad-option"), ("doctor", "--profile", "--json"),
+                 ("export-artifacts", "--out"), ("serve", "--bad-option")]:
+        run(*args, success=False, failure_code=2)
     modules = json.loads(run("modules"))["modules"]
     graph = {m["name"]: m["requires"] for m in modules}
     root = Path(temp)
@@ -107,6 +111,8 @@ with tempfile.TemporaryDirectory() as temp:
         assert "rpc InitMultipartFileUpload(MultipartInitRequest)" in proto
     else:
         assert "service AuthService" not in proto
+    for path in ("/api/system/users", "/api/system/roles", "/api/system/users/{id}/authorization"):
+        assert set(paths[path]) == {"get"}, path
     refresh = paths["/api/auth/refresh"]["post"]["requestBody"]
     assert not refresh["required"]
     assert refresh["content"]["application/json"]["schema"]["required"] == ["refreshToken"]
@@ -118,6 +124,14 @@ with tempfile.TemporaryDirectory() as temp:
         assert "content" in chat["requestBody"]["content"]["application/json"]["schema"]["required"]
         assert "text/event-stream" in chat["responses"]["200"]["content"]
     sdk = (root / "client.ts").read_text(encoding="utf8")
+    assert "async ingestPaymentWebhook(" not in sdk
+    assert "get" in paths["/openapi.json"]
+    assert "async webhookList(" in sdk
+    for operation, reply in [("uploadTenantFile", "UploadTenantFileResponse"),
+                             ("uploadMultipartFilePart", "UploadMultipartFilePartResponse"),
+                             ("completeMultipartFileUpload", "CompleteMultipartFileUploadResponse")]:
+        assert any("async " + operation + "(" in line and "Promise<" + reply + ">" in line
+                   for line in sdk.splitlines()), operation
     if profile == "full":
         assert "content: string" in sdk
     for text in ("refreshToken: string", "accessToken: string",

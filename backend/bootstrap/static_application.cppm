@@ -356,24 +356,8 @@ template <typename... Modules>
     std::string configuration_file,
     std::string_view app_name = "cnetboot") -> int
 {
-    auto builder = cnetmod::application::application_builder{std::string{app_name}}
-                       .configuration_file(std::move(configuration_file))
-                       .enable_auto_configuration();
-    static_module_catalog<Modules...>::register_into(builder);
-    auto app = builder.build();
-    if (!app)
-    {
-        std::println(std::cerr, "{}: failed to build application: {}",
-            app_name, app.error().describe());
-        return 1;
-    }
-    if (const auto started = app->run(); !started)
-    {
-        std::println(std::cerr, "{}: host exited with error: {}",
-            app_name, started.error().message());
-        return 1;
-    }
-    return 0;
+    return run_catalog(std::move(configuration_file), static_module_catalog<Modules...>::build(),
+        bootstrap_options{.app_name = std::string{app_name}});
 }
 
 } // namespace cnetboot::bootstrap

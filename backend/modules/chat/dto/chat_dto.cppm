@@ -14,7 +14,6 @@ import cnetboot.framework.pagination;
 
 export namespace cnetboot::chat::dto {
 
-
 struct chat_session_request
 {
     std::optional<std::string> category;
@@ -23,7 +22,6 @@ struct chat_session_request
     std::optional<std::string> model;
     std::optional<double> temperature;
 };
-
 
 struct chat_message_request
 {
@@ -37,7 +35,6 @@ struct chat_message_request
     std::optional<int> thinkingBudget;
     std::optional<std::string> serviceTier;
 };
-
 
 struct chat_session_response
 {
@@ -53,7 +50,6 @@ struct chat_session_response
     std::string updatedAt;
 };
 
-
 struct chat_message_response
 {
     std::uint64_t id{};
@@ -66,7 +62,6 @@ struct chat_message_response
     std::optional<std::int64_t> tokensOut;
 };
 
-
 struct chat_stream_done_response
 {
     std::uint64_t messageId{};
@@ -75,13 +70,11 @@ struct chat_stream_done_response
     std::int64_t tokensOut{};
 };
 
-
 struct chat_turn_response
 {
     chat_message_response message;
     std::optional<std::string> reasoning;
 };
-
 
 template <typename T> struct chat_page_response
 {
@@ -95,7 +88,6 @@ template <typename T> struct chat_page_response
     -> chat_session_response;
 [[nodiscard]] auto project(const cnetboot::chat::chat_message& value)
     -> chat_message_response;
-
 
 template <typename Entity, typename Projection>
 [[nodiscard]] auto project_chat_page(
@@ -112,19 +104,6 @@ template <typename Entity, typename Projection>
     result.page = page.page;
     result.pageSize = page.page_size;
     return result;
-}
-
-[[nodiscard]] auto to_document(const chat_session_response& value)
-    -> cnetmod::json::document;
-[[nodiscard]] auto to_document(const chat_message_response& value)
-    -> cnetmod::json::document;
-
-
-template <typename T, typename ToDocument>
-[[nodiscard]] auto page_document(const chat_page_response<T>& value,
-    ToDocument&&) -> cnetmod::json::document
-{
-    return cnetmod::json::to_document(value).value_or(cnetmod::json::document{});
 }
 
 } // namespace cnetboot::chat::dto

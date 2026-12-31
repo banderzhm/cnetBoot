@@ -98,7 +98,4 @@ private:
     cnetmod::application::managed_repository<billing_payment_fact_record> payment_facts_;
 };
 
-/// Backward-compatible alias during repository -> mapper migration.
-using mysql_billing_repository = billing_mapper;
-
 } // namespace cnetboot::billing

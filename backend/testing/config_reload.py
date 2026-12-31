@@ -36,6 +36,14 @@ try:
     publish(original.replace("outbox_overdue_ms: 60000", "outbox_overdue_ms: -1"))
     wait_for(slow_job_threshold_ms=1750, outbox_overdue_threshold_ms=60000,
              config_rejected_total=1)
+    pending = updated.replace("auto_sync_permissions: true", "auto_sync_permissions: false")
+    assert pending != updated
+    publish(pending)
+    wait_for(config_restart_required=1, slow_job_threshold_ms=1750)
+    publish(pending.replace("slow_job_ms: 1750", "slow_job_ms: 2345"))
+    wait_for(config_restart_required=1, slow_job_threshold_ms=2345)
+    publish(updated)
+    wait_for(config_restart_required=0, slow_job_threshold_ms=1750)
     publish(updated.replace("port: 8080", "port: 18080"))
     wait_for(config_restart_required=1, slow_job_threshold_ms=1750)
 finally:

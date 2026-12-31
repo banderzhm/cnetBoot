@@ -115,23 +115,6 @@ export namespace cnetboot::framework {
     return out;
 }
 
-/// Logs an executable SQL statement to the console via cnetmod logger::debug.
-inline void log_sql_debug(std::string_view tag,
-    const cnetmod::orm::intercepted_statement& stmt,
-    cnetmod::orm::sql_dialect dialect = cnetmod::orm::sql_dialect::mysql,
-    std::chrono::microseconds elapsed = {})
-{
-    if (elapsed.count() > 0)
-    {
-        logger::debug{"[SQL:{}] ({} us) {}", tag, elapsed.count(),
-            format_executable_sql(stmt, dialect)};
-    }
-    else
-    {
-        logger::debug{"[SQL:{}] {}", tag, format_executable_sql(stmt, dialect)};
-    }
-}
-
 /// Configures cnetmod's global ORM performance interceptor for console SQL logging
 /// and slow-query alerting.
 inline void configure_sql_debug_logging(bool log_all_queries,

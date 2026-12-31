@@ -7,7 +7,6 @@ import cnetboot.framework.saas.tenant_capsule;
 
 export namespace cnetboot::framework::saas {
 
-
 enum class data_scope_kind
 {
     all,
@@ -15,7 +14,6 @@ enum class data_scope_kind
     dept_only,
     self_only,
 };
-
 
 struct workspace_membership
 {
@@ -27,7 +25,6 @@ struct workspace_membership
     data_scope_kind data_scope{data_scope_kind::self_only};
 };
 
-
 struct oidc_identity
 {
     std::string provider; ///< e.g. "okta", "feishu", "dingtalk", "github"
@@ -35,7 +32,6 @@ struct oidc_identity
     std::string email;
     bool email_verified{false};
 };
-
 
 struct workspace_invite
 {
@@ -48,7 +44,6 @@ struct workspace_invite
     bool accepted{false};
 };
 
-
 struct row_filter_spec
 {
     std::string tenant_id;
@@ -56,7 +51,6 @@ struct row_filter_spec
     std::uint64_t user_id{};
     std::vector<std::uint64_t> dept_ids;
 };
-
 
 /**
  * @brief Unified B2B SaaS security context combining tenant_scope,
@@ -82,7 +76,6 @@ private:
     workspace_membership membership_;
 };
 
-
 class workspace_directory
 {
 public:
@@ -100,6 +93,10 @@ public:
     [[nodiscard]] auto find_user_by_oidc(std::string_view provider,
         std::string_view subject) const -> std::optional<std::uint64_t>;
 
+    [[nodiscard]] static auto prepare_create_invite(const tenant_scope& scope, std::string email,
+        std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+        std::int64_t now_ms = 0) -> workspace_invite;
+
     [[nodiscard]] auto create_invite(const tenant_scope& scope, std::string email,
         std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
         std::int64_t now_ms = 0) -> workspace_invite;
@@ -115,7 +112,6 @@ private:
     std::map<std::pair<std::uint64_t, std::string>, workspace_membership, std::less<>> memberships_;
     std::map<std::pair<std::string, std::string>, std::uint64_t, std::less<>> oidc_links_;
     std::map<std::string, workspace_invite, std::less<>> invites_;
-    std::atomic<std::uint64_t> sequence_{0};
 };
 
 } // namespace cnetboot::framework::saas

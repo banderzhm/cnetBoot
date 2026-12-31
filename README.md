@@ -24,7 +24,7 @@ Building a real SaaS backend usually means spending months on plumbing—authent
 ## What It Can Do Out of the Box
 
 ### 1. Users, Organizations & Access Control
-- Complete user, role, permission, and multi-level department management.
+- HTTP endpoints list users and roles and resolve user permissions. Department management and hierarchy traversal are available through the service layer.
 - Strict multi-tenant isolation and hierarchical data visibility out of the box.
 - Login, session refresh, revocation, brute-force protection, and enterprise SSO (OIDC).
 

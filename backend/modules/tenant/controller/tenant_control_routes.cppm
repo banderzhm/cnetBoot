@@ -28,6 +28,7 @@ struct tenant_control_context
     std::shared_ptr<cnetboot::framework::saas::async_job_runner> jobs;
     std::shared_ptr<tenant_mapper> mapper;
     std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi;
+    cnetboot::framework::web::route_mode mode{cnetboot::framework::web::route_mode::live};
 };
 
 void declare_tenant_control_routes(cnetmod::http::router& routes,

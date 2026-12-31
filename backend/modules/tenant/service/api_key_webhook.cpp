@@ -2,6 +2,7 @@
 module cnetboot.tenant.service.api_key_webhook;
 
 import std;
+import cnetmod.security.jwt;
 import cnetmod.coro.task;
 import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
@@ -40,18 +41,17 @@ auto api_key_record::has_scope(std::string_view scope) const noexcept -> bool
     return scopes.contains("*") || scopes.contains(scope);
 }
 
-auto api_key_store::issue(const tenant_scope& scope, std::string name,
+auto api_key_store::prepare_issue(const tenant_scope& scope, std::string name,
     std::vector<std::string> scopes, std::int64_t ttl_ms) -> issued_api_key
 {
     const auto now = system_now_ms();
-    const auto seq = sequence_.fetch_add(1, std::memory_order_relaxed) + 1;
     const auto prefix = std::format("cnb_live_{}", random_hex(4));
     const auto secret = random_hex(24);
     const auto plaintext = std::format("{}_{}", prefix, secret);
     const auto hash = to_hex(sha256_bytes(plaintext));
 
     api_key_record record{
-        .key_id = std::format("key-{}-{}", scope.tenant_id(), seq),
+        .key_id = "key-" + cnetmod::security::generate_secure_token(16),
         .tenant_id = std::string{scope.tenant_id()},
         .name = std::move(name),
         .prefix = prefix,
@@ -62,12 +62,15 @@ auto api_key_store::issue(const tenant_scope& scope, std::string name,
     for (auto& item : scopes)
         record.scopes.insert(std::move(item));
 
-    {
-        std::unique_lock lock{mutex_};
-        hash_to_id_[record.key_hash] = record.key_id;
-        by_id_[record.key_id] = record;
-    }
     return issued_api_key{.record = std::move(record), .plaintext = plaintext};
+}
+
+auto api_key_store::issue(const tenant_scope& scope, std::string name,
+    std::vector<std::string> scopes, std::int64_t ttl_ms) -> issued_api_key
+{
+    auto issued = prepare_issue(scope, std::move(name), std::move(scopes), ttl_ms);
+    hydrate(issued.record);
+    return issued;
 }
 
 auto api_key_store::authenticate(std::string_view raw_key, std::int64_t now_ms) const

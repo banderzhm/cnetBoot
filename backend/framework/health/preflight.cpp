@@ -180,7 +180,7 @@ auto run_preflight_checks(const preflight_input& input) -> preflight_report
     if (!input.durable_saas_store)
         missing_durable.push_back("mysql_tenant_capsule_sync");
     if (!input.durable_billing_store)
-        missing_durable.push_back("mysql_billing_repository");
+        missing_durable.push_back("billing_mapper");
     if (!input.durable_gas_bank)
         missing_durable.push_back("redis_gas_bank");
 

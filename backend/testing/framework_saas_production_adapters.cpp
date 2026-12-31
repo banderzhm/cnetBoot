@@ -166,7 +166,7 @@ void check_control_routes_and_openapi(checklist& expect)
 
     const auto spec_json =
         cnetmod::json::write_document(openapi->build_document()).value_or("");
-    expect.check(spec_json.contains("\"/openapi.json\"") &&
+    expect.check(!spec_json.contains("\"/openapi.json\"") &&
             spec_json.contains("\"/api/v1/saas/api-keys\"") &&
             spec_json.contains("\"/api/v1/saas/webhooks\"") &&
             spec_json.contains("\"/api/v1/saas/workspaces/invites\"") &&

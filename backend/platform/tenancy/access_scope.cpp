@@ -2,6 +2,7 @@
 module cnetboot.framework.saas.access_scope;
 
 import std;
+import cnetmod.security.jwt;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
@@ -120,22 +121,28 @@ auto workspace_directory::find_user_by_oidc(std::string_view provider,
     return it != oidc_links_.end() ? std::optional{it->second} : std::nullopt;
 }
 
-auto workspace_directory::create_invite(const tenant_scope& scope, std::string email,
+auto workspace_directory::prepare_create_invite(const tenant_scope& scope, std::string email,
     std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
     std::int64_t now_ms) -> workspace_invite
 {
     const auto now = now_ms > 0 ? now_ms : cnetboot::framework::now_ms();
-    const auto seq = sequence_.fetch_add(1, std::memory_order_relaxed) + 1;
     workspace_invite invite{
-        .token = std::format("inv_{}_{}", scope.tenant_id(), seq),
+        .token = "inv_" + cnetmod::security::generate_secure_token(32),
         .tenant_id = std::string{scope.tenant_id()},
         .email = std::move(email),
         .role = std::move(role),
         .dept_id = dept_id,
         .expires_at_ms = ttl_ms > 0 ? now + ttl_ms : 0,
     };
-    std::unique_lock lock{mutex_};
-    invites_[invite.token] = invite;
+    return invite;
+}
+
+auto workspace_directory::create_invite(const tenant_scope& scope, std::string email,
+    std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
+    std::int64_t now_ms) -> workspace_invite
+{
+    auto invite = prepare_create_invite(scope, std::move(email), std::move(role), dept_id, ttl_ms, now_ms);
+    hydrate_invite(invite);
     return invite;
 }
 

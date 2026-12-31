@@ -155,7 +155,6 @@ auto billing_module::register_components(app::registration_context& context)
     di.singleton<billing_mod::billing_engine>([](app::component_resolver& r) {
         auto mapper = r.shared<billing_mod::billing_mapper>();
         auto capsule_sync = r.shared<saas::mysql_tenant_capsule_sync>();
-        auto outbox_store = r.shared<cnetboot::framework::outbox::outbox_store>();
         auto mysql = r.shared<app::mysql_service>(primary_data_source);
         auto& rails = r.get<billing_mod::payment_rail_registry>();
         auto& capsules = r.get<saas::tenant_capsule_store>();
@@ -184,31 +183,6 @@ auto billing_module::register_components(app::registration_context& context)
             .commit_atomic = [mapper, mysql](const billing_mod::settlement_commit_bundle& bundle) {
                 return mapper->commit_settlement_tx(*mysql, bundle);
             },
-            .save_invoice = [mapper](const billing_mod::invoice_record& inv) {
-                return mapper->save_invoice(inv);
-            },
-            .save_subscription = [mapper](const billing_mod::subscription_record& sub) {
-                return mapper->save_subscription(sub);
-            },
-            .save_refund = [mapper](const billing_mod::refund_record& ref) {
-                return mapper->save_refund(ref);
-            },
-            .append_journal = [mapper](const billing_mod::journal_entry& entry) {
-                return mapper->append_journal(entry);
-            },
-            .save_capsule = [capsule_sync](const saas::tenant_capsule& cap) {
-                return capsule_sync->save(cap);
-            },
-            .record_payment_fact = [mapper](const billing_mod::payment_fact& fact) {
-                return mapper->record_payment_fact(fact);
-            },
-            .append_outbox = outbox_store
-                ? std::function<cnetmod::task<std::expected<std::int64_t, std::string>>(
-                    cnetboot::framework::outbox::outbox_event)>{
-                    [outbox_store](cnetboot::framework::outbox::outbox_event ev) {
-                        return outbox_store->append(std::move(ev));
-                    }}
-                : nullptr,
             .lookup_checkout = [mapper, mysql](std::string_view tenant, std::string_view key, std::string_view url) {
                 return mapper->lookup_checkout(*mysql, tenant, key, url);
             },
@@ -289,13 +263,9 @@ auto billing_module::compose(app::composition_context& context)
 
 void billing_module::declare_offline_contract(const offline_contract_context& context) const
 {
-    auto rails = std::make_shared<billing_mod::payment_rail_registry>();
-    auto engine = std::make_shared<billing_mod::billing_engine>(*rails, context.capsules.get());
     billing_mod::declare_billing_routes(context.routes, {
-        .capsules = context.capsules,
-        .rails = std::move(rails),
-        .engine = std::move(engine),
         .openapi = context.openapi,
+        .mode = cnetboot::framework::web::route_mode::contract,
     });
 }
 

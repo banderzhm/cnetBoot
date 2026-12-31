@@ -24,6 +24,10 @@ public:
     [[nodiscard]] auto remove_webhook(std::string id)
         -> cnetmod::task<std::expected<void, std::string>>;
 
+    [[nodiscard]] auto patch_webhook(const saas_webhook_record& row,
+        bool endpoint, bool events, bool enabled)
+        -> cnetmod::task<std::expected<std::optional<saas_webhook_record>, std::string>>;
+
     [[nodiscard]] auto save_webhook(const saas_webhook_record& row)
         -> cnetmod::task<std::expected<void, std::string>>;
 

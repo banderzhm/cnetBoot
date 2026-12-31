@@ -65,7 +65,7 @@ cd backend/build-clang/extensions/sample_extension
 
 The helper generates a kernel application.yaml plus mapper and migrations directories. Supply the database password and JWT secret through the environment as for the main server. The sample anonymous echo endpoint is for smoke tests. Apply the appropriate authorization policy before adding business operations.
 
-The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares GET, POST, PUT, PATCH and DELETE operations once. Use get and del for methods without a request body. Use post, put and patch for methods accepting one DTO. Use api_router directly for path parameters, custom request metadata, files and streams. Offline export reads the same method signatures without constructing the business service. The CLI host checks the live OpenAPI and Protobuf contracts against the offline declarations before serving requests. Legacy native modules contributing public operations must provide declare_native_offline_contract. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
+The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares GET, POST, PUT, PATCH and DELETE operations once. Use get and del for methods without a request body. Use post, put and patch for methods accepting one DTO. Use api_router directly for path parameters, custom request metadata, files and streams. Offline export reads the same method signatures without constructing the business service. Both CLI and static hosts compare live OpenAPI and Protobuf contracts with their offline declarations at startup. Supply registration and offline declaration together through bootstrap_options.native using native_extension. The host_finalizer module runs after business modules have recovered. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
 
 ### Automatic resource services
 
@@ -111,6 +111,15 @@ use the standard JsonValue envelope on binary RPC. The tenant Webhook controller
 a typed create route alongside generated list, read, update and delete routes.
 
 
+## Migrating existing integrations
+
+* Regenerate the TypeScript client from the server profile in use. Replace saasList, saasRead, saasUpdate and saasDelete with webhookList, webhookRead, webhookUpdate and webhookDelete. The HTTP paths and published Protobuf methods are unchanged. The provider callback stays in OpenAPI and is omitted from the ordinary client. Keep sending the original provider payload and headers.
+* Use a distinct resource_name for each resource sharing a tag. Custom action names now include member or collection before the action. For example, a demo_flag member action named approve generates DemoFlagMemberApprove. Update consumers of custom RPCs before deploying both sides. Duplicate operation IDs and ambiguous client method names fail generation.
+* Pass native_extension{install, describe} through bootstrap_options.native. Use an explicit empty declaration for native extensions without public endpoints. Reserve host_finalizer for the host.
+* Link the platform components used by a module directly, or use cnetboot::platform for an aggregate consumer. The unused platform_core and platform_infra targets have been removed. Use billing_mapper in monitoring and C++ code.
+* Configure settlement persistence in one call. For row-based writers, supply the transaction backend through settlement_persistence_sink.transaction and keep it alive for the engine lifetime. For atomic settlement, use commit_atomic without row writers or an outer transaction.
+* Refresh the checked-in Protobuf baseline only from a full build with gRPC enabled. Other profiles can export their contracts to a separate directory.
+
 ## Job ownership
 
 Register jobs during composition. The final host module starts the driver after all startup hooks succeed. Use local_only for maintenance of process-local state. Distributed jobs should use guarded_handler and check job_context.cancelled() after each asynchronous call and before committing changes. The owner string is a lease identity valid during the callback. It is not a monotonically increasing database version. Use transactional version checks or idempotency keys for irreversible work. Cancellation cannot undo an external request already accepted by a remote system.
@@ -151,6 +160,6 @@ options.configure_starters = [](cnetmod::application::registration_context& ctx)
 
 ## Configuration reload
 
-Enable CNETBOOT_WATCH_CONFIG=1 to watch the configuration file. Replace the file atomically. The host validates updated sections before publishing runtime-safe options. The diagnostics section accepts positive slow_job_ms and outbox_overdue_ms values. An invalid threshold keeps the last valid snapshot. Listener port changes require a restart. To restore an earlier configuration, replace the file with the previous valid revision. The watcher does not store copies of configuration secrets. CNETBOOT_WATCH_LOG_LEVEL=1 remains available for log-only changes if the full watcher is disabled.
+Enable CNETBOOT_WATCH_CONFIG=1 to watch the configuration file. Replace the file atomically. The host validates updated sections before publishing runtime-safe options. The diagnostics section accepts positive slow_job_ms and outbox_overdue_ms values. An invalid threshold keeps the last valid snapshot. Listener port changes require a restart. To restore an earlier configuration, replace the file with the previous valid revision. The watcher keeps startup section values in memory to compare restart-only changes and writes no backup files. A pending restart survives unrelated runtime changes and clears when the original settings are restored. CNETBOOT_WATCH_LOG_LEVEL=1 remains available for log-only changes if the full watcher is disabled.
 
 Monitor cnetboot_config_applied_total, cnetboot_config_rejected_total and cnetboot_config_restart_required. The two threshold gauges feed the Prometheus alerts for slow jobs and overdue outbox deliveries. Configuration values used to construct services remain fixed until restart unless the owner explicitly uses a runtime-safe monitor.

@@ -469,16 +469,8 @@ auto tenant_module::compose(app::composition_context& context)
 void tenant_module::declare_offline_contract(const offline_contract_context& context) const
 {
     tenant_mod::declare_tenant_control_routes(context.routes, {
-        .capsules = context.capsules,
-        .api_keys = std::make_shared<tenant_mod::api_key_store>(),
-        .webhooks = std::make_shared<tenant_mod::webhook_dispatcher>(
-            tenant_mod::webhook_transport{}),
-        .lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>(),
-        .storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(
-            std::filesystem::path{"cnetboot-offline-storage"}),
-        .workspaces = context.workspaces,
-        .jobs = std::make_shared<saas::async_job_runner>(),
         .openapi = context.openapi,
+        .mode = cnetboot::framework::web::route_mode::contract,
     });
     tenant_mod::declare_oidc_auth_routes(context.routes, {
         .workspaces = context.workspaces,

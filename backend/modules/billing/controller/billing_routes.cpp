@@ -5,6 +5,7 @@ module;
 module cnetboot.billing.controller.billing_routes;
 
 import std;
+import cnetboot.framework.web.openapi;
 import cnetmod.coro.task;
 import cnetmod.json;
 import cnetmod.protocol.http;
@@ -30,7 +31,7 @@ namespace web = cnetboot::framework::web;
 void declare_billing_routes(cnetmod::http::router& routes,
     billing_route_context context)
 {
-    if (!context.capsules || !context.rails || !context.engine)
+    if (context.mode == web::route_mode::live && (!context.capsules || !context.rails || !context.engine))
         return;
 
     web::api_router api{routes, context.openapi, context.capsules};
@@ -117,12 +118,13 @@ void declare_billing_routes(cnetmod::http::router& routes,
                 .rail = inv->rail_name,
             };
         })
-        .raw_post({
+        .raw_post<void, dto::webhook_ack_response>({
             .path = "/api/v1/billing/webhooks/:rail",
             .summary = "Receive signed provider webhook (alipay, wechat_pay, stripe)",
             .operation_id = "ingestPaymentWebhook",
             .tag = "billing",
             .is_anonymous = true,
+            .external_callback = true,
         },
         [rails = context.rails, engine = context.engine](
             cnetmod::http::request_context& req) -> cnetmod::task<void>

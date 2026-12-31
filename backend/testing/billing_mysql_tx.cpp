@@ -14,6 +14,11 @@ import cnetboot.framework.saas.access_scope;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.records;
 import cnetboot.billing.mapper;
+import cnetboot.tenant.mapper;
+import cnetboot.tenant.service.commands;
+import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.tenant_hydrator;
+import cnetboot.tenant.domain.records;
 import cnetboot.billing.service.payment_rail;
 import cnetboot.billing.service.settlement_engine;
 
@@ -281,6 +286,66 @@ auto main(int argc, char** argv) -> int
                 sent && !stale && due && due->empty(), "stale relay cannot overwrite a successful delivery");
         }
 
+        {
+            namespace tenant = cnetboot::tenant;
+            auto connect = [&] {
+                return tenant::tenant_mapper{
+                    make_repo<tenant::saas_api_key_record>(mysql),
+                    make_repo<tenant::saas_webhook_record>(mysql),
+                    make_repo<tenant::saas_workspace_invite_record>(mysql)};
+            };
+            saas::tenant_capsule_store caps;
+            caps.put({.tenant_id = tid, .plan = "pro"});
+            const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, tid);
+            tenant::tenant_commands commands{std::make_shared<tenant::tenant_mapper>(connect())};
+            tenant::api_key_store keys;
+            saas::workspace_directory directory;
+            auto key = tenant::api_key_store::prepare_issue(scope, "db-test", {"saas:read"});
+            auto invitation = saas::workspace_directory::prepare_create_invite(
+                scope, "test@example.org", "member", 7, 60000, 1000);
+            auto issued = co_await commands.issue(keys, key);
+            auto invited = co_await commands.invite(directory, invitation);
+            auto restored = std::make_shared<tenant::api_key_store>();
+            auto workspaces = std::make_shared<saas::workspace_directory>();
+            auto loaded = co_await tenant::hydrate_tenant_control_plane({
+                .mapper = std::make_shared<tenant::tenant_mapper>(connect()),
+                .api_keys = restored, .workspaces = workspaces});
+            expect.check(issued && invited && loaded.warnings.empty() &&
+                restored->authenticate(key.plaintext) &&
+                workspaces->accept_invite(invitation.token, 42, 2000),
+                "fresh stores recover confirmed keys and invitations from MySQL");
+            auto revoked = co_await commands.revoke(keys, scope, key.record.key_id);
+            restored = std::make_shared<tenant::api_key_store>();
+            loaded = co_await tenant::hydrate_tenant_control_plane({
+                .mapper = std::make_shared<tenant::tenant_mapper>(connect()), .api_keys = restored});
+            auto persisted = restored->find_by_id(key.record.key_id);
+            expect.check(revoked && loaded.warnings.empty() && persisted && persisted->revoked &&
+                !restored->authenticate(key.plaintext), "revocation survives cold startup");
+            (void)co_await (*probe_conn)->execute(
+                "DELETE FROM saas_api_key WHERE tenant_id = 'tx_it_tenant'");
+            (void)co_await (*probe_conn)->execute(
+                "DELETE FROM saas_workspace_invite WHERE tenant_id = 'tx_it_tenant'");
+
+            auto first = connect();
+            auto second = connect();
+            tenant::saas_webhook_record row{
+                .subscription_id = "tx_it_hook", .tenant_id = tid,
+                .endpoint_url = "https://old.example", .encrypted_secret = "sealed"};
+            auto saved = co_await first.save_webhook(row);
+            auto stale = row;
+            row.endpoint_url = "https://new.example";
+            auto changed = co_await first.patch_webhook(row, true, false, false);
+            stale.enabled = 0;
+            auto merged = co_await second.patch_webhook(stale, false, false, true);
+            expect.check(saved && changed && *changed && merged && *merged &&
+                (**merged).endpoint_url == row.endpoint_url && !(**merged).enabled &&
+                (**merged).encrypted_secret == "sealed",
+                "two repositories patch disjoint columns from the same old snapshot");
+            auto removed = co_await first.remove_webhook(row.subscription_id);
+            auto late = co_await second.patch_webhook(stale, true, false, false);
+            expect.check(removed && late && !*late, "late PATCH cannot recreate a deleted webhook");
+        }
+
         billing::billing_mapper mapper{
             make_repo<billing::billing_invoice_record>(mysql),
             make_repo<billing::billing_subscription_record>(mysql),
@@ -328,21 +393,6 @@ auto main(int argc, char** argv) -> int
                 .commit_atomic = [&mapper, &mysql](const billing::settlement_commit_bundle& b) {
                     return mapper.commit_settlement_tx(mysql, b);
                 },
-                .save_invoice = [&mapper](const billing::invoice_record& inv) {
-                    return mapper.save_invoice(inv);
-                },
-                .save_subscription = [&mapper](const billing::subscription_record& sub) {
-                    return mapper.save_subscription(sub);
-                },
-                .save_refund = [&mapper](const billing::refund_record& ref) {
-                    return mapper.save_refund(ref);
-                },
-                .append_journal = [&mapper](const billing::journal_entry& j) {
-                    return mapper.append_journal(j);
-                },
-                .record_payment_fact = [&mapper](const billing::payment_fact& f) {
-                    return mapper.record_payment_fact(f);
-                },
                 .lookup_checkout = [&mapper, &mysql](std::string_view tenant, std::string_view key, std::string_view url) {
                     return mapper.lookup_checkout(mysql, tenant, key, url);
                 },
@@ -381,7 +431,6 @@ auto main(int argc, char** argv) -> int
                 co_return saved.has_value();
             },
         });
-
 
         capsules.put(saas::tenant_capsule{
             .tenant_id = tid,

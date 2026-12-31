@@ -153,6 +153,7 @@ public:
 
     [[nodiscard]] auto kernel_only() const noexcept -> bool { return kernel_only_; }
 
+    void declare_offline_contract(const offline_contract_context& context) const override;
     void configure_starters(starter_hook hook) { starters_ = std::move(hook); }
 
     void set_api_info(std::string title, std::string version)
@@ -192,12 +193,12 @@ private:
 };
 
 // Capture the complete application middleware chain, including extensions.
-struct stream_registry final : cnetmod::application::application_module
+struct host_finalizer final : cnetmod::application::application_module
 {
     using verifier = std::function<std::expected<void, std::string>(
         const cnetmod::http::router&, const cnetboot::framework::web::openapi_builder&)>;
     verifier verify;
-    auto name() const -> std::string_view override { return "rpc_stream_registry"; }
+    auto name() const -> std::string_view override { return "host_finalizer"; }
     auto compose(cnetmod::application::composition_context& ctx) -> std::expected<void, std::string> override
     {
         scheduler_ = ctx.components.shared<cnetboot::framework::scheduler::distributed_job_scheduler>();
@@ -234,17 +235,51 @@ void default_service(cnetmod::application::component_collection& components)
         });
 }
 
-inline void register_modules(
-    cnetmod::application::application_builder& builder,
-    const std::vector<std::shared_ptr<cnetboot_module>>& catalog, bool finalize = true)
+using module_catalog_factory =
+    std::function<std::vector<std::shared_ptr<cnetboot_module>>()>;
+
+using native_module_registrar =
+    std::function<void(cnetmod::application::application_builder&)>;
+
+using native_offline_contract_declarator =
+    std::function<void(const offline_contract_context&)>;
+
+struct native_extension
 {
-    for (const auto& mod : catalog)
+    native_module_registrar install;
+    native_offline_contract_declarator describe;
+
+    native_extension(native_module_registrar registration, native_offline_contract_declarator contract)
+        : install{std::move(registration)}, describe{std::move(contract)}
     {
-        if (mod)
-            builder.add_module(mod);
+        if (!install || !describe)
+            throw std::invalid_argument("Native extension requires both registration and contract callbacks");
     }
-    if (finalize) builder.add_module(std::make_shared<stream_registry>());
-}
+};
+
+struct bootstrap_options
+{
+    std::string app_name{"cnetboot"};
+    std::string api_title{"cnetBoot SaaS API"};
+    std::string api_version{"1.0.0"};
+    bool kernel_only{false};
+    module_catalog_factory extra_modules;
+    std::optional<native_extension> native;
+    starter_hook configure_starters;
+};
+
+struct offline_contract_bundle
+{
+    cnetmod::http::router routes;
+    std::shared_ptr<framework::web::openapi_builder> openapi;
+};
+
+auto build_offline_contract_bundle(const std::vector<std::shared_ptr<cnetboot_module>>& catalog,
+    const bootstrap_options& options) -> offline_contract_bundle;
+void register_modules(cnetmod::application::application_builder& builder,
+    std::vector<std::shared_ptr<cnetboot_module>> catalog, const bootstrap_options& options = {});
+auto run_catalog(std::string configuration_file, std::vector<std::shared_ptr<cnetboot_module>> catalog,
+    const bootstrap_options& options) -> int;
 
 } // namespace cnetboot::bootstrap
 

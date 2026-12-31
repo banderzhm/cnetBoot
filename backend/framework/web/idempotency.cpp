@@ -53,7 +53,6 @@ auto fence_unknown(idempotency_store& store, std::string_view key, std::string_v
     (void)co_await store.complete(key, owner, marker, std::chrono::seconds::zero());
 }
 
-
 [[nodiscard]] auto valid_idempotency_key(std::string_view key, std::size_t max_len) noexcept -> bool
 {
     if (key.empty() || key.size() > max_len)
@@ -228,24 +227,9 @@ auto idempotency_middleware(
             }
             method = rpc->verb;
             path = rpc->http_path;
-            const auto* args = request.scope().find<wire::arguments>();
-            for (auto key : rpc->path_keys)
-            {
-                auto value = request.param(key);
-                if (request.path() == rpc->rpc_path)
-                {
-                    if (args && args->path.contains(key)) value = args->path.at(key);
-                    else
-                    {
-                        for (auto& ch : key) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
-                        value = request.get_header("x-cnetboot-path-" + key);
-                    }
-                }
-                path += "/" + cnetmod::http::url_encode(value);
-            }
-            auto query = request.path() == rpc->rpc_path
-                ? request.get_header("x-cnetboot-query") : request.query_string();
-            if (args && !args->query.empty()) query = args->query;
+            for (const auto& key : rpc->path_keys)
+                path += "/" + cnetmod::http::url_encode(wire::route_parameter(request, key));
+            auto query = wire::route_query(request);
             std::map<std::string, std::vector<std::string>> normalized;
             while (!query.empty())
             {

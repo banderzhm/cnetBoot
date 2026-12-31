@@ -2,9 +2,6 @@
 
 cnetboot_module(system
     SOURCES
-        system/dto/auth_dto.cpp
-        system/dto/user_dto.cpp
-        system/dto/authorization_dto.cpp
         system/service/user_service.cpp
         system/service/authorization_service.cpp
         system/mapper/system_mapper_registry.cpp
@@ -97,7 +94,7 @@ cnetboot_module(ai
     DEPENDS
         cnetboot::framework_core
         cnetboot::framework_infra
-        cnetboot::platform)
+        cnetboot::platform_metering)
 
 cnetboot_module(ai_web
     SOURCES
@@ -171,7 +168,9 @@ cnetboot_module(billing
         cnetboot::framework_core
         cnetboot::framework_infra
         cnetboot::framework_web
-        cnetboot::platform)
+        cnetboot::platform_tenancy
+        cnetboot::platform_metering
+        cnetboot::platform_eventing)
 
 cnetboot_module(billing_web
     SOURCES
@@ -196,6 +195,7 @@ cnetboot_module(tenant
         tenant/mapper/tenant_mapper.cppm
         tenant/service/api_key_webhook.cppm
         tenant/service/tenant_hydrator.cppm
+        tenant/service/tenant_commands.cppm
         tenant/service/webhook_resource_store.cppm
     CNETMOD
         cnetmod::application
@@ -204,7 +204,8 @@ cnetboot_module(tenant
         cnetboot::security
         cnetboot::framework_core
         cnetboot::framework_web
-        cnetboot::platform)
+        cnetboot::platform_tenancy
+        cnetboot::platform_eventing)
 
 cnetboot_module(tenant_web
     SOURCES

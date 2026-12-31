@@ -69,7 +69,7 @@ enum class crud_op : std::uint8_t
 /// Storage backend concept decoupling resource_engine from ORM vs. XML Mapper vs. hybrid stores.
 template <typename Store, typename Entity, typename IdT>
 concept resource_store = requires(Store& s, std::string_view tenant_id,
-    const cnetboot::framework::pagination::resource_query& query, const IdT& id, Entity entity, bool is_create)
+    const cnetboot::framework::pagination::resource_query& query, const IdT& id)
 {
     { s.list(tenant_id, query) } -> std::same_as<cnetmod::task<
         std::expected<cnetboot::framework::pagination::page_result<Entity>,
@@ -77,8 +77,6 @@ concept resource_store = requires(Store& s, std::string_view tenant_id,
     { s.find(tenant_id, id) } -> std::same_as<cnetmod::task<
         std::expected<std::optional<Entity>,
             cnetboot::framework::error::error_code>>>;
-    { s.save(std::move(entity), is_create) } -> std::same_as<cnetmod::task<
-        std::expected<Entity, cnetboot::framework::error::error_code>>>;
     { s.remove(tenant_id, id) } -> std::same_as<cnetmod::task<
         std::expected<bool, cnetboot::framework::error::error_code>>>;
 };
@@ -91,7 +89,6 @@ struct member_pointer_traits;
 template <typename ClassT, typename ValueT>
 struct member_pointer_traits<ValueT ClassT::*>
 {
-    using class_type = ClassT;
     using value_type = ValueT;
 };
 
@@ -300,7 +297,6 @@ template <typename IdT>
     }
 }
 
-
 template<class Spec>
 constexpr auto resource_name() -> std::string_view
 {
@@ -359,7 +355,7 @@ struct resource_message
 
     static auto declare(std::map<std::string, std::string>& catalog) -> std::string
     {
-        catalog.emplace(name(), wire::definition(name(), fields()));
+        wire::declare_definition(catalog, name(), wire::definition(name(), fields()));
         visit([&]<auto P> {
             using V = value_type<member_value_t<P>>;
             if constexpr (wire::codec::nested<V>) wire::message<V>::declare(catalog);
@@ -413,7 +409,7 @@ struct resource_page
         const std::vector<wire::field> layout{
             {1, "items", "repeated " + row::name()}, {2, "total", "int64"},
             {3, "page", "int64"}, {4, "pageSize", "int64"}};
-        catalog.emplace(name, wire::definition(name, layout));
+        wire::declare_definition(catalog, name, wire::definition(name, layout));
         return name;
     }
 

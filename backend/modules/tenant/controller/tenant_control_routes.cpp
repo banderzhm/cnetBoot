@@ -25,6 +25,7 @@ import cnetboot.tenant.domain.records;
 import cnetboot.tenant.dto;
 import cnetboot.tenant.mapper;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.commands;
 import cnetboot.tenant.service.webhook_resource_store;
 
 namespace cnetboot::tenant {
@@ -71,24 +72,9 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 {
     web::api_router api{routes, context.openapi, context.capsules};
 
-    if (context.openapi)
-    {
-        api.raw_get({
-                .path = "/openapi.json",
-                .summary = "Export OpenAPI 3.1 specification",
-                .operation_id = "getOpenApiSpec",
-                .tag = "platform",
-                .is_anonymous = true,
-            },
-            [spec = context.openapi](cnetmod::http::request_context& req)
-                -> cnetmod::task<void>
-            {
-                web::respond_document(req, spec->build_document());
-                co_return;
-            });
-    }
-
-    if (context.capsules && context.api_keys)
+    const bool contract = context.mode == web::route_mode::contract;
+    const tenant_commands commands{context.mapper};
+    if (contract || (context.capsules && context.api_keys))
     {
         api.post<dto::create_api_key_request>({
                 .path = "/api/v1/saas/api-keys",
@@ -98,38 +84,18 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:apikey:create",
                 .success_status = 201,
             },
-            [keys = context.api_keys, mapper = context.mapper](const saas::tenant_scope& scope,
+            [keys = context.api_keys, commands](const saas::tenant_scope& scope,
                 const dto::create_api_key_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_api_key_response>>
             {
-                const auto issued = keys->issue(scope, *body.name,
-                    body.scopes.value_or(std::vector<std::string>{"*"}),
-                    body.ttlMs.value_or(0));
-                if (mapper)
-                {
-                    std::vector<std::string> scope_vec(
-                        issued.record.scopes.begin(), issued.record.scopes.end());
-                    (void)co_await mapper->save_api_key(saas_api_key_record{
-                        .key_id = issued.record.key_id,
-                        .tenant_id = issued.record.tenant_id,
-                        .name = issued.record.name,
-                        .prefix = issued.record.prefix,
-                        .key_hash = issued.record.key_hash,
-                        .scopes_json = cnetmod::json::to_document(scope_vec)
-                            .and_then([](const auto& d) {
-                                return cnetmod::json::write_document(d);
-                            })
-                            .value_or("[\"*\"]"),
-                        .expires_at_ms = issued.record.expires_at_ms,
-                        .revoked = issued.record.revoked ? 1 : 0,
-                        .created_at_ms = issued.record.created_at_ms,
-                    });
-                }
+                auto issued = co_await commands.issue(*keys, api_key_store::prepare_issue(scope, *body.name,
+                    body.scopes.value_or(std::vector<std::string>{"*"}), body.ttlMs.value_or(0)));
+                if (!issued) co_return std::unexpected{issued.error()};
                 co_return dto::create_api_key_response{
-                    .keyId = issued.record.key_id,
-                    .prefix = issued.record.prefix,
-                    .plaintext = issued.plaintext,
-                    .expiresAtMs = issued.record.expires_at_ms,
+                    .keyId = issued->record.key_id,
+                    .prefix = issued->record.prefix,
+                    .plaintext = issued->plaintext,
+                    .expiresAtMs = issued->record.expires_at_ms,
                 };
             })
             .del({
@@ -139,50 +105,28 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .tag = "saas",
                 .permission = "saas:apikey:delete",
             },
-            [keys = context.api_keys, mapper = context.mapper](const saas::tenant_scope& scope,
+            [keys = context.api_keys, commands](const saas::tenant_scope& scope,
                 const cnetmod::http::request_context& req)
                 -> cnetmod::task<web::typed_api_result<dto::revoke_api_key_response>>
             {
                 const auto id = web::route_parameter(req, "id");
-                if (id.empty() || !keys->revoke(scope, id))
-                    co_return std::unexpected{error_code::request_not_found};
-                if (mapper)
-                {
-                    if (const auto rec = keys->find_by_id(id))
-                    {
-                        std::vector<std::string> scope_vec(
-                            rec->scopes.begin(), rec->scopes.end());
-                        (void)co_await mapper->save_api_key(saas_api_key_record{
-                            .key_id = rec->key_id,
-                            .tenant_id = rec->tenant_id,
-                            .name = rec->name,
-                            .prefix = rec->prefix,
-                            .key_hash = rec->key_hash,
-                            .scopes_json = cnetmod::json::to_document(scope_vec)
-                                .and_then([](const auto& d) {
-                                    return cnetmod::json::write_document(d);
-                                })
-                                .value_or("[\"*\"]"),
-                            .expires_at_ms = rec->expires_at_ms,
-                            .revoked = 1,
-                            .created_at_ms = rec->created_at_ms,
-                        });
-                    }
-                }
+                auto result = co_await commands.revoke(*keys, scope, id);
+                if (!result) co_return std::unexpected{result.error()};
                 co_return dto::revoke_api_key_response{.revoked = true};
             });
     }
 
-    if (context.capsules && context.webhooks)
+    if (contract || (context.capsules && context.webhooks))
     {
-        auto store = context.webhook_store
-            ? context.webhook_store
-            : std::make_shared<webhook_resource_store>();
-
-        // Declarative multi-tenant CRUD (list / read / update / delete) with
-        // compile-time field firewall hiding encrypted_secret and per-endpoint pagination bounds.
-        auto service = std::make_shared<webhook_resource_service>(store, context.webhooks);
-        web::service_api{api, service}.crud<detail::webhook_resource_spec>([](auto& resource) {
+        std::shared_ptr<webhook_resource_service> service;
+        if (!contract)
+        {
+            auto store = context.webhook_store ? context.webhook_store : std::make_shared<webhook_resource_store>();
+            service = std::make_shared<webhook_resource_service>(std::move(store), context.webhooks);
+        }
+        auto hooks = contract ? web::service_api<webhook_resource_service>::offline(routes, context.openapi)
+                              : web::service_api{api, service};
+        hooks.crud<detail::webhook_resource_spec>([](auto& resource) {
             resource.without(web::crud_op::create)
                 .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
                 .strict_pagination(true);
@@ -246,7 +190,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
             });
     }
 
-    if (context.capsules && context.workspaces)
+    if (contract || (context.capsules && context.workspaces))
     {
         api.post<dto::create_invite_request>({
                 .path = "/api/v1/saas/workspaces/invites",
@@ -256,36 +200,24 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:workspace:invite",
                 .success_status = 201,
             },
-            [workspaces = context.workspaces, mapper = context.mapper](const saas::tenant_scope& scope,
+            [workspaces = context.workspaces, commands](const saas::tenant_scope& scope,
                 const dto::create_invite_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_invite_response>>
             {
-                const auto invite = workspaces->create_invite(scope, *body.email,
-                    body.role.value_or("member"), body.deptId.value_or(0),
-                    body.ttlMs.value_or(86'400'000));
-                if (mapper)
-                {
-                    (void)co_await mapper->save_invite(saas_workspace_invite_record{
-                        .token = invite.token,
-                        .tenant_id = invite.tenant_id,
-                        .email = invite.email,
-                        .role = invite.role,
-                        .dept_id = invite.dept_id,
-                        .expires_at_ms = invite.expires_at_ms,
-                        .accepted = invite.accepted ? 1 : 0,
-                        .created_at = cnetboot::framework::now_ms(),
-                    });
-                }
+                auto invite = co_await commands.invite(*workspaces,
+                    saas::workspace_directory::prepare_create_invite(scope, *body.email,
+                        body.role.value_or("member"), body.deptId.value_or(0), body.ttlMs.value_or(86'400'000)));
+                if (!invite) co_return std::unexpected{invite.error()};
                 co_return dto::create_invite_response{
-                    .token = invite.token,
-                    .tenantId = invite.tenant_id,
-                    .role = invite.role,
-                    .expiresAtMs = invite.expires_at_ms,
+                    .token = invite->token,
+                    .tenantId = invite->tenant_id,
+                    .role = invite->role,
+                    .expiresAtMs = invite->expires_at_ms,
                 };
             });
     }
 
-    if (context.capsules && context.jobs)
+    if (contract || (context.capsules && context.jobs))
     {
         api.get({
                 .path = "/api/v1/saas/jobs/:id",
@@ -312,7 +244,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
             });
     }
 
-    if (context.capsules && context.lifecycle)
+    if (contract || (context.capsules && context.lifecycle))
     {
         api.post<dto::tenant_action_request>({
                 .path = "/api/v1/saas/tenants/suspend",
@@ -334,7 +266,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 };
             });
 
-        if (context.storage)
+        if (contract || context.storage)
         {
             api.post<dto::tenant_action_request>({
                     .path = "/api/v1/saas/tenants/export",
@@ -364,12 +296,13 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
         }
     }
 
-    if (context.capsules && context.storage)
+    if (contract || (context.capsules && context.storage))
     {
         declare_file_routes(routes, {
             .capsules = context.capsules,
             .storage = context.storage,
             .openapi = context.openapi,
+            .mode = context.mode,
         });
     }
 }

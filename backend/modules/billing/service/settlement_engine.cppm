@@ -14,7 +14,6 @@ import cnetboot.billing.service.payment_rail;
 
 export namespace cnetboot::billing {
 
-
 struct plan_definition
 {
     std::string plan_id;
@@ -24,7 +23,6 @@ struct plan_definition
     std::int64_t included_gas{0};
     cnetboot::framework::saas::tenant_capsule capsule_template;
 };
-
 
 enum class subscription_status
 {
@@ -48,7 +46,6 @@ enum class subscription_status
     return "trialing";
 }
 
-
 struct subscription_record
 {
     std::string subscription_id;
@@ -60,7 +57,6 @@ struct subscription_record
     std::int64_t current_period_end_ms{};
     bool cancel_at_period_end{false};
 };
-
 
 enum class invoice_status
 {
@@ -84,7 +80,6 @@ enum class invoice_status
     return "open";
 }
 
-
 struct invoice_record
 {
     std::string invoice_id;
@@ -106,7 +101,6 @@ struct invoice_record
     }
 };
 
-
 enum class refund_status
 {
     pending,
@@ -125,14 +119,12 @@ enum class refund_status
     return "pending";
 }
 
-
 enum class clawback_policy
 {
     immediate_downgrade,
     period_end_downgrade,
     pro_rata_gas_only,
 };
-
 
 struct refund_record
 {
@@ -148,7 +140,6 @@ struct refund_record
     std::string idempotency_key;
 };
 
-
 struct checkout_result
 {
     invoice_record invoice;
@@ -156,13 +147,11 @@ struct checkout_result
     checkout_session session;
 };
 
-
 struct settlement_outcome
 {
     bool deduplicated{false};
     bool applied{false};
 };
-
 
 using gas_credit_fn = std::function<void(std::string_view tenant_id, std::int64_t amount)>;
 
@@ -203,6 +192,7 @@ struct settlement_commit_bundle
  */
 struct settlement_persistence_sink
 {
+    cnetboot::framework::transaction::transaction_backend* transaction{};
     std::function<cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>(
         const invoice_record&, const subscription_record&, const checkout_session&)> commit_checkout;
     std::function<cnetmod::task<std::expected<std::optional<checkout_session>, cnetboot::framework::error::error_code>>(
@@ -247,7 +237,6 @@ struct settlement_persistence_sink
         std::string_view)> load_refund;
 };
 
-
 /**
  * @brief Platform-owned billing, subscription, guarded refund, and push/pull settlement engine.
  */
@@ -259,8 +248,7 @@ public:
         gas_credit_fn gas_creditor = {},
         cnetboot::framework::saas::event_spine* events = nullptr) noexcept;
 
-    void set_persistence_sink(settlement_persistence_sink sink) noexcept;
-    void set_transaction_backend(cnetboot::framework::transaction::transaction_backend* backend) noexcept;
+    void set_persistence_sink(settlement_persistence_sink sink);
     void set_gas_clawback(gas_credit_fn clawback) noexcept;
     void hydrate(const billing_snapshot& snapshot);
     // Per-instance maintenance, independent of the distributed reconciliation job.
@@ -320,7 +308,6 @@ private:
     gas_credit_fn gas_creditor_;
     gas_credit_fn gas_clawback_;
     cnetboot::framework::saas::event_spine* events_{nullptr};
-    cnetboot::framework::transaction::transaction_backend* tx_backend_{nullptr};
     settlement_persistence_sink sink_;
     billing_ledger ledger_;
 

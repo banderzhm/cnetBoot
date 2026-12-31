@@ -71,6 +71,31 @@ struct contract
     std::function<std::optional<std::string>(std::string_view, bool)> render;
 };
 
+// The original HTTP URL always wins on HTTP endpoints.
+inline auto route_parameter(const cnetmod::http::request_context& req, std::string_view key)
+    -> std::string_view
+{
+    const auto* ep = req.endpoint();
+    const auto* binding = ep ? ep->metadata.find<contract>() : nullptr;
+    if (!binding || req.path() != binding->rpc_path) return req.param(key);
+    if (const auto* args = req.scope().find<arguments>())
+        if (auto it = args->path.find(key); it != args->path.end()) return it->second;
+    std::string name{key};
+    for (auto& ch : name)
+        if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+    return req.get_header("x-cnetboot-path-" + name);
+}
+
+inline auto route_query(const cnetmod::http::request_context& req) -> std::string_view
+{
+    const auto* ep = req.endpoint();
+    const auto* binding = ep ? ep->metadata.find<contract>() : nullptr;
+    if (const auto* args = req.scope().find<arguments>(); args && !args->query.empty())
+        return args->query;
+    return binding && req.path() == binding->rpc_path
+        ? req.get_header("x-cnetboot-query") : req.query_string();
+}
+
 using scalar = std::variant<std::string, std::uint64_t, double, float>;
 using receiver = std::function<bool(const field&, scalar)>;
 auto scan(std::span<const field>, std::string_view, const receiver&) -> bool;
@@ -82,6 +107,14 @@ auto prepare(cnetmod::http::request_context&, const contract&) -> cnetmod::task<
 auto payload(std::string_view bytes, format input, std::size_t limit) -> std::optional<std::string_view>;
 auto enabled() noexcept -> bool;
 auto definition(std::string_view name, std::span<const field> fields) -> std::string;
+inline bool declare_definition(std::map<std::string, std::string>& catalog,
+    const std::string& key, std::string body)
+{
+    auto [it, added] = catalog.try_emplace(key, std::move(body));
+    if (!added && it->second != body)
+        throw std::logic_error("ambiguous DTO name " + key);
+    return added;
+}
 auto export_proto(const cnetmod::http::router& routes) -> std::string;
 auto decode(std::span<const field> fields, std::string_view bytes) -> std::optional<values>;
 auto encode(const values& fields) -> std::string;
@@ -100,7 +133,6 @@ auto adapt_errors() -> cnetmod::http::middleware_fn;
 using operation = std::function<cnetmod::task<std::optional<std::string>>(std::string_view)>;
 auto invoke(cnetmod::http::request_context& req, const contract& binding,
     negotiation media, int success, operation handler) -> cnetmod::task<void>;
-
 
 auto resolve(std::string_view name, std::vector<field> fields,
     std::string_view history) -> std::vector<field>;
@@ -307,11 +339,7 @@ struct message
     static auto declare(std::map<std::string, std::string>& catalog) -> std::string
     {
         auto key = codec::name<T>();
-        auto body = definition(key, fields());
-        auto [it, added] = catalog.emplace(key, body);
-        if (!added && it->second != body)
-            throw std::logic_error("ambiguous DTO name " + key);
-        if (added)
+        if (declare_definition(catalog, key, definition(key, fields())))
             visit([&]<std::size_t I, class V> {
                 using U = codec::base<V>;
                 if constexpr (codec::nested<U>)
@@ -419,7 +447,7 @@ struct message<std::variant<Ts...>>
     {
         auto body = "message " + key() + " {\n  oneof selection {\n";
         for (auto& f : fields()) body += std::format("    {} {} = {};\n", f.type, f.name, f.number);
-        if (catalog.emplace(key(), body + "  }\n}\n\n").second)
+        if (declare_definition(catalog, key(), body + "  }\n}\n\n"))
             ([]<class U>(auto& all) {
                 if constexpr (codec::nested<U>) message<U>::declare(all);
             }.template operator()<Ts>(catalog), ...);

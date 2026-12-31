@@ -52,6 +52,8 @@ import cnetboot.billing.service.settlement_engine;
 import cnetboot.billing.controller.billing_routes;
 import cnetboot.framework.saas.async_job;
 import cnetboot.tenant.service.api_key_webhook;
+import cnetboot.tenant.service.commands;
+import cnetboot.tenant.domain.records;
 import cnetboot.tenant.service.webhook_resource_store;
 import cnetboot.tenant.controller.tenant_control_routes;
 import cnetboot.tenant.controller.oidc_auth_routes;
@@ -444,6 +446,12 @@ struct demo_flag_spec
         web::fields<&entity::key, &entity::enabled>;
 };
 
+struct archived_flag_spec : demo_flag_spec
+{
+    static constexpr std::string_view base_path = "/api/v1/demo/archived";
+    static constexpr std::string_view resource_name = "archived_flag";
+};
+
 using test_models::demo_approve_req;
 using test_models::demo_approve_resp;
 using test_models::demo_stats_resp;
@@ -511,6 +519,16 @@ void check_composable_resource_engine(checklist& expect)
     auto store = std::make_shared<in_memory_flag_store>();
     web::api_router api{routes, openapi, capsules};
 
+    cnetmod::http::router shared;
+    auto schema = std::make_shared<web::openapi_builder>();
+    web::api_router shared_api{shared, schema, capsules};
+    web::service_api{shared_api, store}.crud<demo_flag_spec>();
+    web::service_api{shared_api, store}.crud<archived_flag_spec>();
+    expect.check(schema->operations().size() == 10 &&
+        std::ranges::any_of(schema->operations(), [](const auto& op) {
+            return op.operation_id == "archived_flag_list";
+        }), "resources sharing one tag retain distinct operation IDs");
+
     cnetmod::http::router offline;
     web::service_api<in_memory_flag_store>::offline(offline).crud();
     cnetmod::http::router live;
@@ -559,11 +577,19 @@ void check_composable_resource_engine(checklist& expect)
         return false;
     };
 
+    {
+        web::openapi_builder isolated;
+        isolated.add_operation({.method = "GET", .path = "/first", .operation_id = "shared"});
+        bool rejected = false;
+        try { isolated.add_operation({.method = "GET", .path = "/second", .operation_id = "shared"}); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        expect.check(rejected, "duplicate operation IDs fail before SDK generation");
+    }
     const auto rpc = web::wire::enabled();
     const auto count = 7u * (1u + rpc + !web::wire::stream_name("/cnetboot.v1.DemoFlagService/DemoFlagRead").empty());
     expect.check(routes.endpoints().size() == count &&
             (!rpc || (has_perm(cnetmod::http::http_method::POST, "/cnetboot.v1.DemoFlagService/DemoFlagRead", "demo:flag:read") &&
-                      has_perm(cnetmod::http::http_method::POST, "/cnetboot.v1.DemoFlagService/DemoFlagStats", "demo:flag:read"))) &&
+                      has_perm(cnetmod::http::http_method::POST, "/cnetboot.v1.DemoFlagService/DemoFlagCollectionStats", "demo:flag:read"))) &&
             has_perm(cnetmod::http::http_method::POST, "/api/v1/demo/flags", "demo:flag:create") &&
             has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags", "demo:flag:list") &&
             has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags/:id", "demo:flag:read") &&
@@ -645,10 +671,10 @@ void check_composable_resource_engine(checklist& expect)
     const auto ts_sdk = web::emit_typescript_sdk(*openapi);
     const auto docs_html = web::render_docs_html("cnetBoot SaaS API", "/openapi.json");
     expect.check(ts_sdk.contains("export class CnetBootClient") &&
-            ts_sdk.contains("export type DemoFlagApproveRequest") &&
+            ts_sdk.contains("export type DemoFlagMemberApproveRequest") &&
             ts_sdk.contains("reason: string;") &&
             ts_sdk.contains("force?: boolean;") &&
-            ts_sdk.contains("export type DemoFlagStatsResponse") &&
+            ts_sdk.contains("export type DemoFlagCollectionStatsResponse") &&
             ts_sdk.contains("/api/v1/demo/flags/${encodeURIComponent(String(id))}/approve") &&
             ts_sdk.contains("page?: number;") &&
             docs_html.contains("/openapi.json"),
@@ -851,7 +877,7 @@ void check_in_process_e2e_pipeline(checklist& expect)
             "strict pagination rejects out-of-range requests over both transports");
         auto binary = call("List", {});
         expect.check(binary.body.size() > 5 && binary.body.contains("rpc_flag"), "binary page contains projected rows");
-        auto approved_rpc = call("Approve", R"({"id":"2","reason":"ok"})", "tenant-a", "application/grpc+json");
+        auto approved_rpc = call("MemberApprove", R"({"id":"2","reason":"ok"})", "tenant-a", "application/grpc+json");
         expect.check(approved_rpc.body.contains(R"("approved":true)"), "member action resolves RPC path and DTO");
         auto deleted = call("Delete", id);
         expect.check(deleted.body.size() == 5 && client.get("/api/v1/demo/flags/2").status == 404,
@@ -1648,11 +1674,19 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
     const auto empty_page = client.get("/api/v1/saas/webhooks?page=2&pageSize=1");
     expect.check(empty_page.body.contains(R"("items":[])") && empty_page.body.contains(R"("total":1)"),
         "webhook pagination slices rows without changing the filtered total");
-    auto change = client.request("PATCH", hook,
-        R"({"endpoint_url":"https://new.acme.test","events_json":"[\"paid\"]"})",
-        {{"Content-Type", "application/json"}});
-    expect.check(change.status == 200 && deliver("paid") == 1 && deliver("unrelated") == 0 &&
-        delivered_to == "https://new.acme.test", "HTTP PATCH updates live webhook routing and event filters");
+    std::barrier start{2};
+    int first_status{}, second_status{};
+    auto patch = [&](std::string body, int& status) {
+        start.arrive_and_wait();
+        status = client.request("PATCH", hook, std::move(body),
+            {{"Content-Type", "application/json"}}).status;
+    };
+    {
+        std::jthread first{patch, R"({"endpoint_url":"https://new.acme.test"})", std::ref(first_status)};
+        std::jthread second{patch, R"({"events_json":"[\"paid\"]"})", std::ref(second_status)};
+    }
+    expect.check(first_status == 200 && second_status == 200 && deliver("paid") == 1 && deliver("unrelated") == 0 &&
+        delivered_to == "https://new.acme.test", "concurrent PATCH preserves both webhook routing and event filters");
     if (web::wire::enabled())
     {
         auto patch = web::wire::encode({{1, std::uint64_t{0}}, {4, std::string{"whsub-acme"}}});
@@ -1793,6 +1827,29 @@ void check_outbound_http_and_lifecycle(checklist& expect)
     caps.put({.tenant_id = "acme", .plan = "pro"});
     const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, "acme");
     const auto issued = keys_before.issue(scope, "ci-bot", {"saas:read"});
+
+    struct unavailable_mapper
+    {
+        auto save_api_key(const tenant::saas_api_key_record&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            co_return std::unexpected{"write failed"};
+        }
+        auto save_invite(const tenant::saas_workspace_invite_record&) -> cnetmod::task<std::expected<void, std::string>>
+        {
+            co_return std::unexpected{"write failed"};
+        }
+    };
+    tenant::tenant_commands failed{std::make_shared<unavailable_mapper>()};
+    auto pending = tenant::api_key_store::prepare_issue(scope, "pending", {"saas:read"});
+    expect.check(!cnetmod::sync_wait(failed.issue(keys_before, pending)) &&
+        !keys_before.find_by_id(pending.record.key_id), "failed insert does not publish an API key");
+    expect.check(!cnetmod::sync_wait(failed.revoke(keys_before, scope, issued.record.key_id)) &&
+        keys_before.authenticate(issued.plaintext).has_value(), "failed revoke leaves the committed state intact");
+    saas::workspace_directory directory;
+    auto pending_invite = saas::workspace_directory::prepare_create_invite(
+        scope, "test@example.org", "member", 7, 60000, 1000);
+    expect.check(!cnetmod::sync_wait(failed.invite(directory, pending_invite)) &&
+        !directory.accept_invite(pending_invite.token, 42, 2000), "failed invite remains unpublished");
 
     tenant::api_key_store keys_after_restart;
     keys_after_restart.hydrate(issued.record);

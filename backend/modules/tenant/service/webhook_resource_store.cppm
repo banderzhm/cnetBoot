@@ -90,6 +90,20 @@ public:
         co_return entity;
     }
 
+    auto patch(saas_webhook_record row, bool endpoint, bool events, bool enabled)
+        -> cnetmod::task<std::expected<saas_webhook_record, framework::error::error_code>>
+    {
+        if (mapper_)
+        {
+            auto saved = co_await mapper_->patch_webhook(row, endpoint, events, enabled);
+            if (!saved) co_return std::unexpected{framework::error::error_code::system_internal_error};
+            if (!*saved) co_return std::unexpected{framework::error::error_code::request_not_found};
+            row = std::move(**saved);
+        }
+        hydrate(row);
+        co_return row;
+    }
+
     [[nodiscard]] auto remove(std::string_view tenant_id, const std::string& id)
         -> cnetmod::task<std::expected<bool, cnetboot::framework::error::error_code>>
     {
@@ -161,23 +175,29 @@ public:
         co_return saved;
     }
 
-    auto save(saas_webhook_record entity, bool is_create) -> cnetmod::task<result>
+    template<class Merge, class Present>
+    auto patch(std::string_view tenant, const std::string& id, Merge merge, Present present)
+        -> cnetmod::task<result>
     {
-        if (is_create || entity.endpoint_url.empty() || (entity.enabled != 0 && entity.enabled != 1))
-            co_return std::unexpected{error_code::request_invalid_argument};
-        auto events = cnetmod::json::parse<std::vector<std::string>>(entity.events_json);
-        if (!events || events->empty())
-            co_return std::unexpected{error_code::request_invalid_argument};
-        auto& gate = writer(entity.subscription_id);
+        auto& gate = writer(id);
         co_await gate.lock();
         cnetmod::async_lock_guard guard{gate, std::adopt_lock};
-        const auto current = co_await store_->find(entity.tenant_id, entity.subscription_id);
+        auto current = co_await store_->find(tenant, id);
         if (!current) co_return std::unexpected{current.error()};
         if (!*current) co_return std::unexpected{error_code::request_not_found};
-        entity.encrypted_secret = (**current).encrypted_secret;
-        entity.created_at = (**current).created_at;
-        auto saved = co_await store_->save(std::move(entity), false);
+        auto& entity = **current;
+        if (auto failure = merge(entity)) co_return std::unexpected{*failure};
+        if (entity.endpoint_url.empty() || (entity.enabled != 0 && entity.enabled != 1))
+            co_return std::unexpected{error_code::request_invalid_argument};
+        auto events = cnetmod::json::parse<std::vector<std::string>>(entity.events_json);
+        if (!events || events->empty()) co_return std::unexpected{error_code::request_invalid_argument};
+        auto saved = co_await store_->patch(std::move(entity),
+            present.template operator()<&saas_webhook_record::endpoint_url>(),
+            present.template operator()<&saas_webhook_record::events_json>(),
+            present.template operator()<&saas_webhook_record::enabled>());
         if (!saved) co_return std::unexpected{saved.error()};
+        events = cnetmod::json::parse<std::vector<std::string>>(saved->events_json);
+        if (!events) co_return std::unexpected{error_code::system_internal_error};
         dispatcher_->update_subscription({
             .subscription_id = saved->subscription_id, .tenant_id = saved->tenant_id,
             .endpoint_url = saved->endpoint_url, .events = {events->begin(), events->end()},

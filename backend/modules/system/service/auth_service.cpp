@@ -80,6 +80,27 @@ auto auth_service::issue_token(std::int64_t user_id,
     };
 }
 
+auto auth_service::check_email_available(const std::string& email)
+    -> cnetmod::task<std::expected<void, error_code>>
+{
+    cnetmod::orm::query_wrapper<sys_user> legacy_name;
+    legacy_name.eq(&sys_user::user_name, email);
+    auto occupied = co_await users_->exists(legacy_name);
+    if (!occupied.ok())
+        co_return std::unexpected{error_code::upstream_unavailable};
+    if (!occupied.data.empty() && occupied.data.front())
+        co_return std::unexpected{error_code::user_conflict};
+
+    cnetmod::orm::query_wrapper<sys_user> email_query;
+    email_query.eq(&sys_user::email, email);
+    auto existing = co_await users_->exists(email_query);
+    if (!existing.ok())
+        co_return std::unexpected{error_code::upstream_unavailable};
+    if (!existing.data.empty() && existing.data.front())
+        co_return std::unexpected{error_code::user_conflict};
+    co_return std::expected<void, error_code>{};
+}
+
 auto auth_service::register_email(email_registration_request credentials)
     -> cnetmod::task<std::expected<email_registration_response, error_code>>
 {
@@ -88,21 +109,8 @@ auto auth_service::register_email(email_registration_request credentials)
         !valid_registration_password(credentials.password))
         co_return std::unexpected{error_code::request_invalid_argument};
 
-    cnetmod::orm::query_wrapper<sys_user> legacy_name;
-    legacy_name.eq(&sys_user::user_name, credentials.email);
-    auto occupied = co_await users_->exists(legacy_name);
-    if (!occupied.ok())
-        co_return std::unexpected{error_code::upstream_unavailable};
-    if (!occupied.data.empty() && occupied.data.front())
-        co_return std::unexpected{error_code::user_conflict};
-
-    cnetmod::orm::query_wrapper<sys_user> email_query;
-    email_query.eq(&sys_user::email, credentials.email);
-    auto existing = co_await users_->exists(email_query);
-    if (!existing.ok())
-        co_return std::unexpected{error_code::upstream_unavailable};
-    if (!existing.data.empty() && existing.data.front())
-        co_return std::unexpected{error_code::user_conflict};
+    if (auto available = co_await check_email_available(credentials.email); !available)
+        co_return std::unexpected{available.error()};
 
     auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(
@@ -180,21 +188,8 @@ auto auth_service::claim_guest(std::int64_t user_id,
         !user.email.ends_with(options_.guest_email_domain))
         co_return std::unexpected{error_code::auth_forbidden};
 
-    cnetmod::orm::query_wrapper<sys_user> legacy_name;
-    legacy_name.eq(&sys_user::user_name, credentials.email);
-    auto occupied = co_await users_->exists(legacy_name);
-    if (!occupied.ok())
-        co_return std::unexpected{error_code::upstream_unavailable};
-    if (!occupied.data.empty() && occupied.data.front())
-        co_return std::unexpected{error_code::user_conflict};
-
-    cnetmod::orm::query_wrapper<sys_user> email_query;
-    email_query.eq(&sys_user::email, credentials.email);
-    auto existing = co_await users_->exists(email_query);
-    if (!existing.ok())
-        co_return std::unexpected{error_code::upstream_unavailable};
-    if (!existing.data.empty() && existing.data.front())
-        co_return std::unexpected{error_code::user_conflict};
+    if (auto available = co_await check_email_available(credentials.email); !available)
+        co_return std::unexpected{available.error()};
 
     auto& executor = dependencies_.executor;
     auto encoded = co_await cnetmod::security::hash_password(

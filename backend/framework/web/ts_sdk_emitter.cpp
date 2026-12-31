@@ -182,6 +182,7 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
     std::set<std::string, std::less<>> emitted_interfaces;
     for (const auto& op : openapi.operations())
     {
+        if (op.external_callback) continue;
         const auto base_name = to_pascal_case(
             op.operation_id.empty() ? std::format("{}_{}", op.method, op.path) : op.operation_id);
 
@@ -247,12 +248,13 @@ auto emit_typescript_sdk(const openapi_builder& openapi) -> std::string
     std::set<std::string, std::less<>> used_methods;
     for (const auto& op : openapi.operations())
     {
+        if (op.external_callback) continue;
         const auto raw_id = op.operation_id.empty()
             ? std::format("{}_{}", op.method, op.path)
             : op.operation_id;
         auto method_name = to_camel_case(raw_id);
         if (!used_methods.insert(method_name).second)
-            method_name.append(to_pascal_case(op.method));
+            throw std::logic_error("ambiguous SDK method " + method_name);
 
         const auto pascal_name = to_pascal_case(raw_id);
         const auto http_method = upper_method(op.method);

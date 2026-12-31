@@ -48,14 +48,4 @@ auto project(const cnetboot::chat::chat_message& value) -> chat_message_response
     return result;
 }
 
-auto to_document(const chat_session_response& value) -> cnetmod::json::document
-{
-    return cnetmod::json::to_document(value).value_or(cnetmod::json::document{});
-}
-
-auto to_document(const chat_message_response& value) -> cnetmod::json::document
-{
-    return cnetmod::json::to_document(value).value_or(cnetmod::json::document{});
-}
-
 } // namespace cnetboot::chat::dto

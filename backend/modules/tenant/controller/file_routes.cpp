@@ -119,12 +119,12 @@ struct byte_range
 
 void declare_file_routes(cnetmod::http::router& routes, file_routes_context context)
 {
-    if (!context.capsules || !context.storage)
+    if (context.mode == web::route_mode::live && (!context.capsules || !context.storage))
         return;
 
     web::api_router api{routes, context.openapi, context.capsules};
 
-    api.raw_put({
+    api.raw_put<dto::file_upload_response>({
             .path = "/api/v1/files",
             .summary = "Upload a tenant-scoped file to local or S3 object storage (?key=<path>)",
             .operation_id = "uploadTenantFile",
@@ -409,7 +409,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
             };
         });
 
-    api.raw_put({
+    api.raw_put<dto::multipart_part_response>({
             .path = "/api/v1/files/multipart/:uploadId/parts/:partNumber",
             .summary = "Upload or overwrite one numbered part of a multipart upload",
             .operation_id = "uploadMultipartFilePart",
@@ -461,7 +461,7 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
                 cnetmod::http::status::ok);
         });
 
-    api.raw_post({
+    api.raw_post<void, dto::file_upload_response>({
             .path = "/api/v1/files/multipart/:uploadId/complete",
             .summary = "Stream-merge all uploaded parts into the final tenant file",
             .operation_id = "completeMultipartFileUpload",

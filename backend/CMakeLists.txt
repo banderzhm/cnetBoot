@@ -86,7 +86,9 @@ target_link_libraries(cnetboot_tenant_bootstrap PUBLIC
     cnetmod::application
     cnetmod::http
     cnetmod::redis
-    cnetboot::platform
+    cnetboot::platform_tenancy
+    cnetboot::platform_metering
+    cnetboot::platform_eventing
     cnetboot::tenant
     cnetboot::tenant_web)
 
@@ -188,7 +190,7 @@ if(CNETBOOT_BUILD_SERVER)
         cnetmod::runtime
         cnetboot::bootstrap)
 
-    if(CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
+    if(CNETBOOT_SERVER_PROFILE STREQUAL "full" AND CNETBOOT_ENABLE_GRPC AND TARGET cnetmod::grpc)
         add_custom_target(cnetboot_update_proto
             COMMAND cnetboot_server export-artifacts --out "${CMAKE_CURRENT_BINARY_DIR}/contracts"
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different

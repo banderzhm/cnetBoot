@@ -67,12 +67,6 @@ void print_version(std::string_view app_name, bool json_output)
         app_name, CNETBOOT_VERSION_STR, CNETBOOT_GIT_SHA_STR, CNETBOOT_BUILD_TIME_STR, CNETBOOT_MQ_BACKENDS_STR);
 }
 
-struct offline_contract_bundle
-{
-    cnetmod::http::router routes;
-    std::shared_ptr<web::openapi_builder> openapi;
-};
-
 [[nodiscard]] auto build_full_catalog(const bootstrap_options& options)
     -> std::vector<std::shared_ptr<cnetboot_module>>
 {
@@ -106,7 +100,7 @@ struct offline_contract_bundle
 [[nodiscard]] auto validate_catalog(std::vector<std::shared_ptr<cnetboot_module>>& catalog)
     -> bool
 {
-    std::set<std::string> names{"rpc_stream_registry"};
+    std::set<std::string> names{"host_finalizer"};
     for (const auto& mod : catalog)
     {
         if (!mod || mod->name().empty() || !names.emplace(mod->name()).second)
@@ -154,27 +148,6 @@ auto describe_catalog(const std::vector<std::shared_ptr<cnetboot_module>>& catal
     return cnetmod::json::object({{"modules", std::move(modules)}, {"rpc", web::wire::enabled()}});
 }
 
-[[nodiscard]] auto build_offline_contract_bundle(
-    const std::vector<std::shared_ptr<cnetboot_module>>& catalog,
-    const bootstrap_options& options) -> offline_contract_bundle
-{
-    offline_contract_bundle bundle;
-    bundle.openapi = std::make_shared<web::openapi_builder>(
-        web::openapi_info{.title = options.api_title, .version = options.api_version});
-
-    const offline_contract_context ctx{
-        .routes = bundle.routes,
-        .openapi = bundle.openapi,
-        .capsules = std::make_shared<saas::tenant_capsule_store>(),
-        .workspaces = std::make_shared<saas::workspace_directory>(),
-    };
-    for (const auto& mod : catalog)
-        mod->declare_offline_contract(ctx);
-    if (options.declare_native_offline_contract)
-        options.declare_native_offline_contract(ctx);
-    return bundle;
-}
-
 } // namespace
 
 auto parse_cli(int argc, char** argv) -> cli_invocation
@@ -203,118 +176,35 @@ auto parse_cli(int argc, char** argv) -> cli_invocation
         }
     }
 
+    std::set<std::string> seen;
     for (; i < argc; ++i)
     {
         const std::string_view arg{argv[i]};
-        if ((arg == "--config" || arg == "-c") && i + 1 < argc)
-            cli.config_file = argv[++i];
-        else if ((arg == "--out" || arg == "-o") && i + 1 < argc)
-            cli.output_dir = argv[++i];
-        else if (arg == "--profile" && i + 1 < argc)
-            cli.profile_override = argv[++i];
-        else if (arg == "--json")
-            cli.json_output = true;
-        else if (arg == "--help" || arg == "-h")
-            cli.command = "--help";
-        else if (arg == "--version" || arg == "-v")
-            cli.command = "--version";
+        if (arg == "--help" || arg == "-h") { cli.command = "--help"; continue; }
+        if (arg == "--version" || arg == "-v") { cli.command = "--version"; continue; }
+        const auto key = arg == "-c" ? "--config" : arg == "-o" ? "--out" : arg;
+        const bool valid =
+            (key == "--config" && (cli.command == "serve" || cli.command == "doctor")) ||
+            (key == "--out" && cli.command == "export-artifacts") ||
+            (key == "--profile" && cli.command == "doctor") ||
+            (key == "--json" && (cli.command == "--version" || cli.command == "doctor"));
+        if (!valid || !seen.emplace(key).second)
+            throw std::invalid_argument(std::format("Invalid or repeated option '{}' for {}", arg, cli.command));
+        if (key == "--json") { cli.json_output = true; continue; }
+        if (++i >= argc || !argv[i][0] || argv[i][0] == '-')
+            throw std::invalid_argument(std::format("Missing value for '{}'", arg));
+        if (key == "--config") cli.config_file = argv[i];
+        else if (key == "--out") cli.output_dir = argv[i];
+        else cli.profile_override = argv[i];
     }
     return cli;
 }
 
 auto run(std::string configuration_file, const bootstrap_options& options) -> int
 {
-    auto builder = app::application_builder{options.app_name}
-                       .configuration_file(configuration_file)
-                       .enable_auto_configuration();
     auto catalog = build_full_catalog(options);
     if (!validate_catalog(catalog)) return 1;
-    register_modules(builder, catalog, false);
-    if (options.register_native_modules)
-        options.register_native_modules(builder);
-
-    auto finalizer = std::make_shared<stream_registry>();
-    finalizer->verify = [catalog = std::move(catalog), options](
-        const cnetmod::http::router& routes, const web::openapi_builder& live)
-        -> std::expected<void, std::string>
-    {
-        const auto offline = build_offline_contract_bundle(catalog, options);
-        if (web::wire::export_proto(routes) != web::wire::export_proto(offline.routes))
-            return std::unexpected{"Live RPC methods differ from the offline Protobuf contract"};
-        const auto expected = cnetmod::json::write_document(offline.openapi->build_document());
-        const auto actual = cnetmod::json::write_document(live.build_document());
-        if (!expected || !actual || *expected != *actual)
-            return std::unexpected{"Live OpenAPI schema differs from the offline contract"};
-        return {};
-    };
-    builder.add_module(std::move(finalizer));
-    auto host = builder.build();
-    if (!host)
-    {
-        logger::critical{"{}: application build failed: {}",
-            options.app_name, host.error().describe()};
-        return 1;
-    }
-
-    // Publish only validated, runtime-safe sections through the native host.
-    const auto enabled = [](const char* name) {
-        const auto* flag = std::getenv(name);
-        return flag && std::string_view{flag} == "1";
-    };
-    const bool watch_config = enabled("CNETBOOT_WATCH_CONFIG");
-    std::jthread watcher;
-    if (watch_config || enabled("CNETBOOT_WATCH_LOG_LEVEL"))
-    {
-        std::error_code ec;
-        auto stamp = std::filesystem::last_write_time(configuration_file, ec);
-        const auto stats = host->components().shared<reload_stats>();
-        watcher = std::jthread([&host, stats, watch_config, file = std::filesystem::path{configuration_file}, stamp]
-            (std::stop_token stop) mutable {
-            while (!stop.stop_requested())
-            {
-                std::this_thread::sleep_for(std::chrono::milliseconds{250});
-                if (stop.stop_requested() || host->state() != app::application_state::running) continue;
-                std::error_code error;
-                auto changed = std::filesystem::last_write_time(file, error);
-                if (error || changed == stamp) continue;
-                stamp = changed;
-                if (watch_config)
-                {
-                    const auto result = host->reload_configuration();
-                    if (!result)
-                    {
-                        ++stats->rejected;
-                        logger::warn{"Configuration reload rejected"};
-                        continue;
-                    }
-                    stats->restart_required.store(result->restart_required);
-                    if (result->applied)
-                    {
-                        ++stats->applied;
-                        logger::info{"Applied runtime-safe configuration changes"};
-                    }
-                    if (result->restart_required)
-                        logger::warn{"Validated configuration, some settings require restart"};
-                    continue;
-                }
-                auto candidate = app::load_configuration(file);
-                if (!candidate || !app::validate_configuration(*candidate))
-                {
-                    logger::warn{"Rejected log level reload: invalid configuration"};
-                    continue;
-                }
-                logger::set_level(candidate->logging.level);
-                logger::info{"Reloaded logging.level from configuration file"};
-            }
-        });
-    }
-    if (const auto served = host->run(); !served)
-    {
-        logger::critical{"{}: application run failed: {}",
-            options.app_name, served.error().message()};
-        return 1;
-    }
-    return 0;
+    return run_catalog(std::move(configuration_file), std::move(catalog), options);
 }
 
 auto run_doctor(const cli_invocation& cli, const bootstrap_options& options) -> int
@@ -515,7 +405,13 @@ auto run_export_artifacts(const cli_invocation& cli,
 
 auto dispatch_cli(int argc, char** argv, const bootstrap_options& options) -> int
 {
-    const auto cli = parse_cli(argc, argv);
+    cli_invocation cli;
+    try { cli = parse_cli(argc, argv); }
+    catch (const std::invalid_argument& error)
+    {
+        std::println(std::cerr, "{}: {}", options.app_name, error.what());
+        return 2;
+    }
     if (cli.command == "--help")
     {
         print_help(options.app_name);
