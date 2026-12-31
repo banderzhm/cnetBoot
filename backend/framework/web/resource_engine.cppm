@@ -26,6 +26,7 @@ import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.error_response;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.query;
+import cnetboot.framework.web.wire;
 import cnetboot.framework.web.schema_reflect;
 
 export namespace cnetboot::framework::web {
@@ -54,11 +55,15 @@ public:
     using custom_op_fn = std::function<cnetmod::task<api_result>(
         const cnetboot::framework::saas::tenant_scope&, cnetmod::http::request_context&)>;
 
-    resource_builder(api_router& api, std::shared_ptr<Store> store)
+    using mutation_op_fn = std::function<cnetmod::task<api_result>(
+        const cnetboot::framework::saas::tenant_scope&, cnetmod::http::request_context&,
+        const cnetmod::json::document&)>;
+
+    resource_builder(api_router& api, std::shared_ptr<Store> store, bool offline = false)
         : api_{&api},
           store_{std::move(store)}
     {
-        if (!store_)
+        if (!store_ && !offline)
             throw std::invalid_argument{"resource_builder requires a non-null store"};
     }
 
@@ -101,6 +106,13 @@ public:
     /// Replaces the default POST create handler.
     auto override_create(custom_op_fn fn) -> resource_builder&
     {
+        return override_create([fn = std::move(fn)](const auto& scope, auto& req, const auto&) {
+            return fn(scope, req);
+        });
+    }
+
+    auto override_create(mutation_op_fn fn) -> resource_builder&
+    {
         create_override_ = std::move(fn);
         return *this;
     }
@@ -114,6 +126,13 @@ public:
 
     /// Replaces the default PATCH /:id handler.
     auto override_update(custom_op_fn fn) -> resource_builder&
+    {
+        return override_update([fn = std::move(fn)](const auto& scope, auto& req, const auto&) {
+            return fn(scope, req);
+        });
+    }
+
+    auto override_update(mutation_op_fn fn) -> resource_builder&
     {
         update_override_ = std::move(fn);
         return *this;
@@ -142,92 +161,30 @@ public:
             Handler&, const cnetboot::framework::saas::tenant_scope&,
             const entity_type&, const ReqDto&>>;
 
-        const auto full_path = std::format("{}{}", Spec::base_path, suffix);
-        const auto perm = make_perm(action_perm);
-        if (summary.empty())
-            summary = std::format("{} {}", method, full_path);
-
-        pending_custom_.push_back([this, method = std::move(method),
-                                   full_path = std::move(full_path),
-                                   perm = std::move(perm),
-                                   action_perm = std::move(action_perm),
-                                   summary = std::move(summary),
-                                   fn = std::forward<Handler>(handler)]() mutable
-        {
-            if (auto& oa = api_->openapi())
-            {
-                openapi_operation op{
-                    .method = method,
-                    .path = api_router::format_openapi_path(full_path),
-                    .summary = summary,
-                    .operation_id = std::format("{}_{}", Spec::tag, action_perm),
-                    .tags = {std::string{Spec::tag}},
-                    .permission = perm,
-                    .requires_auth = true,
-                    .success_status = 200,
-                    .request_schema = json_schema_for<ReqDto>(),
-                };
-                if constexpr (!std::same_as<RespT, void> &&
-                    !std::same_as<std::remove_cvref_t<RespT>, cnetmod::json::document>)
-                    op.response_schema = json_schema_for<RespT>();
-                oa->add_operation(std::move(op));
-            }
-
-            auto capsules = api_->capsules();
-            auto store = store_;
-            api_route_spec spec{.path = full_path, .permission = perm};
-            detail::register_by_method(
-                api_->raw_router(), method, full_path,
-                [capsules = std::move(capsules), store = std::move(store),
-                 fn = std::move(fn)](cnetmod::http::request_context& req)
-                    -> cnetmod::task<void>
+        auto spec = action_spec(method, suffix, action_perm, std::move(summary));
+        pending_custom_.push_back([api = api_, store = store_, method = std::move(method),
+            spec = std::move(spec), fn = std::forward<Handler>(handler)]() mutable {
+            api->bind_unary<ReqDto>(method, std::move(spec),
+                [capsules = api->capsules(), store, fn = std::move(fn)](
+                    cnetmod::http::request_context& req, const ReqDto& body)
+                    -> cnetmod::task<typed_api_result<RespT>>
                 {
                     const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope)
-                    {
-                        respond_error(req, scope.error());
-                        co_return;
-                    }
-                    const auto id = detail::parse_resource_id<id_type>(req.param("id"));
-                    if (!id)
-                    {
-                        respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                        co_return;
-                    }
+                    if (!scope) co_return std::unexpected{scope.error()};
+                    const auto id = detail::parse_resource_id<id_type>(route_parameter(req, "id"));
+                    if (!id) co_return std::unexpected{error_code::request_invalid_argument};
                     const auto found = co_await store->find(scope->tenant_id(), *id);
-                    if (!found)
-                    {
-                        respond_error(req, found.error());
-                        co_return;
-                    }
-                    if (!found->has_value())
-                    {
-                        respond_error(req, cnetboot::framework::error::error_code::request_not_found);
-                        co_return;
-                    }
+                    if (!found) co_return std::unexpected{found.error()};
+                    if (!found->has_value()) co_return std::unexpected{error_code::request_not_found};
                     if (const auto err = check_hierarchy_access(req, **found, true))
-                    {
-                        respond_error(req, *err);
-                        co_return;
-                    }
-                    const auto body = decode_request_body<ReqDto>(
-                        co_await req.read_full_body());
-                    if (!body)
-                    {
-                        respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                        co_return;
-                    }
-                    api_router::respond_expected(req, co_await fn(*scope, **found, *body));
-                },
-                api_router::make_metadata(spec));
+                        co_return std::unexpected{*err};
+                    co_return co_await fn(*scope, **found, body);
+                });
         });
         return *this;
     }
 
-    /**
-     * @brief Registers a tenant-isolated collection-level custom action (e.g. GET /stats
-     *        backed by a custom XML Mapper aggregation).
-     */
+    /// Collection actions use the same unary pipeline and permission metadata as CRUD.
     template <typename Handler>
     auto collection_action(std::string method, std::string suffix,
         std::string action_perm, Handler&& handler,
@@ -236,54 +193,18 @@ public:
         using RespT = detail::task_expected_value_t<std::invoke_result_t<
             Handler&, const cnetboot::framework::saas::tenant_scope&,
             cnetmod::http::request_context&>>;
-
-        const auto full_path = std::format("{}{}", Spec::base_path, suffix);
-        const auto perm = make_perm(action_perm);
-        if (summary.empty())
-            summary = std::format("{} {}", method, full_path);
-
-        pending_custom_.push_back([this, method = std::move(method),
-                                   full_path = std::move(full_path),
-                                   perm = std::move(perm),
-                                   action_perm = std::move(action_perm),
-                                   summary = std::move(summary),
-                                   fn = std::forward<Handler>(handler)]() mutable
-        {
-            if (auto& oa = api_->openapi())
-            {
-                openapi_operation op{
-                    .method = method,
-                    .path = api_router::format_openapi_path(full_path),
-                    .summary = summary,
-                    .operation_id = std::format("{}_{}", Spec::tag, action_perm),
-                    .tags = {std::string{Spec::tag}},
-                    .permission = perm,
-                    .requires_auth = true,
-                    .success_status = 200,
-                };
-                if constexpr (!std::same_as<RespT, void> &&
-                    !std::same_as<std::remove_cvref_t<RespT>, cnetmod::json::document>)
-                    op.response_schema = json_schema_for<RespT>();
-                oa->add_operation(std::move(op));
-            }
-
-            auto capsules = api_->capsules();
-            api_route_spec spec{.path = full_path, .permission = perm};
-            detail::register_by_method(
-                api_->raw_router(), method, full_path,
-                [capsules = std::move(capsules),
-                 fn = std::move(fn)](cnetmod::http::request_context& req)
-                    -> cnetmod::task<void>
+        auto spec = action_spec(method, suffix, action_perm, std::move(summary));
+        pending_custom_.push_back([api = api_, method = std::move(method),
+            spec = std::move(spec), fn = std::forward<Handler>(handler)]() mutable {
+            api->bind_unary<wire::empty_request>(method, std::move(spec),
+                [capsules = api->capsules(), fn = std::move(fn)](
+                    cnetmod::http::request_context& req, const wire::empty_request&)
+                    -> cnetmod::task<typed_api_result<RespT>>
                 {
                     const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope)
-                    {
-                        respond_error(req, scope.error());
-                        co_return;
-                    }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+                    if (!scope) co_return std::unexpected{scope.error()};
+                    co_return co_await fn(*scope, req);
+                });
         });
         return *this;
     }
@@ -357,7 +278,7 @@ private:
         const auto r_dept = extract_row_dept_id(row);
         const auto r_owner = extract_row_owner_id(row);
         if (!hscope->can_read(r_tenant, r_dept, r_owner))
-            return cnetboot::framework::error::error_code::request_not_found;
+            return error_code::request_not_found;
         if (require_write && !hscope->can_write(r_tenant, r_dept, r_owner))
             return cnetboot::framework::error::error_code::auth_forbidden;
         return std::nullopt;
@@ -400,92 +321,94 @@ private:
         return std::format("{}:{}", Spec::perm_prefix, action);
     }
 
-    void record_crud_openapi(std::string_view method, std::string_view path,
-        std::string_view action, std::string summary,
-        std::optional<cnetmod::json::document> req_schema,
-        std::optional<cnetmod::json::document> resp_schema,
-        std::vector<openapi_parameter> params = {}) const
+    using error_code = cnetboot::framework::error::error_code;
+    using empty = wire::empty_request;
+    using mutation = detail::resource_message<Spec, true>;
+    using projection = detail::resource_message<Spec, false>;
+    using document = cnetmod::json::document;
+
+    static auto action_spec(std::string_view method, std::string_view suffix,
+        std::string_view permission, std::string summary) -> api_route_spec
     {
-        if (!api_->openapi())
-            return;
-        api_->openapi()->add_operation({
-            .method = std::string{method},
-            .path = api_router::format_openapi_path(path),
-            .summary = std::move(summary),
+        auto path = std::string{Spec::base_path} + std::string{suffix};
+        if (summary.empty()) summary = std::format("{} {}", method, path);
+        if (suffix.starts_with("/:id/")) suffix.remove_prefix(4);
+        if (suffix.starts_with('/')) suffix.remove_prefix(1);
+        std::string action{suffix};
+        for (auto& ch : action)
+            if (!std::isalnum(static_cast<unsigned char>(ch))) ch = '_';
+        if (action.empty()) throw std::invalid_argument("Missing resource action name");
+        return {.path = std::move(path), .summary = std::move(summary),
             .operation_id = std::format("{}_{}", Spec::tag, action),
-            .tags = {std::string{Spec::tag}},
-            .parameters = std::move(params),
-            .permission = make_perm(action),
-            .requires_auth = true,
-            .success_status = 200,
-            .request_schema = std::move(req_schema),
-            .response_schema = std::move(resp_schema),
-        });
+            .tag = std::string{Spec::tag}, .permission = make_perm(permission),
+            .rpc_operation = std::format("{}_{}", detail::resource_name<Spec>(), action)};
+    }
+
+    static auto crud_spec(const std::string& path, std::string_view action, std::string summary,
+        std::optional<document> request, std::optional<document> response,
+        std::vector<openapi_parameter> params = {}) -> api_route_spec
+    {
+        return {.path = path, .summary = std::move(summary),
+            .operation_id = std::format("{}_{}", Spec::tag, action),
+            .tag = std::string{Spec::tag}, .permission = make_perm(action),
+            .parameters = std::move(params), .request_schema = std::move(request),
+            .response_schema = std::move(response),
+            .rpc_operation = std::format("{}_{}", detail::resource_name<Spec>(), action)};
+    }
+
+    template<class Body, class Input = wire::message<Body>, class Fn>
+    void bind_override(std::string_view method, api_route_spec spec, Fn fn)
+    {
+        api_->bind_unary<Body, Input>(method, std::move(spec),
+            [capsules = api_->capsules(), fn = std::move(fn)](
+                cnetmod::http::request_context& req, const Body& body) -> cnetmod::task<api_result>
+            {
+                const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
+                if (!scope) co_return std::unexpected{scope.error()};
+                if constexpr (std::same_as<Body, document>)
+                    co_return co_await fn(*scope, req, body);
+                else
+                    co_return co_await fn(*scope, req);
+            });
     }
 
     void mount_create(const std::string& path,
         const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& capsules)
     {
-        const auto perm = make_perm("create");
-        record_crud_openapi("POST", path, "create",
+        auto spec = crud_spec(path, "create",
             std::format("Create {}", Spec::tag),
             detail::schema_for_fields<entity_type>(Spec::writable, false),
             detail::schema_for_fields<entity_type>(Spec::readable, false));
 
-        api_route_spec spec{.path = path, .permission = perm};
         if (create_override_)
         {
-            api_->raw_router().post(
-                path,
-                [capsules, fn = std::move(create_override_)](
-                    cnetmod::http::request_context& req) -> cnetmod::task<void>
-                {
-                    const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope) { respond_error(req, scope.error()); co_return; }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+            bind_override<document, mutation>("POST", std::move(spec), std::move(create_override_));
             return;
         }
 
         auto store = store_;
-        api_->raw_router().post(
-            path,
+        api_->bind_unary<document, mutation, projection>("POST", std::move(spec),
             [capsules, store = std::move(store)](
-                cnetmod::http::request_context& req) -> cnetmod::task<void>
+                cnetmod::http::request_context& req, const document& body) -> cnetmod::task<api_result>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                if (!scope) { respond_error(req, scope.error()); co_return; }
-
-                const auto parsed = cnetmod::json::parse_document(
-                    co_await req.read_full_body());
-                if (!parsed)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                if (!scope) co_return std::unexpected{scope.error()};
 
                 entity_type entity{};
-                if (!detail::apply_writable_fields(entity, *parsed, Spec::writable))
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                if (!detail::apply_writable_fields(entity, body, Spec::writable))
+                    co_return std::unexpected{error_code::request_invalid_argument};
                 // Enforce tenant & hierarchy RLS unconditionally on create.
                 stamp_hierarchy_fields(entity, req, *scope);
 
                 const auto saved = co_await store->save(std::move(entity), true);
-                if (!saved) { respond_error(req, saved.error()); co_return; }
-                api_router::respond_expected(req,
-                    api_result{detail::project_fields(*saved, Spec::readable)});
-            },
-            api_router::make_metadata(spec));
+                if (!saved) co_return std::unexpected{saved.error()};
+                co_return detail::project_fields(*saved, Spec::readable);
+            });
     }
 
     void mount_list(const std::string& path,
         const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& capsules)
     {
-        const auto perm = make_perm("list");
         auto page_schema = cnetmod::json::object({
             {"type", "object"},
             {"properties", cnetmod::json::object({
@@ -498,44 +421,33 @@ private:
                 {"pageSize", cnetmod::json::object({{"type", "integer"}})},
             })},
         });
-        record_crud_openapi("GET", path, "list",
+        auto spec = crud_spec(path, "list",
             std::format("List {}", Spec::tag),
             std::nullopt, std::move(page_schema),
             detail::query_params_for_fields<entity_type>(Spec::filterable));
 
-        api_route_spec spec{.path = path, .permission = perm};
         if (list_override_)
         {
-            api_->raw_router().get(
-                path,
-                [capsules, fn = std::move(list_override_)](
-                    cnetmod::http::request_context& req) -> cnetmod::task<void>
-                {
-                    const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope) { respond_error(req, scope.error()); co_return; }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+            bind_override<empty>("GET", std::move(spec), std::move(list_override_));
             return;
         }
 
         auto store = store_;
         const auto bounds = page_bounds_;
         const bool strict = strict_pagination_;
-        api_->raw_router().get(
-            path,
+        api_->bind_unary<empty, wire::message<empty>, detail::resource_page<Spec>>("GET", std::move(spec),
             [capsules, store = std::move(store), bounds, strict](
-                cnetmod::http::request_context& req) -> cnetmod::task<void>
+                cnetmod::http::request_context& req, const wire::empty_request&) -> cnetmod::task<api_result>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                if (!scope) { respond_error(req, scope.error()); co_return; }
+                if (!scope) co_return std::unexpected{scope.error()};
 
-                const auto raw = req.query_string();
+                const auto raw = route_query(req);
                 cnetboot::framework::pagination::page_request parsed_page{};
                 if (strict)
                 {
                     const auto checked = query::strict_page(raw, bounds);
-                    if (!checked) { respond_error(req, checked.error()); co_return; }
+                    if (!checked) co_return std::unexpected{checked.error()};
                     parsed_page = *checked;
                 }
                 else
@@ -550,147 +462,92 @@ private:
                 };
 
                 const auto page = co_await store->list(scope->tenant_id(), q);
-                if (!page) { respond_error(req, page.error()); co_return; }
+                if (!page) co_return std::unexpected{page.error()};
 
                 auto items = cnetmod::json::array();
                 items.get_array().reserve(page->items.size());
                 for (const auto& row : page->items)
                     items.get_array().push_back(detail::project_fields(row, Spec::readable));
 
-                api_router::respond_expected(req, api_result{cnetmod::json::object({
+                co_return cnetmod::json::object({
                     {"items", std::move(items)},
                     {"total", page->total},
                     {"page", page->page},
                     {"pageSize", page->page_size},
-                })});
-            },
-            api_router::make_metadata(spec));
+                });
+            });
     }
 
     void mount_read(const std::string& path,
         const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& capsules)
     {
-        const auto perm = make_perm("read");
-        record_crud_openapi("GET", path, "read",
+        auto spec = crud_spec(path, "read",
             std::format("Get {} by ID", Spec::tag),
             std::nullopt,
             detail::schema_for_fields<entity_type>(Spec::readable, false));
 
-        api_route_spec spec{.path = path, .permission = perm};
         if (read_override_)
         {
-            api_->raw_router().get(
-                path,
-                [capsules, fn = std::move(read_override_)](
-                    cnetmod::http::request_context& req) -> cnetmod::task<void>
-                {
-                    const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope) { respond_error(req, scope.error()); co_return; }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+            bind_override<empty>("GET", std::move(spec), std::move(read_override_));
             return;
         }
 
         auto store = store_;
-        api_->raw_router().get(
-            path,
+        api_->bind_unary<empty, wire::message<empty>, projection>("GET", std::move(spec),
             [capsules, store = std::move(store)](
-                cnetmod::http::request_context& req) -> cnetmod::task<void>
+                cnetmod::http::request_context& req, const wire::empty_request&) -> cnetmod::task<api_result>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                if (!scope) { respond_error(req, scope.error()); co_return; }
+                if (!scope) co_return std::unexpected{scope.error()};
 
-                const auto id = detail::parse_resource_id<id_type>(req.param("id"));
+                const auto id = detail::parse_resource_id<id_type>(route_parameter(req, "id"));
                 if (!id)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                    co_return std::unexpected{error_code::request_invalid_argument};
                 const auto found = co_await store->find(scope->tenant_id(), *id);
-                if (!found) { respond_error(req, found.error()); co_return; }
+                if (!found) co_return std::unexpected{found.error()};
                 if (!found->has_value())
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_not_found);
-                    co_return;
-                }
+                    co_return std::unexpected{error_code::request_not_found};
                 if (const auto err = check_hierarchy_access(req, **found, false))
-                {
-                    respond_error(req, *err);
-                    co_return;
-                }
-                api_router::respond_expected(req,
-                    api_result{detail::project_fields(**found, Spec::readable)});
-            },
-            api_router::make_metadata(spec));
+                    co_return std::unexpected{*err};
+                co_return detail::project_fields(**found, Spec::readable);
+            });
     }
 
     void mount_update(const std::string& path,
         const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& capsules)
     {
-        const auto perm = make_perm("update");
-        record_crud_openapi("PATCH", path, "update",
+        auto spec = crud_spec(path, "update",
             std::format("Update {}", Spec::tag),
             detail::schema_for_fields<entity_type>(Spec::writable, true),
             detail::schema_for_fields<entity_type>(Spec::readable, false));
 
-        api_route_spec spec{.path = path, .permission = perm};
         if (update_override_)
         {
-            api_->raw_router().patch(
-                path,
-                [capsules, fn = std::move(update_override_)](
-                    cnetmod::http::request_context& req) -> cnetmod::task<void>
-                {
-                    const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope) { respond_error(req, scope.error()); co_return; }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+            bind_override<document, mutation>("PATCH", std::move(spec), std::move(update_override_));
             return;
         }
 
         auto store = store_;
-        api_->raw_router().patch(
-            path,
+        api_->bind_unary<document, mutation, projection>("PATCH", std::move(spec),
             [capsules, store = std::move(store)](
-                cnetmod::http::request_context& req) -> cnetmod::task<void>
+                cnetmod::http::request_context& req, const document& body) -> cnetmod::task<api_result>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                if (!scope) { respond_error(req, scope.error()); co_return; }
+                if (!scope) co_return std::unexpected{scope.error()};
 
-                const auto id = detail::parse_resource_id<id_type>(req.param("id"));
+                const auto id = detail::parse_resource_id<id_type>(route_parameter(req, "id"));
                 if (!id)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                    co_return std::unexpected{error_code::request_invalid_argument};
                 const auto found = co_await store->find(scope->tenant_id(), *id);
-                if (!found) { respond_error(req, found.error()); co_return; }
+                if (!found) co_return std::unexpected{found.error()};
                 if (!found->has_value())
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_not_found);
-                    co_return;
-                }
+                    co_return std::unexpected{error_code::request_not_found};
                 if (const auto err = check_hierarchy_access(req, **found, true))
-                {
-                    respond_error(req, *err);
-                    co_return;
-                }
-                const auto parsed = cnetmod::json::parse_document(
-                    co_await req.read_full_body());
-                if (!parsed)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                    co_return std::unexpected{*err};
 
                 entity_type updated = **found;
-                if (!detail::apply_writable_fields(updated, *parsed, Spec::writable))
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                if (!detail::apply_writable_fields(updated, body, Spec::writable))
+                    co_return std::unexpected{error_code::request_invalid_argument};
                 // Re-assert tenant RLS invariants after patch.
                 using TenantT = std::remove_cvref_t<detail::member_value_t<Spec::tenant_field>>;
                 if constexpr (std::same_as<TenantT, std::string>)
@@ -699,18 +556,15 @@ private:
                     updated.*Spec::tenant_field = (**found).*Spec::tenant_field;
 
                 const auto saved = co_await store->save(std::move(updated), false);
-                if (!saved) { respond_error(req, saved.error()); co_return; }
-                api_router::respond_expected(req,
-                    api_result{detail::project_fields(*saved, Spec::readable)});
-            },
-            api_router::make_metadata(spec));
+                if (!saved) co_return std::unexpected{saved.error()};
+                co_return detail::project_fields(*saved, Spec::readable);
+            });
     }
 
     void mount_delete(const std::string& path,
         const std::shared_ptr<cnetboot::framework::saas::tenant_capsule_store>& capsules)
     {
-        const auto perm = make_perm("delete");
-        record_crud_openapi("DELETE", path, "delete",
+        auto spec = crud_spec(path, "delete",
             std::format("Delete {}", Spec::tag),
             std::nullopt,
             cnetmod::json::object({
@@ -720,62 +574,38 @@ private:
                 })},
             }));
 
-        api_route_spec spec{.path = path, .permission = perm};
         if (delete_override_)
         {
-            api_->raw_router().del(
-                path,
-                [capsules, fn = std::move(delete_override_)](
-                    cnetmod::http::request_context& req) -> cnetmod::task<void>
-                {
-                    const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                    if (!scope) { respond_error(req, scope.error()); co_return; }
-                    api_router::respond_expected(req, co_await fn(*scope, req));
-                },
-                api_router::make_metadata(spec));
+            bind_override<empty>("DELETE", std::move(spec), std::move(delete_override_));
             return;
         }
 
         auto store = store_;
-        api_->raw_router().del(
-            path,
+        api_->bind_unary<empty, wire::message<empty>, void>("DELETE", std::move(spec),
             [capsules, store = std::move(store)](
-                cnetmod::http::request_context& req) -> cnetmod::task<void>
+                cnetmod::http::request_context& req, const wire::empty_request&) -> cnetmod::task<typed_api_result<void>>
             {
                 const auto scope = api_router::resolve_tenant_scope(req, capsules.get());
-                if (!scope) { respond_error(req, scope.error()); co_return; }
+                if (!scope) co_return std::unexpected{scope.error()};
 
-                const auto id = detail::parse_resource_id<id_type>(req.param("id"));
+                const auto id = detail::parse_resource_id<id_type>(route_parameter(req, "id"));
                 if (!id)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_invalid_argument);
-                    co_return;
-                }
+                    co_return std::unexpected{error_code::request_invalid_argument};
                 if (req.scope().find<cnetboot::framework::saas::hierarchy_scope>() != nullptr)
                 {
                     const auto existing = co_await store->find(scope->tenant_id(), *id);
-                    if (!existing) { respond_error(req, existing.error()); co_return; }
+                    if (!existing) co_return std::unexpected{existing.error()};
                     if (!existing->has_value())
-                    {
-                        respond_error(req, cnetboot::framework::error::error_code::request_not_found);
-                        co_return;
-                    }
+                        co_return std::unexpected{error_code::request_not_found};
                     if (const auto err = check_hierarchy_access(req, **existing, true))
-                    {
-                        respond_error(req, *err);
-                        co_return;
-                    }
+                        co_return std::unexpected{*err};
                 }
                 const auto removed = co_await store->remove(scope->tenant_id(), *id);
-                if (!removed) { respond_error(req, removed.error()); co_return; }
+                if (!removed) co_return std::unexpected{removed.error()};
                 if (!*removed)
-                {
-                    respond_error(req, cnetboot::framework::error::error_code::request_not_found);
-                    co_return;
-                }
-                api_router::respond_expected(req, typed_api_result<void>{});
-            },
-            api_router::make_metadata(spec));
+                    co_return std::unexpected{error_code::request_not_found};
+                co_return typed_api_result<void>{};
+            });
     }
 
     api_router* api_;
@@ -784,9 +614,9 @@ private:
     cnetboot::framework::pagination::page_bounds page_bounds_{};
     bool strict_pagination_{false};
     custom_op_fn list_override_;
-    custom_op_fn create_override_;
+    mutation_op_fn create_override_;
     custom_op_fn read_override_;
-    custom_op_fn update_override_;
+    mutation_op_fn update_override_;
     custom_op_fn delete_override_;
     std::vector<std::function<void()>> pending_custom_;
 };
@@ -798,5 +628,85 @@ template <typename Spec, typename Store>
 {
     return resource_builder<Spec, Store>{api, std::move(store)};
 }
+
+// One binding declaration for both live DI services and offline DTO metadata.
+template<class Service>
+class service_api
+{
+    api_router api_;
+    std::shared_ptr<Service> service_;
+    bool offline_;
+public:
+    service_api(api_router api, std::shared_ptr<Service> service, bool offline = false)
+        : api_{std::move(api)}, service_{std::move(service)}, offline_{offline}
+    {
+        if (!service_ && !offline_) throw std::invalid_argument("Missing live service");
+    }
+
+    auto crud() -> service_api& requires requires { typename Service::resource_spec; }
+    {
+        return crud<typename Service::resource_spec>();
+    }
+
+    template<class Spec, class Configure = std::identity>
+    auto crud(Configure configure = {}) -> service_api&
+    {
+        if (!offline_ && !api_.capsules())
+            throw std::invalid_argument("Resource service requires a tenant capsule store");
+        resource_builder<Spec, Service> builder{api_, service_, offline_};
+        std::invoke(configure, builder);
+        builder.mount();
+        return *this;
+    }
+
+    using spec_type = api_route_spec;
+
+private:
+    template<class Method>
+    auto capture(Method method) const
+    {
+        if (!method) throw std::invalid_argument("Missing service method");
+        return [service = service_, method](auto&&... args)
+            -> std::invoke_result_t<Method, Service&, decltype(args)...> {
+            if (!service) throw std::logic_error("Cannot invoke an offline service");
+            return std::invoke(method, *service, std::forward<decltype(args)>(args)...);
+        };
+    }
+public:
+    template<class Result, class Argument>
+    auto post(spec_type spec, Result (Service::*method)(Argument)) -> service_api&
+    {
+        api_.template post_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+        return *this;
+    }
+
+    template<class Result, class Argument>
+    auto put(spec_type spec, Result (Service::*method)(Argument)) -> service_api&
+    {
+        api_.template put_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+        return *this;
+    }
+
+    template<class Result, class Argument>
+    auto patch(spec_type spec, Result (Service::*method)(Argument)) -> service_api&
+    {
+        api_.template patch_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
+        return *this;
+    }
+
+    template<class Result>
+    auto get(spec_type spec, Result (Service::*method)()) -> service_api&
+    {
+        api_.get_json(std::move(spec), capture(method));
+        return *this;
+    }
+
+    template<class Result>
+    auto del(spec_type spec, Result (Service::*method)()) -> service_api&
+    {
+        api_.del_json(std::move(spec), capture(method));
+        return *this;
+    }
+};
 
 } // namespace cnetboot::framework::web

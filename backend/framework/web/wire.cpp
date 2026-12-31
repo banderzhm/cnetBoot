@@ -482,6 +482,18 @@ auto prepare(http::request_context& req, const contract& c) -> cnetmod::task<boo
                     if (!n) { data.reset(); break; }
                     data->emplace(field.number, static_cast<std::uint64_t>(*n));
                 }
+                else if (field.type == "optional bool")
+                {
+                    auto value = cnetmod::json::from_document<bool>(*it);
+                    if (!value) { data.reset(); break; }
+                    data->emplace(field.number, static_cast<std::uint64_t>(*value));
+                }
+                else if (field.type == "optional double")
+                {
+                    auto value = cnetmod::json::from_document<double>(*it);
+                    if (!value) { data.reset(); break; }
+                    data->emplace(field.number, *value);
+                }
                 else if (it->is_string()) data->emplace(field.number, it->get<std::string>());
                 else { data.reset(); break; }
             }
@@ -509,6 +521,8 @@ auto prepare(http::request_context& req, const contract& c) -> cnetmod::task<boo
         }
         auto value = field.type == "optional int64"
             ? std::to_string(static_cast<std::int64_t>(std::get<std::uint64_t>(it->second)))
+            : field.type == "optional bool" ? std::string(std::get<std::uint64_t>(it->second) ? "true" : "false")
+            : field.type == "optional double" ? std::format("{}", std::get<double>(it->second))
             : std::get<std::string>(it->second);
         if (data->count(field.number) != 1 || value.contains('\0'))
         {

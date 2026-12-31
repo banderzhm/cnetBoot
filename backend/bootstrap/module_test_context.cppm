@@ -6,6 +6,7 @@ import cnetmod.application;
 import cnetmod.protocol.http;
 import cnetboot.bootstrap.static_application;
 import cnetboot.framework.web.api_router;
+import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.test_client;
 import cnetboot.framework.web.wire;
@@ -29,7 +30,8 @@ public:
         container_ = std::move(*built);
         auto service = container_->shared<Service>();
         if (!service) throw std::runtime_error("Module service missing");
-        service_routes<Service> routes{{routes_, schema_}, std::move(service)};
+        service_routes<Service> routes{{routes_, schema_,
+            container_->shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(service)};
         Module::bind(routes);
     }
 

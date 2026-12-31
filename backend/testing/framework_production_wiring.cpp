@@ -40,6 +40,7 @@ import cnetboot.framework.web.query;
 import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.schema_reflect;
 import cnetboot.framework.web.test_client;
+import cnetboot.framework.web.wire;
 import cnetboot.framework.web.trace_debug;
 import cnetboot.framework.web.ts_sdk_emitter;
 import cnetboot.framework.web.validation;
@@ -451,6 +452,7 @@ using test_models::validated_signup_req;
 class in_memory_flag_store
 {
 public:
+    using resource_spec = demo_flag_spec;
     auto list(std::string_view tenant_id, const web::resource_query& q)
         -> cnetmod::task<std::expected<
             cnetboot::framework::pagination::page_result<demo_flag_record>, error_code>>
@@ -509,6 +511,14 @@ void check_composable_resource_engine(checklist& expect)
     auto store = std::make_shared<in_memory_flag_store>();
     web::api_router api{routes, openapi, capsules};
 
+    cnetmod::http::router offline;
+    web::service_api<in_memory_flag_store>{{offline}, {}, true}.crud();
+    cnetmod::http::router live;
+    web::service_api{web::api_router{live, {}, capsules}, store}.crud();
+    expect.check(!live.endpoints().empty() && offline.endpoints().size() == live.endpoints().size() &&
+        web::wire::export_proto(offline) == web::wire::export_proto(live),
+        "service_api infers the policy and exports identical live and offline contracts");
+
     web::resource<demo_flag_spec>(api, store)
         .override_list(
             [](const saas::tenant_scope&, cnetmod::http::request_context&)
@@ -549,7 +559,11 @@ void check_composable_resource_engine(checklist& expect)
         return false;
     };
 
-    expect.check(routes.endpoints().size() == 7 &&
+    const auto rpc = web::wire::enabled();
+    const auto count = 7u * (1u + rpc + !web::wire::stream_name("/cnetboot.v1.DemoFlagService/DemoFlagRead").empty());
+    expect.check(routes.endpoints().size() == count &&
+            (!rpc || (has_perm(cnetmod::http::http_method::POST, "/cnetboot.v1.DemoFlagService/DemoFlagRead", "demo:flag:read") &&
+                      has_perm(cnetmod::http::http_method::POST, "/cnetboot.v1.DemoFlagService/DemoFlagStats", "demo:flag:read"))) &&
             has_perm(cnetmod::http::http_method::POST, "/api/v1/demo/flags", "demo:flag:create") &&
             has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags", "demo:flag:list") &&
             has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags/:id", "demo:flag:read") &&
@@ -558,6 +572,23 @@ void check_composable_resource_engine(checklist& expect)
             has_perm(cnetmod::http::http_method::POST, "/api/v1/demo/flags/:id/approve", "demo:flag:approve") &&
             has_perm(cnetmod::http::http_method::GET, "/api/v1/demo/flags/stats", "demo:flag:read"),
         "resource_builder mounts 5 CRUD + member_action + collection_action with derived RBAC");
+
+    if (rpc)
+    {
+        cnetmod::http::router partial;
+        web::api_router partial_api{partial, {}, capsules};
+        web::service_api{partial_api, store}.crud<demo_flag_spec>([](auto& builder) {
+            builder.only(web::crud_op::create | web::crud_op::read)
+                .without(web::crud_op::read)
+                .override_create([](const saas::tenant_scope&, cnetmod::http::request_context&,
+                                    const cnetmod::json::document& body) -> cnetmod::task<web::api_result> {
+                    co_return cnetmod::json::object({{"key", body["key"]}});
+                });
+        });
+        const auto contract = web::wire::export_proto(partial);
+        expect.check(contract.contains("rpc DemoFlagCreate(") && !contract.contains("rpc DemoFlagRead(") &&
+            !contract.contains("rpc DemoFlagList("), "resource pruning also removes RPC bindings");
+    }
 
     // Verify OpenAPI 3.1 field-level firewall schemas
     const auto doc = openapi->build_document();
@@ -603,7 +634,7 @@ void check_composable_resource_engine(checklist& expect)
     const auto catalog = cnetboot::security::extract_permission_catalog(routes);
     const auto audit = cnetboot::security::verify_route_security(routes);
     const auto seed_sql = cnetboot::security::render_permission_seed_sql(catalog);
-    expect.check(audit.ok() && audit.total_routes == 7 && audit.rbac_routes == 7 &&
+    expect.check(audit.ok() && audit.total_routes == count && audit.rbac_routes == count &&
             catalog.size() == 6 &&
             seed_sql.contains("INSERT IGNORE INTO sys_menu") &&
             seed_sql.contains("demo:flag:approve") &&
@@ -617,7 +648,7 @@ void check_composable_resource_engine(checklist& expect)
             ts_sdk.contains("export type DemoFlagApproveRequest") &&
             ts_sdk.contains("reason: string;") &&
             ts_sdk.contains("force?: boolean;") &&
-            ts_sdk.contains("export type DemoFlagStatsResponse") == false &&
+            ts_sdk.contains("export type DemoFlagStatsResponse") &&
             ts_sdk.contains("/api/v1/demo/flags/${encodeURIComponent(String(id))}/approve") &&
             ts_sdk.contains("page?: number;") &&
             docs_html.contains("/openapi.json"),
@@ -651,6 +682,8 @@ void check_in_process_e2e_pipeline(checklist& expect)
         });
 
     web::resource<demo_flag_spec>(api, store)
+        .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
+        .strict_pagination(true)
         .member_action<demo_approve_req>(
             "POST", "/:id/approve", "approve",
             [](const saas::tenant_scope&, const demo_flag_record& entity,
@@ -773,6 +806,57 @@ void check_in_process_e2e_pipeline(checklist& expect)
     expect.check(approved.status == 200 && approved_json &&
             cnetmod::json::from_document<bool>((*approved_json)["approved"]).value_or(false),
         "resource_engine member_action executes with RLS entity preloading");
+
+    if (web::wire::enabled())
+    {
+        namespace wire = web::wire;
+        const auto proto = wire::export_proto(routes);
+        expect.check(proto.contains("rpc DemoFlagCreate(DemoFlagMutation) returns (DemoFlagResource)") &&
+            proto.contains("rpc DemoFlagList(DemoFlagListRequest) returns (DemoFlagResourcePage)") &&
+            proto.contains("optional bool enabled") && !proto.contains("secret_hash") && !proto.contains("tenant_id"),
+            "resource contracts expose only projected fields and preserve PATCH presence");
+        auto call = [&](std::string operation, std::string payload, std::string tenant = "tenant-a",
+                        std::string media = "application/grpc") {
+            std::string frame(5, char{});
+            frame[4] = static_cast<char>(payload.size());
+            return client.request("POST", "/cnetboot.v1.DemoFlagService/DemoFlag" + operation,
+                frame + payload, {{"Content-Type", media}, {"X-Tenant-Id", tenant}}, true);
+        };
+        using mutation = web::detail::resource_message<demo_flag_spec, true>;
+        using row = web::detail::resource_message<demo_flag_spec, false>;
+        const auto made = call("Create", mutation::serialize(cnetmod::json::object({
+            {"key", "rpc_flag"}, {"enabled", true}})));
+        auto read_row = [](const auto& reply) {
+            return reply.body.size() > 5 ? row::parse(reply.body.substr(5)) : std::nullopt;
+        };
+        const auto saved = read_row(made);
+        expect.check(saved && (*saved)["key"].get<std::string>() == "rpc_flag" &&
+            (*saved)["enabled"].get<bool>(), "binary gRPC create returns a projected entity");
+        const auto id = wire::encode({{1, std::string{"2"}}});
+        const auto read = read_row(call("Read", id));
+        const auto other = call("Read", id, "tenant-b");
+        expect.check(read && (*read)["id"].get<std::uint64_t>() == 2 && !read_row(other),
+            "RPC path arguments use the same tenant-scoped lookup");
+        const auto patch = mutation::serialize(cnetmod::json::object({{"enabled", false}}))
+            + wire::encode({{4, std::string{"2"}}});
+        const auto updated = read_row(call("Update", patch));
+        expect.check(updated && !(*updated)["enabled"].get<bool>() &&
+            (*updated)["key"].get<std::string>() == "rpc_flag", "binary PATCH preserves omitted fields");
+        auto page = call("List", R"({"page":2,"pageSize":7,"enabled":false})", "tenant-a", "application/grpc+json");
+        expect.check(page.body.contains(R"("pageSize":7)") && page.body.contains(R"("page":2)") &&
+            !page.body.contains("secret_hash"), "gRPC JSON list applies pagination and projection");
+        auto invalid_page = call("List", R"({"page":201})", "tenant-a", "application/grpc+json");
+        expect.check(!invalid_page.body.contains("rpc_flag") &&
+            client.get("/api/v1/demo/flags?page=201").status == 400,
+            "strict pagination rejects out-of-range requests over both transports");
+        auto binary = call("List", {});
+        expect.check(binary.body.size() > 5 && binary.body.contains("rpc_flag"), "binary page contains projected rows");
+        auto approved_rpc = call("Approve", R"({"id":"2","reason":"ok"})", "tenant-a", "application/grpc+json");
+        expect.check(approved_rpc.body.contains(R"("approved":true)"), "member action resolves RPC path and DTO");
+        auto deleted = call("Delete", id);
+        expect.check(deleted.body.size() == 5 && client.get("/api/v1/demo/flags/2").status == 404,
+            "gRPC delete is visible over HTTP");
+    }
 
     // 4. Native cnetmod Prometheus /metrics endpoint
     const auto metrics_resp = client.get("/metrics");
@@ -1503,6 +1587,12 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
     (void)vault->add_passphrase_key("k1", "test-vault-master-key-32-bytes-long", true);
 
     auto store = std::make_shared<tenant::webhook_resource_store>();
+    std::string delivered_to;
+    auto dispatcher = std::make_shared<tenant::webhook_dispatcher>(
+        [&](const tenant::webhook_delivery& delivery) -> cnetmod::task<bool> {
+            delivered_to = delivery.endpoint_url;
+            co_return true;
+        });
     auto lifecycle = std::make_shared<saas::tenant_lifecycle_coordinator>();
     std::error_code tmp_ec;
     const auto storage_dir =
@@ -1512,7 +1602,7 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
 
     tenant::declare_tenant_control_routes(routes, {
         .capsules = capsules,
-        .webhooks = std::make_shared<tenant::webhook_dispatcher>(tenant::webhook_transport{}),
+        .webhooks = dispatcher,
         .webhook_store = store,
         .vault = vault,
         .lifecycle = lifecycle,
@@ -1549,6 +1639,37 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
             !got.body.contains("v1:k1:") &&
             cross.status == 404,
         "tenant webhook resource_engine hides encrypted_secret and enforces cross-tenant 404");
+
+    const auto scope = *saas::tenant_scope_issuer::issue_from_store(*capsules, "acme");
+    auto deliver = [&](std::string_view event) {
+        return cnetmod::sync_wait(dispatcher->dispatch(scope, event, "{}"));
+    };
+    const auto hook = "/api/v1/saas/webhooks/whsub-acme";
+    const auto empty_page = client.get("/api/v1/saas/webhooks?page=2&pageSize=1");
+    expect.check(empty_page.body.contains(R"("items":[])") && empty_page.body.contains(R"("total":1)"),
+        "webhook pagination slices rows without changing the filtered total");
+    auto change = client.request("PATCH", hook,
+        R"({"endpoint_url":"https://new.acme.test","events_json":"[\"paid\"]"})",
+        {{"Content-Type", "application/json"}});
+    expect.check(change.status == 200 && deliver("paid") == 1 && deliver("unrelated") == 0 &&
+        delivered_to == "https://new.acme.test", "HTTP PATCH updates live webhook routing and event filters");
+    if (web::wire::enabled())
+    {
+        auto patch = web::wire::encode({{1, std::uint64_t{0}}, {4, std::string{"whsub-acme"}}});
+        std::string frame(5, char{});
+        frame[4] = static_cast<char>(patch.size());
+        auto disabled = client.request("POST", "/cnetboot.v1.SaasService/WebhookUpdate", frame + patch,
+            {{"Content-Type", "application/grpc"}}, true);
+        expect.check(disabled.body.contains("new.acme.test") && !disabled.body.contains("v1:k1:") &&
+            deliver("paid") == 0, "binary gRPC update disables the live subscription without exposing secrets");
+    }
+    const auto resumed = client.request("PATCH", hook, R"({"enabled":1})",
+        {{"Content-Type", "application/json"}});
+    const auto denied = client.request("DELETE", hook, {}, {{"X-Tenant-Id", "globex"}});
+    expect.check(resumed.status == 200 && denied.status == 404 && deliver("paid") == 1,
+        "another tenant cannot remove an active webhook");
+    expect.check(client.request("DELETE", hook).status == 200 && deliver("paid") == 0 &&
+        client.get(hook).status == 404, "delete removes the stored row and stops future deliveries");
 
     // 3. Tenant lifecycle suspend & compliance export endpoints
     const auto suspended = client.post_json("/api/v1/saas/tenants/suspend",

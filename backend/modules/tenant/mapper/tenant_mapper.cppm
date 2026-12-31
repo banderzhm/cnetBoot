@@ -21,6 +21,9 @@ public:
     [[nodiscard]] auto save_api_key(const saas_api_key_record& row)
         -> cnetmod::task<std::expected<void, std::string>>;
 
+    [[nodiscard]] auto remove_webhook(std::string id)
+        -> cnetmod::task<std::expected<void, std::string>>;
+
     [[nodiscard]] auto save_webhook(const saas_webhook_record& row)
         -> cnetmod::task<std::expected<void, std::string>>;
 

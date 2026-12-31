@@ -103,6 +103,9 @@ struct api_route_spec
     // A handler can require fields that are optional during decoding for diagnostics.
     std::vector<std::string> required_body_fields{};
     std::function<cnetmod::http::handler_fn(cnetmod::http::handler_fn)> decorate{};
+    std::optional<cnetmod::json::document> request_schema{};
+    std::optional<cnetmod::json::document> response_schema{};
+    std::string rpc_operation{};
 };
 
 class api_router
@@ -390,7 +393,9 @@ private:
             return bind_unary<BodyDto>(verb, std::move(spec), std::forward<Handler>(handler));
     }
 
-    template<typename BodyDto, typename Handler>
+public:
+    // A policy may supply projected message codecs instead of reflecting an entire entity.
+    template<typename BodyDto, class Input = wire::message<BodyDto>, class Output = void, typename Handler>
     auto bind_unary(std::string_view verb, api_route_spec spec, Handler&& handler) -> api_router&
     {
         using RespT = detail::task_expected_value_t<std::invoke_result_t<
@@ -399,15 +404,17 @@ private:
             wire::list_value<typename detail::unwrap_vector<RespT>::type>, RespT>;
         using Reply = std::conditional_t<std::is_void_v<RespT>, wire::empty_request,
             std::conditional_t<std::same_as<RespT, cnetmod::json::document>, wire::json_value, Payload>>;
-        wire::message<BodyDto> input;
-        wire::message<Reply> output;
+        if (verb != "GET" && verb != "POST" && verb != "PUT" && verb != "PATCH" && verb != "DELETE")
+            throw std::invalid_argument("Unsupported unary method: " + std::string(verb));
+        Input input;
+        std::conditional_t<std::is_void_v<Output>, wire::message<Reply>, Output> output;
         wire::contract binding{};
         binding.max_bytes = spec.max_body_bytes;
         auto meta = build_metadata(spec);
         std::string rpc_path;
         if (wire::enabled())
         {
-            auto operation = spec.operation_id;
+            auto operation = spec.rpc_operation.empty() ? spec.operation_id : spec.rpc_operation;
             if (operation.empty())
             {
                 operation = std::string(verb) + spec.path;
@@ -424,17 +431,18 @@ private:
             for (auto& param : spec.parameters)
                 if (param.in == "query")
                     binding.arguments.push_back({0, param.name, param.schema_type == "integer"
-                        ? "optional int64" : "optional string"});
+                        ? "optional int64" : param.schema_type == "boolean" ? "optional bool"
+                        : param.schema_type == "number" ? "optional double" : "optional string"});
             wire::bind_arguments(binding, input.fields());
             if (spec.idempotency_ttl_seconds || spec.require_idempotency_key || spec.repeat_submit_seconds)
             {
                 binding.normalize = [](std::string_view data, bool binary) -> std::optional<std::string> {
-                    if constexpr (std::same_as<BodyDto, wire::empty_request>) return std::string(data);
+                    if constexpr (std::same_as<BodyDto, wire::empty_request> || std::same_as<BodyDto, cnetmod::json::document>) return std::string(data);
                     else
                     {
-                        auto dto = binary ? wire::message<BodyDto>{}.parse(data) : decode_request_body<BodyDto>(data);
+                        auto dto = binary ? Input{}.parse(data) : decode_request_body<BodyDto>(data);
                         if (!dto) return std::nullopt;
-                        return wire::message<BodyDto>{}.serialize(*dto);
+                        return Input{}.serialize(*dto);
                     }
                 };
                 binding.render = &render_cached<RespT, Reply>;
@@ -462,6 +470,11 @@ private:
                 {
                     if constexpr (std::same_as<BodyDto, wire::empty_request>)
                         dto.emplace();
+                    else if constexpr (std::same_as<BodyDto, cnetmod::json::document>)
+                    {
+                        if (auto doc = cnetmod::json::parse_document(payload); doc && doc->is_object())
+                            dto = std::move(*doc);
+                    }
                     else if (optional && payload.empty())
                         dto.emplace();
                     else
@@ -506,7 +519,9 @@ private:
                     {
                         if (media->output == wire::format::protobuf || media->output == wire::format::grpc_proto)
                         {
-                            if constexpr (std::same_as<RespT, cnetmod::json::document>)
+                            if constexpr (!std::is_void_v<Output>)
+                                co_return output.serialize(*result);
+                            else if constexpr (std::same_as<RespT, cnetmod::json::document>)
                                 co_return output.serialize({encode_typed_json(*result).value()});
                             else if constexpr (detail::is_vector_v<RespT>)
                                 co_return output.serialize({std::move(*result)});
@@ -692,7 +707,7 @@ private:
         op.rpc_path = rpc_path;
         if (!spec.tag.empty())
             op.tags.push_back(spec.tag);
-        if constexpr (!std::same_as<ReqDto, void>)
+        if constexpr (!std::same_as<ReqDto, void> && !std::same_as<ReqDto, cnetmod::json::document>)
         {
             op.request_schema = json_schema_for<ReqDto>();
             if (!spec.required_body_fields.empty())
@@ -706,6 +721,8 @@ private:
         if constexpr (!std::same_as<RespDto, void> &&
             !std::same_as<std::remove_cvref_t<RespDto>, cnetmod::json::document>)
             op.response_schema = json_schema_for<RespDto>();
+        if (spec.request_schema) op.request_schema = spec.request_schema;
+        if (spec.response_schema) op.response_schema = spec.response_schema;
         openapi_->add_operation(std::move(op));
     }
 

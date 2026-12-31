@@ -18,6 +18,7 @@ import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.query;
+import cnetboot.framework.web.wire;
 import cnetboot.framework.web.schema_reflect;
 
 export namespace cnetboot::framework::web {
@@ -306,23 +307,134 @@ template <typename IdT>
     }
 }
 
-template <typename MethodFn>
-void register_by_method(cnetmod::http::router& routes, std::string_view method,
-    std::string_view path, MethodFn&& fn, cnetmod::http::endpoint_metadata meta)
+
+template<class Spec>
+constexpr auto resource_name() -> std::string_view
 {
-    if (method == "GET")
-        routes.get(path, std::forward<MethodFn>(fn), std::move(meta));
-    else if (method == "POST")
-        routes.post(path, std::forward<MethodFn>(fn), std::move(meta));
-    else if (method == "PATCH")
-        routes.patch(path, std::forward<MethodFn>(fn), std::move(meta));
-    else if (method == "PUT")
-        routes.put(path, std::forward<MethodFn>(fn), std::move(meta));
-    else if (method == "DELETE")
-        routes.del(path, std::forward<MethodFn>(fn), std::move(meta));
-    else
-        throw std::invalid_argument{std::format("unsupported HTTP method: {}", method)};
+    if constexpr (requires { Spec::resource_name; }) return Spec::resource_name;
+    else return Spec::tag;
 }
+
+// Derive the binary contract from the same allowlists as JSON and OpenAPI.
+// Every write field has presence, so PATCH can distinguish false/zero from omission.
+template<class Spec, bool Write>
+struct resource_message
+{
+    using entity = typename Spec::entity;
+
+    // Keep a collection as one JSON value so an explicit empty array survives PATCH.
+    template<class T>
+    using value_type = std::conditional_t<wire::codec::traits<T>::repeated,
+        cnetmod::json::document, wire::codec::base<T>>;
+
+    static auto name() -> std::string
+    {
+        return wire::identifier(resource_name<Spec>()) + (Write ? "Mutation" : "Resource");
+    }
+
+    template<class Fn>
+    static void visit(Fn fn)
+    {
+        auto apply = [&]<auto... P>(field_list<P...>) {
+            (fn.template operator()<P>(), ...);
+        };
+        if constexpr (Write) apply(Spec::writable);
+        else apply(Spec::readable);
+    }
+
+    static auto fields() -> const std::vector<wire::field>&
+    {
+        static const auto layout = [] {
+            std::vector<wire::field> out;
+            visit([&]<auto P> {
+                using V = value_type<member_value_t<P>>;
+                out.push_back({0, std::string(field_name_of<entity, P>()),
+                    "optional " + wire::codec::name<V>()});
+            });
+            if constexpr (Write)
+            {
+                // The combined update request also owns the path ID. Reserve its
+                // published number when new writable fields are added.
+                auto combined = wire::identifier(resource_name<Spec>()) + "UpdateRequest";
+                if (wire::history().contains("message " + combined + " {"))
+                    out = wire::resolve(combined, std::move(out), wire::history());
+            }
+            return wire::resolve(name(), std::move(out), wire::history());
+        }();
+        return layout;
+    }
+
+    static auto declare(std::map<std::string, std::string>& catalog) -> std::string
+    {
+        catalog.emplace(name(), wire::definition(name(), fields()));
+        visit([&]<auto P> {
+            using V = value_type<member_value_t<P>>;
+            if constexpr (wire::codec::nested<V>) wire::message<V>::declare(catalog);
+        });
+        return name();
+    }
+
+    static auto parse(std::string_view bytes) -> std::optional<cnetmod::json::document>
+    {
+        auto result = cnetmod::json::object();
+        auto data = wire::decode(fields(), bytes);
+        if (!data) return std::nullopt;
+        std::size_t i = 0;
+        bool valid = true;
+        visit([&]<auto P> {
+            const auto& field = fields()[i++];
+            auto [first, end] = data->equal_range(field.number);
+            if (first == end) return;
+            using V = value_type<member_value_t<P>>;
+            auto value = wire::codec::read<V>(std::prev(end)->second, 0);
+            if (!value) valid = false;
+            else result[field.name] = field_to_document(*value);
+        });
+        if (!valid) return std::nullopt;
+        return result;
+    }
+
+    static auto serialize(const cnetmod::json::document& doc) -> std::string
+    {
+        wire::values data;
+        std::size_t i = 0;
+        visit([&]<auto P> {
+            const auto& field = fields()[i++];
+            if (!doc.contains(field.name) || doc[field.name].is_null()) return;
+            using V = value_type<member_value_t<P>>;
+            auto value = cnetmod::json::from_document<V>(doc[field.name]);
+            if (!value) throw std::logic_error("Invalid resource field " + field.name);
+            data.emplace(field.number, wire::codec::write(*value, 0));
+        });
+        return wire::encode(data);
+    }
+};
+
+template<class Spec>
+struct resource_page
+{
+    using row = resource_message<Spec, false>;
+    static auto declare(std::map<std::string, std::string>& catalog) -> std::string
+    {
+        auto name = row::declare(catalog) + "Page";
+        const std::vector<wire::field> layout{
+            {1, "items", "repeated " + row::name()}, {2, "total", "int64"},
+            {3, "page", "int64"}, {4, "pageSize", "int64"}};
+        catalog.emplace(name, wire::definition(name, layout));
+        return name;
+    }
+
+    static auto serialize(const cnetmod::json::document& doc) -> std::string
+    {
+        wire::values data;
+        for (const auto& item : doc["items"].get_array())
+            data.emplace(1, row::serialize(item));
+        data.emplace(2, doc["total"].get<std::uint64_t>());
+        data.emplace(3, doc["page"].get<std::uint64_t>());
+        data.emplace(4, doc["pageSize"].get<std::uint64_t>());
+        return wire::encode(data);
+    }
+};
 
 } // namespace detail
 

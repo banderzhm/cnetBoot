@@ -39,6 +39,7 @@ struct webhook_resource_spec
     using entity = saas_webhook_record;
     static constexpr std::string_view base_path = "/api/v1/saas/webhooks";
     static constexpr std::string_view tag = "saas";
+    static constexpr std::string_view resource_name = "webhook";
     static constexpr std::string_view perm_prefix = "saas:webhook";
     static constexpr auto id_field = &entity::subscription_id;
     static constexpr auto tenant_field = &entity::tenant_id;
@@ -180,11 +181,12 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
 
         // Declarative multi-tenant CRUD (list / read / update / delete) with
         // compile-time field firewall hiding encrypted_secret and per-endpoint pagination bounds.
-        web::resource<detail::webhook_resource_spec>(api, store)
-            .without(web::crud_op::create)
-            .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
-            .strict_pagination(true)
-            .mount();
+        auto service = std::make_shared<webhook_resource_service>(store, context.webhooks);
+        web::service_api{api, service}.crud<detail::webhook_resource_spec>([](auto& resource) {
+            resource.without(web::crud_op::create)
+                .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
+                .strict_pagination(true);
+        });
 
         // Typed create route sealing signingSecret via secret_vault (AES-256-GCM + tenant AAD).
         api.post<dto::create_webhook_request>({
@@ -195,7 +197,7 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 .permission = "saas:webhook:create",
                 .success_status = 201,
             },
-            [webhooks = context.webhooks, store, vault = context.vault](
+            [service, vault = context.vault](
                 const saas::tenant_scope& scope,
                 const dto::create_webhook_request& body)
                 -> cnetmod::task<web::typed_api_result<dto::create_webhook_response>>
@@ -224,16 +226,18 @@ void declare_tenant_control_routes(cnetmod::http::router& routes,
                 {
                     sub.events.insert("*");
                 }
-                webhooks->register_subscription(scope, std::move(sub));
-
-                (void)co_await store->save(saas_webhook_record{
+                const auto events = cnetmod::json::write(std::vector<std::string>{sub.events.begin(), sub.events.end()});
+                if (!events) co_return std::unexpected{cnetboot::framework::error::error_code::system_internal_error};
+                const auto saved = co_await service->create(saas_webhook_record{
                     .subscription_id = sub_id,
                     .tenant_id = std::string{scope.tenant_id()},
                     .endpoint_url = *body.endpointUrl,
                     .encrypted_secret = std::move(sealed_secret),
+                    .events_json = *events,
                     .enabled = 1,
                     .created_at = cnetboot::framework::now_ms(),
-                }, true);
+                }, std::move(sub));
+                if (!saved) co_return std::unexpected{saved.error()};
 
                 co_return dto::create_webhook_response{
                     .subscriptionId = sub_id,

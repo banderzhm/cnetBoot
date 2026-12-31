@@ -115,6 +115,8 @@ public:
         webhook_subscription subscription);
 
     void hydrate(webhook_subscription subscription);
+    void update_subscription(webhook_subscription settings);
+    void remove_subscription(std::string_view tenant_id, std::string_view id);
 
     [[nodiscard]] auto dispatch_report(const tenant_scope& scope,
         std::string_view event_type, std::string payload, std::int64_t outbox_id = 0)

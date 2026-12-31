@@ -2,6 +2,7 @@ module cnetboot.tenant.mapper;
 
 import std;
 import cnetmod.application;
+import cnetmod.orm;
 import cnetmod.coro.task;
 import cnetboot.tenant.domain.records;
 
@@ -24,6 +25,14 @@ auto tenant_mapper::save_api_key(const saas_api_key_record& row)
     const auto res = co_await api_keys_.save_or_update(entity);
     if (!res.ok())
         co_return std::unexpected{res.error_msg};
+    co_return {};
+}
+
+auto tenant_mapper::remove_webhook(std::string id)
+    -> cnetmod::task<std::expected<void, std::string>>
+{
+    const auto res = co_await webhooks_.remove_by_id(cnetmod::orm::param_value::from_string(std::move(id)));
+    if (!res.ok()) co_return std::unexpected{res.error_msg};
     co_return {};
 }
 

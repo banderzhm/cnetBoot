@@ -155,6 +155,7 @@ void webhook_dispatcher::hydrate(webhook_subscription subscription)
     for (auto& existing : subscriptions_)
     {
         if (!subscription.subscription_id.empty() &&
+            existing.tenant_id == subscription.tenant_id &&
             existing.subscription_id == subscription.subscription_id)
         {
             existing = std::move(subscription);
@@ -162,6 +163,28 @@ void webhook_dispatcher::hydrate(webhook_subscription subscription)
         }
     }
     subscriptions_.push_back(std::move(subscription));
+}
+
+void webhook_dispatcher::update_subscription(webhook_subscription settings)
+{
+    std::unique_lock lock{mutex_};
+    for (auto& sub : subscriptions_)
+    {
+        if (sub.tenant_id != settings.tenant_id || sub.subscription_id != settings.subscription_id)
+            continue;
+        sub.endpoint_url = std::move(settings.endpoint_url);
+        sub.events = std::move(settings.events);
+        sub.enabled = settings.enabled;
+        return;
+    }
+}
+
+void webhook_dispatcher::remove_subscription(std::string_view tenant_id, std::string_view id)
+{
+    std::unique_lock lock{mutex_};
+    std::erase_if(subscriptions_, [&](const auto& sub) {
+        return sub.tenant_id == tenant_id && sub.subscription_id == id;
+    });
 }
 
 auto webhook_dispatcher::dispatch(const tenant_scope& scope,

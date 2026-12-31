@@ -516,6 +516,48 @@ message UserPageResponse {
   int32 pageSize = 355164598;
 }
 
+message WebhookDeleteRequest {
+  optional string id = 1;
+}
+
+message WebhookListRequest {
+  optional int64 page = 2;
+  optional int64 pageSize = 3;
+  optional int64 enabled = 1;
+}
+
+message WebhookMutation {
+  optional string endpoint_url = 2;
+  optional string events_json = 3;
+  optional int32 enabled = 1;
+}
+
+message WebhookReadRequest {
+  optional string id = 1;
+}
+
+message WebhookResource {
+  optional string subscription_id = 5;
+  optional string endpoint_url = 3;
+  optional string events_json = 4;
+  optional int32 enabled = 2;
+  optional int64 created_at = 1;
+}
+
+message WebhookResourcePage {
+  repeated WebhookResource items = 1;
+  int64 total = 2;
+  int64 page = 3;
+  int64 pageSize = 4;
+}
+
+message WebhookUpdateRequest {
+  optional string endpoint_url = 2;
+  optional string events_json = 3;
+  optional int32 enabled = 1;
+  optional string id = 4;
+}
+
 message WorkspaceMembershipItem {
   string tenantId = 120260164;
   string role = 268383746;
@@ -560,6 +602,10 @@ service SaasService {
   rpc GetTenantAsyncJob(GetTenantAsyncJobRequest) returns (AsyncJobResponse);
   rpc RevokeTenantApiKey(RevokeTenantApiKeyRequest) returns (RevokeApiKeyResponse);
   rpc SuspendTenant(TenantActionRequest) returns (TenantSuspendResponse);
+  rpc WebhookDelete(WebhookDeleteRequest) returns (Empty);
+  rpc WebhookList(WebhookListRequest) returns (WebhookResourcePage);
+  rpc WebhookRead(WebhookReadRequest) returns (WebhookResource);
+  rpc WebhookUpdate(WebhookUpdateRequest) returns (WebhookResource);
 }
 service SystemService {
   rpc GetSystemPermissionTree(Empty) returns (ListOfAdminPermissionTree);

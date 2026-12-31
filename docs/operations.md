@@ -67,6 +67,50 @@ The helper generates a kernel application.yaml plus mapper and migrations direct
 
 The service_module base resolves the service and its constructor dependencies from the host. Register the dependency implementations in the composition root. The bind method declares GET, POST, PUT, PATCH and DELETE operations once. Use get and del for methods without a request body. Use post, put and patch for methods accepting one DTO. Use api_router directly for path parameters, custom request metadata, files and streams. Offline export reads the same method signatures without constructing the business service. The CLI host checks the live OpenAPI and Protobuf contracts against the offline declarations before serving requests. Legacy native modules contributing public operations must provide declare_native_offline_contract. The static module catalog validates dependencies and sorts them before registration. The native host stops initialized modules in reverse order.
 
+### Automatic resource services
+
+Import `cnetboot.framework.web.resource_engine` for `web::service_api`. A service that implements
+`web::resource_store` can expose all five operations with one declaration. Register the tenant
+capsule store in the host. Define `using resource_spec = my_spec;` on the service for automatic
+policy selection, or pass the policy explicitly. The policy supplies the entity, primary key,
+tenant key, field allowlists, base path, tag and permission prefix.
+
+```cpp
+static void bind(boot::service_routes<FlagService>& routes)
+{
+    routes.crud().post({.path = "/flags/import", .operation_id = "ImportFlags",
+                        .tag = "flags"}, &FlagService::import_flags);
+}
+```
+
+For a specialized create operation, replace the binding above with a configured declaration.
+Each call to `crud` mounts immediately. Do not mount the same resource twice.
+
+```cpp
+routes.crud<flag_spec>([](auto& resource) {
+    resource.without(web::crud_op::create)
+        .page_bounds({.max_size = 50, .max_page = 200, .max_offset = 10'000})
+        .strict_pagination(true);
+}).post({.path = "/flags", .operation_id = "RegisterFlag", .tag = "flags",
+         .permission = "flags:create"}, &FlagService::register_flag);
+```
+
+The original `web::resource<Spec>(api, store).mount()` uses the same implementation.
+Use a distinct `Spec::resource_name` when several resources share one service tag.
+HTTP and gRPC share tenant resolution, permissions, field selection and pagination.
+Protobuf mutations use optional fields so omitted values survive PATCH. Collection fields
+use JSON text in a single Protobuf string to preserve empty arrays. To send explicit null,
+use JSON or gRPC JSON. Binary page replies carry projected rows plus total, page and pageSize.
+
+Custom actions derive their operation name from the path suffix independently of permission.
+For overrides use `web::route_parameter(req, "id")` and `web::route_query(req)`. Create and
+update overrides may take a third argument of type `const cnetmod::json::document&` for
+the decoded body. Legacy two-argument handlers still receive the original request context.
+Overrides own their business checks and output projection. Their dynamic document replies
+use the standard JsonValue envelope on binary RPC. The tenant Webhook controller demonstrates
+a typed create route alongside generated list, read, update and delete routes.
+
+
 ## Job ownership
 
 Register jobs during composition. The final host module starts the driver after all startup hooks succeed. Use local_only for maintenance of process-local state. Distributed jobs should use guarded_handler and check job_context.cancelled() after each asynchronous call and before committing changes. The owner string is a lease identity valid during the callback. It is not a monotonically increasing database version. Use transactional version checks or idempotency keys for irreversible work. Cancellation cannot undo an external request already accepted by a remote system.

@@ -86,6 +86,22 @@ with tempfile.TemporaryDirectory() as temp:
             assert "rpc CreateChatSession(ChatSessionRequest) returns (ChatSessionResponse);" in proto
             assert "rpc ListLlmProviders(Empty) returns (LlmCatalogResponse);" in proto
         assert "rpc CreateTenantApiKey(CreateApiKeyRequest)" in proto
+        webhooks = "/api/v1/saas/webhooks"
+        for suffix, verb, method in [
+            ("", "post", "CreateTenantWebhook"),
+            ("", "get", "WebhookList"),
+            ("/{id}", "get", "WebhookRead"),
+            ("/{id}", "patch", "WebhookUpdate"),
+            ("/{id}", "delete", "WebhookDelete"),
+        ]:
+            op = paths[webhooks + suffix][verb]
+            assert op["x-grpc-path"] == "/cnetboot.v1.SaasService/" + method
+            assert proto.count("rpc " + method + "(") == 1
+        assert "rpc WebhookCreate(" not in proto
+        assert "encrypted_secret" not in proto
+        mutation = proto.split("message WebhookUpdateRequest {", 1)[1].split("}", 1)[0]
+        assert "optional string id = 4;" in mutation and "tenant_id" not in mutation
+        assert "optional int32 enabled = 1;" in mutation
         assert "rpc CreateBillingCheckout(CheckoutRequest)" in proto
         assert "rpc ListSystemUsers(ListSystemUsersRequest)" in proto
         assert "rpc InitMultipartFileUpload(MultipartInitRequest)" in proto

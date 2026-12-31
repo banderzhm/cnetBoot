@@ -6,6 +6,9 @@ export module cnetboot.tenant.service.webhook_resource_store;
 
 import std;
 import cnetmod.coro.task;
+import cnetmod.coro.mutex;
+import cnetmod.json;
+import cnetboot.tenant.service.api_key_webhook;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.time;
@@ -33,6 +36,7 @@ public:
             .page = q.page.page,
             .page_size = q.page.page_size,
         };
+        const auto offset = static_cast<std::int64_t>(page.page - 1) * page.page_size;
         std::shared_lock lock{mutex_};
         for (const auto& [_, row] : rows_)
         {
@@ -44,9 +48,9 @@ public:
                 if (row.enabled != want)
                     continue;
             }
-            page.items.push_back(row);
+            if (page.total++ >= offset && page.items.size() < static_cast<std::size_t>(page.page_size))
+                page.items.push_back(row);
         }
-        page.total = static_cast<std::int64_t>(page.items.size());
         co_return page;
     }
 
@@ -77,24 +81,28 @@ public:
             if (entity.created_at == 0)
                 entity.created_at = cnetboot::framework::now_ms();
         }
+        if (mapper_ && !(co_await mapper_->save_webhook(entity)))
+            co_return std::unexpected{cnetboot::framework::error::error_code::system_internal_error};
         {
             std::unique_lock lock{mutex_};
             rows_[entity.subscription_id] = entity;
         }
-        if (mapper_)
-            (void)co_await mapper_->save_webhook(entity);
         co_return entity;
     }
 
     [[nodiscard]] auto remove(std::string_view tenant_id, const std::string& id)
         -> cnetmod::task<std::expected<bool, cnetboot::framework::error::error_code>>
     {
+        {
+            std::shared_lock lock{mutex_};
+            const auto it = rows_.find(id);
+            if (it == rows_.end() || it->second.tenant_id != tenant_id)
+                co_return false;
+        }
+        if (mapper_ && !(co_await mapper_->remove_webhook(id)))
+            co_return std::unexpected{cnetboot::framework::error::error_code::system_internal_error};
         std::unique_lock lock{mutex_};
-        const auto it = rows_.find(id);
-        if (it == rows_.end() || it->second.tenant_id != tenant_id)
-            co_return false;
-        rows_.erase(it);
-        co_return true;
+        co_return rows_.erase(id) != 0;
     }
 
     void hydrate(saas_webhook_record entity)
@@ -108,6 +116,85 @@ private:
     mutable std::shared_mutex mutex_;
     std::map<std::string, saas_webhook_record, std::less<>> rows_;
     std::atomic<std::uint64_t> sequence_{0};
+};
+
+// Serialize mutations for the same subscription across persistence and live delivery.
+// Never hold a blocking mutex across a database await.
+class webhook_resource_service
+{
+    using error_code = cnetboot::framework::error::error_code;
+    using result = std::expected<saas_webhook_record, error_code>;
+    std::shared_ptr<webhook_resource_store> store_;
+    std::shared_ptr<webhook_dispatcher> dispatcher_;
+    std::array<cnetmod::async_mutex, 32> writers_;
+
+    auto writer(std::string_view id) -> cnetmod::async_mutex&
+    {
+        return writers_[std::hash<std::string_view>{}(id) % writers_.size()];
+    }
+
+public:
+    webhook_resource_service(std::shared_ptr<webhook_resource_store> store,
+        std::shared_ptr<webhook_dispatcher> dispatcher)
+        : store_{std::move(store)}, dispatcher_{std::move(dispatcher)} {}
+
+    auto list(std::string_view tenant, const cnetboot::framework::web::resource_query& query)
+    {
+        return store_->list(tenant, query);
+    }
+
+    auto find(std::string_view tenant, const std::string& id)
+    {
+        return store_->find(tenant, id);
+    }
+
+    auto create(saas_webhook_record entity, webhook_subscription subscription) -> cnetmod::task<result>
+    {
+        auto& gate = writer(entity.subscription_id);
+        co_await gate.lock();
+        cnetmod::async_lock_guard guard{gate, std::adopt_lock};
+        auto saved = co_await store_->save(std::move(entity), true);
+        if (!saved) co_return std::unexpected{saved.error()};
+        subscription.tenant_id = saved->tenant_id;
+        subscription.subscription_id = saved->subscription_id;
+        dispatcher_->hydrate(std::move(subscription));
+        co_return saved;
+    }
+
+    auto save(saas_webhook_record entity, bool is_create) -> cnetmod::task<result>
+    {
+        if (is_create || entity.endpoint_url.empty() || (entity.enabled != 0 && entity.enabled != 1))
+            co_return std::unexpected{error_code::request_invalid_argument};
+        auto events = cnetmod::json::parse<std::vector<std::string>>(entity.events_json);
+        if (!events || events->empty())
+            co_return std::unexpected{error_code::request_invalid_argument};
+        auto& gate = writer(entity.subscription_id);
+        co_await gate.lock();
+        cnetmod::async_lock_guard guard{gate, std::adopt_lock};
+        const auto current = co_await store_->find(entity.tenant_id, entity.subscription_id);
+        if (!current) co_return std::unexpected{current.error()};
+        if (!*current) co_return std::unexpected{error_code::request_not_found};
+        entity.encrypted_secret = (**current).encrypted_secret;
+        entity.created_at = (**current).created_at;
+        auto saved = co_await store_->save(std::move(entity), false);
+        if (!saved) co_return std::unexpected{saved.error()};
+        dispatcher_->update_subscription({
+            .subscription_id = saved->subscription_id, .tenant_id = saved->tenant_id,
+            .endpoint_url = saved->endpoint_url, .events = {events->begin(), events->end()},
+            .enabled = saved->enabled != 0});
+        co_return saved;
+    }
+
+    auto remove(std::string_view tenant, const std::string& id)
+        -> cnetmod::task<std::expected<bool, error_code>>
+    {
+        auto& gate = writer(id);
+        co_await gate.lock();
+        cnetmod::async_lock_guard guard{gate, std::adopt_lock};
+        auto removed = co_await store_->remove(tenant, id);
+        if (removed && *removed) dispatcher_->remove_subscription(tenant, id);
+        co_return removed;
+    }
 };
 
 } // namespace cnetboot::tenant

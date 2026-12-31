@@ -10,6 +10,8 @@ export module cnetboot.bootstrap.static_application;
 import std;
 import cnetmod.application;
 import cnetboot.framework.web.api_router;
+import cnetboot.framework.saas.tenant_capsule;
+export import cnetboot.framework.web.resource_engine;
 import cnetboot.framework.web.openapi;
 import cnetboot.bootstrap.kernel;
 
@@ -29,60 +31,10 @@ auto module_types(type_list<Types...>) -> std::vector<std::type_index>
     return {std::type_index{typeid(Types)}...};
 }
 
-// One binding declaration for both live DI services and offline DTO metadata.
+using cnetboot::framework::web::service_api;
+
 template<class Service>
-class service_routes
-{
-    cnetboot::framework::web::api_router api_;
-    std::shared_ptr<Service> service_;
-public:
-    service_routes(cnetboot::framework::web::api_router api, std::shared_ptr<Service> service)
-        : api_{std::move(api)}, service_{std::move(service)} {}
-
-    using spec_type = cnetboot::framework::web::api_route_spec;
-
-private:
-    template<class Method>
-    auto capture(Method method) const
-    {
-        if (!method) throw std::invalid_argument("Missing service method");
-        return [service = service_, method](auto&&... args)
-            -> std::invoke_result_t<Method, Service&, decltype(args)...> {
-            if (!service) throw std::logic_error("Cannot invoke an offline service");
-            return std::invoke(method, *service, std::forward<decltype(args)>(args)...);
-        };
-    }
-public:
-    template<class Result, class Argument>
-    void post(spec_type spec, Result (Service::*method)(Argument))
-    {
-        api_.template post_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
-    }
-
-    template<class Result, class Argument>
-    void put(spec_type spec, Result (Service::*method)(Argument))
-    {
-        api_.template put_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
-    }
-
-    template<class Result, class Argument>
-    void patch(spec_type spec, Result (Service::*method)(Argument))
-    {
-        api_.template patch_json<std::remove_cvref_t<Argument>>(std::move(spec), capture(method));
-    }
-
-    template<class Result>
-    void get(spec_type spec, Result (Service::*method)())
-    {
-        api_.get_json(std::move(spec), capture(method));
-    }
-
-    template<class Result>
-    void del(spec_type spec, Result (Service::*method)())
-    {
-        api_.del_json(std::move(spec), capture(method));
-    }
-};
+using service_routes = service_api<Service>;
 
 template<class Derived, class Service, class... Dependencies>
 class service_module : public cnetboot_module
@@ -117,14 +69,15 @@ public:
         auto instance = ctx.components.shared<Service>();
         if (!instance) return std::unexpected{std::format("Missing service in {}", name())};
         service_routes<Service> routes{{ctx.routes,
-            ctx.components.shared<cnetboot::framework::web::openapi_builder>()}, std::move(instance)};
+            ctx.components.shared<cnetboot::framework::web::openapi_builder>(),
+            ctx.components.shared<cnetboot::framework::saas::tenant_capsule_store>()}, std::move(instance)};
         Derived::bind(routes);
         return {};
     }
 
     void declare_offline_contract(const offline_contract_context& ctx) const override
     {
-        service_routes<Service> routes{{ctx.routes, ctx.openapi}, {}};
+        service_routes<Service> routes{{ctx.routes, ctx.openapi}, {}, true};
         Derived::bind(routes);
     }
 };
