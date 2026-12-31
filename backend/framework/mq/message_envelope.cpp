@@ -1,13 +1,13 @@
 module cnetboot.framework.mq.message_queue;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetmod.coro.task;
 import cnetmod.json;
 
 namespace cnetboot::framework::mq {
 namespace detail {
-[[nodiscard]] auto parse_broker_url(std::string_view url, std::uint16_t default_port)
-    -> parsed_broker
+[[nodiscard]] auto parse_broker_url(std::string_view url, std::uint16_t default_port) -> parsed_broker
 {
     parsed_broker out{.port = default_port};
     if (const auto pos = url.find("://"); pos != std::string_view::npos)
@@ -25,8 +25,7 @@ namespace detail {
         out.host = std::string{url.substr(0, colon)};
         const auto port_sv = url.substr(colon + 1);
         unsigned p = 0;
-        const auto [ptr, ec] = std::from_chars(
-            port_sv.data(), port_sv.data() + port_sv.size(), p);
+        const auto [ptr, ec] = std::from_chars(port_sv.data(), port_sv.data() + port_sv.size(), p);
         if (ec == std::errc{} && ptr == port_sv.data() + port_sv.size() && p > 0 && p <= 65535)
             out.port = static_cast<std::uint16_t>(p);
     }
@@ -49,8 +48,8 @@ namespace detail {
     return cnetmod::json::write_document(doc).value_or("{}");
 }
 
-[[nodiscard]] auto decode_envelope(std::string_view id, std::string_view topic,
-    std::string_view raw) -> mq_message
+[[nodiscard]] auto decode_envelope(std::string_view id, std::string_view topic, std::string_view raw)
+    -> mq_message
 {
     mq_message out{
         .id = std::string{id},
@@ -70,18 +69,30 @@ namespace detail {
 auto dispatch(const mq_consumer_handler& handler, const mq_message& msg)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    try { co_return co_await handler(msg); }
-    catch (const std::exception& e) { co_return std::unexpected{std::string{e.what()}}; }
-    catch (...) { co_return std::unexpected{"message handler threw"}; }
+    try
+    {
+        co_return co_await handler(msg);
+    }
+    catch (const std::exception& e)
+    {
+        co_return std::unexpected{std::string{e.what()}};
+    }
+    catch (...)
+    {
+        co_return std::unexpected{"message handler threw"};
+    }
 }
 
-auto consume_buffer(std::deque<mq_message>& queue, std::mutex& mutex,
-    std::size_t max_count, mq_consumer_handler handler)
-    -> cnetmod::task<std::expected<std::size_t, std::string>>
+auto consume_buffer(
+    std::deque<mq_message>& queue,
+    cnetmod::async_mutex& gate,
+    std::size_t max_count,
+    mq_consumer_handler handler) -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
     std::vector<mq_message> batch;
     {
-        std::lock_guard lock{mutex};
+        co_await gate.lock();
+        cnetmod::async_lock_guard access{gate, std::adopt_lock};
         while (!queue.empty() && batch.size() < max_count)
         {
             batch.push_back(std::move(queue.front()));
@@ -92,12 +103,15 @@ auto consume_buffer(std::deque<mq_message>& queue, std::mutex& mutex,
     std::vector<mq_message> failed;
     for (auto& msg : batch)
     {
-        if (co_await dispatch(handler, msg)) ++acked;
-        else failed.push_back(std::move(msg));
+        if (co_await dispatch(handler, msg))
+            ++acked;
+        else
+            failed.push_back(std::move(msg));
     }
     if (!failed.empty())
     {
-        std::lock_guard lock{mutex};
+        co_await gate.lock();
+        cnetmod::async_lock_guard access{gate, std::adopt_lock};
         for (auto it = failed.rbegin(); it != failed.rend(); ++it)
             queue.push_front(std::move(*it));
     }

@@ -1,6 +1,7 @@
 module cnetboot.system.service.system_inspection_service;
 
 import std;
+import cnetboot.system.dto.inspection_dto;
 import cnetmod.coro.task;
 import cnetmod.orm;
 import cnetboot.framework.error;
@@ -17,7 +18,7 @@ system_inspection_service::system_inspection_service(
 {
 }
 
-auto system_inspection_service::permissions()
+auto system_inspection_service::load_menus()
     -> cnetmod::task<std::expected<std::vector<sys_menu>, cnetboot::framework::error::error_code>>
 {
     cnetmod::orm::query_wrapper<sys_menu> query;
@@ -28,14 +29,26 @@ auto system_inspection_service::permissions()
     co_return std::move(result.data);
 }
 
-auto system_inspection_service::audit_page(
-    cnetboot::framework::pagination::page_request request,
-    std::optional<std::int64_t> user_id, std::string_view action,
-    std::string_view resource)
-    -> cnetmod::task<std::expected<
-        cnetboot::framework::pagination::page_result<cnetboot::framework::audit_log_record>,
-        cnetboot::framework::error::error_code>>
+auto system_inspection_service::permissions()
+    -> cnetmod::task<std::expected<std::vector<admin_permission>, framework::error::error_code>>
 {
+    auto menus = co_await load_menus();
+    if (!menus) co_return std::unexpected{menus.error()};
+    co_return to_permissions(*menus);
+}
+
+auto system_inspection_service::permission_tree()
+    -> cnetmod::task<std::expected<std::vector<admin_permission_tree>, framework::error::error_code>>
+{
+    auto menus = co_await load_menus();
+    if (!menus) co_return std::unexpected{menus.error()};
+    co_return to_permission_tree(*menus);
+}
+
+auto system_inspection_service::audit_page(framework::pagination::page_request request, audit_filter filters)
+    -> cnetmod::task<std::expected<audit_page_response, framework::error::error_code>>
+{
+    const auto& [user_id, action, resource] = filters;
     const auto page = cnetboot::framework::pagination::normalize(request);
     cnetmod::orm::query_wrapper<cnetboot::framework::audit_log_record> query;
     if (user_id)
@@ -52,12 +65,12 @@ auto system_inspection_service::audit_page(
         static_cast<std::size_t>(page.page_size), query);
     if (!result.ok())
         co_return std::unexpected{storage_failure("audit log", result.records)};
-    co_return cnetboot::framework::pagination::page_result<cnetboot::framework::audit_log_record>{
+    co_return to_audit_page(cnetboot::framework::pagination::page_result<cnetboot::framework::audit_log_record>{
         .items = std::move(result.records.data),
         .total = static_cast<std::int64_t>(result.total),
         .page = static_cast<int>(result.page),
         .page_size = static_cast<int>(result.page_size),
-    };
+    });
 }
 
 } // namespace cnetboot::system

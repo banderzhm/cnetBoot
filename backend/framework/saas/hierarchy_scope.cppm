@@ -6,6 +6,7 @@
 export module cnetboot.framework.saas.hierarchy_scope;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetboot.framework.error;
 
 export namespace cnetboot::framework::saas {
@@ -120,10 +121,14 @@ public:
         -> std::expected<hierarchy_scope, cnetboot::framework::error::error_code>;
 
 private:
-    mutable std::shared_mutex mutex_;
-    std::map<std::int64_t, tenant_node> tenants_;
-    std::map<std::string, std::int64_t, std::less<>> tenant_keys_;
-    std::map<std::int64_t, department_node> departments_;
+    struct tree {
+        std::map<std::int64_t, tenant_node> tenants;
+        std::map<std::string, std::int64_t, std::less<>> keys;
+        std::map<std::int64_t, department_node> departments;
+        auto tenant_subtree(std::int64_t root) const -> std::vector<std::int64_t>;
+        auto department_subtree(std::int64_t tenant, std::int64_t root) const -> std::vector<std::int64_t>;
+    };
+    cnetboot::framework::concurrency::published_state<tree> tree_;
 };
 
 } // namespace cnetboot::framework::saas

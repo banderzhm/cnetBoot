@@ -7,7 +7,7 @@ import cnetboot.framework.pagination;
 import cnetboot.system.domain.sys_user;
 import cnetboot.system.domain.user_projection;
 import cnetboot.system.dto.user_dto;
-import cnetboot.system.domain.user_repository;
+import cnetboot.system.mapper.user_mapper;
 
 export namespace cnetboot::system {
 
@@ -17,7 +17,7 @@ export namespace cnetboot::system {
 class user_service
 {
 public:
-    explicit user_service(std::unique_ptr<user_repository> users);
+    explicit user_service(std::unique_ptr<user_mapper> users);
     user_service(const user_service&) = delete;
     user_service(user_service&&) = delete;
 
@@ -39,7 +39,7 @@ public:
         -> cnetmod::task<std::expected<void, cnetboot::framework::error::error_code>>;
 
 private:
-    std::unique_ptr<user_repository> users_;
+    std::unique_ptr<user_mapper> users_;
 };
 
 } // namespace cnetboot::system

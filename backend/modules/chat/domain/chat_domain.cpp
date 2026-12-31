@@ -119,7 +119,7 @@ auto build_chat_context(const chat_session& session, std::span<const chat_messag
     return chat_context{.messages = std::move(messages), .trim = trim};
 }
 
-auto validated_message::make(chat_message_request request) -> std::expected<validated_message, std::string>
+auto validated_message::make(send_message_command request) -> std::expected<validated_message, std::string>
 {
     if (request.content.empty())
         return std::unexpected{std::string{"content must not be empty"}};

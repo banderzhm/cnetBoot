@@ -59,11 +59,7 @@ public:
     tenant_capsule_store();
 
     void put(tenant_capsule capsule);
-    /// Batch snapshot publication: builds the full immutable map outside the write lock.
-    /// When expected_base_version matches the current store version (the uncontended 99.9%
-    /// fast path), publishes in O(1) with zero map traversal under lock. When concurrent
-    /// put() calls occurred since expected_base_version, merges newer versions AND preserves
-    /// newly created tenants inserted after expected_base_version.
+    /// Publish a complete snapshot and merge concurrent tenant updates on conflict.
     void replace_all(std::vector<tenant_capsule> capsules,
         std::uint64_t expected_base_version = 0);
     void invalidate(std::string_view tenant_id);
@@ -73,19 +69,22 @@ public:
 
     [[nodiscard]] auto snapshot_version() const noexcept -> std::uint64_t
     {
-        return version_.load(std::memory_order_acquire);
+        return std::atomic_load(&current_)->version;
     }
 
 private:
     using snapshot_map =
         std::map<std::string, std::shared_ptr<const tenant_capsule>, std::less<>>;
 
-    [[nodiscard]] auto load_snapshot() const -> std::shared_ptr<const snapshot_map>;
-
-    mutable std::mutex write_mutex_;
-    std::shared_ptr<const snapshot_map> snapshot_;
-    std::map<std::string, std::uint64_t, std::less<>> put_versions_;
-    std::atomic<std::uint64_t> version_{1};
+    struct state
+    {
+        snapshot_map entries;
+        std::map<std::string, std::uint64_t, std::less<>> puts;
+        std::uint64_t version{1};
+    };
+    std::shared_ptr<const state> current_{std::make_shared<const state>()};
+    const std::uint64_t identity_;
+    std::atomic<std::uint64_t> epoch_{1};
 };
 
 

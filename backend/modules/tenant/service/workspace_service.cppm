@@ -1,7 +1,7 @@
 export module cnetboot.tenant.service.workspace_service;
 
 import std;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.invite_mapper;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
@@ -16,12 +16,12 @@ export namespace cnetboot::tenant {
 class workspace_service
 {
     using error = framework::error::error_code;
-    std::shared_ptr<invite_writer> writer_;
+    std::shared_ptr<invite_mapper> writer_;
 
     std::shared_ptr<framework::saas::workspace_directory> directory_;
 
 public:
-    explicit workspace_service(std::shared_ptr<framework::saas::workspace_directory> directory, std::shared_ptr<invite_writer> writer = {})
+    explicit workspace_service(std::shared_ptr<framework::saas::workspace_directory> directory, std::shared_ptr<invite_mapper> writer = {})
         : writer_{std::move(writer)}, directory_{std::move(directory)}
     {
         if (!directory_) throw std::invalid_argument{"workspace store required"};
@@ -55,7 +55,7 @@ public:
                 .expires_at_ms = candidate.expires_at_ms, .accepted = 0, .created_at = framework::now_ms()};
             if (!(co_await writer_->save_invite(row))) co_return std::unexpected{error::system_internal_error};
         }
-        directory_->hydrate_invite(candidate);
+        co_await directory_->hydrate_invite(candidate);
         co_return candidate;
     }
 };

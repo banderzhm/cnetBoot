@@ -5,6 +5,7 @@
 export module cnetboot.framework.web.idempotency;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 
@@ -112,7 +113,7 @@ private:
         std::chrono::steady_clock::time_point expires_at;
     };
 
-    std::mutex mutex_;
+    cnetmod::async_mutex mutex_;
     std::unordered_map<std::string, record> records_;
 };
 

@@ -5,7 +5,7 @@ import cnetmod.core.log;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetboot.chat.domain.chat_domain;
-import cnetboot.chat.domain.chat_repository;
+import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;

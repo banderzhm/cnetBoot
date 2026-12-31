@@ -5,6 +5,7 @@ export import cnetboot.bootstrap.static_application;
 export import cnetboot.bootstrap.tenant;
 
 import std;
+import cnetboot.billing.service.billing_service;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.billing.mapper.billing_mapper;
@@ -13,24 +14,21 @@ import cnetboot.framework.scheduler.job_scheduler;
 
 export namespace cnetboot::bootstrap {
 
-class billing_module final : public binding_module<billing_module>
+class billing_module final : public module<billing_module,
+    inject<billing::billing_service, billing::billing_engine>>
 {
 public:
     static constexpr bool needs_business_platform = true;
-    using dependencies = type_list<tenant_module>;
-    auto requirements() const -> std::vector<std::type_index> override
-    {
-        return module_types(dependencies{});
-    }
+    using dependencies = requires_modules<tenant_module>;
 
-    [[nodiscard]] auto name() const -> std::string_view override;
+    static constexpr std::string_view module_name{"billing"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] auto register_components(
+    [[nodiscard]] static auto configure_components(
         cnetmod::application::registration_context& context)
-        -> std::expected<void, std::string> override;
+        -> std::expected<void, std::string>;
     [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string>;
-    void bind(module_builder& builder) const;
+    static void bind(module_builder& module);
     [[nodiscard]] auto on_started(cnetmod::application::application_runtime& runtime)
         -> cnetmod::task<std::expected<void, std::error_code>> override;
 

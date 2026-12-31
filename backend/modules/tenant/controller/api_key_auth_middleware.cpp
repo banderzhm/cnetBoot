@@ -23,7 +23,7 @@ namespace {
 
 } // namespace
 
-auto api_key_auth_middleware(std::shared_ptr<api_key_store> keys)
+auto api_key_auth_middleware(std::shared_ptr<api_key_service> keys)
     -> cnetmod::http::middleware_fn
 {
     return [keys = std::move(keys)](cnetmod::http::request_context& req,
@@ -36,27 +36,18 @@ auto api_key_auth_middleware(std::shared_ptr<api_key_store> keys)
             co_return;
         }
 
-        const auto authed = keys->authenticate(raw);
+        auto authed = co_await keys->authenticate(raw);
         if (!authed)
         {
             cnetboot::framework::web::respond_error(req, authed.error());
             co_return;
         }
 
-        cnetboot::security::current_user principal{
-            .id = 0,
-            .department_id = 0,
-            .username = std::format("apikey:{}", authed->name),
-            .roles = {"api_key"},
-        };
-        for (const auto& scope : authed->scopes)
-            principal.permissions.push_back(scope);
-
         req.scope().bind(std::make_shared<cnetboot::security::current_user>(
-            std::move(principal)));
+            std::move(authed->principal)));
         req.scope().bind(std::make_shared<cnetboot::framework::tenant::tenant_context>(
             cnetboot::framework::tenant::tenant_context{
-                .tenant_id = authed->tenant_id,
+                .tenant_id = std::move(authed->tenant_id),
                 .from_header = true,
             }));
         co_await next();

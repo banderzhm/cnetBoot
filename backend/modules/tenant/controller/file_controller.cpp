@@ -16,14 +16,10 @@ namespace web = cnetboot::framework::web;
 
 } // namespace
 
-void declare_file_routes(cnetmod::http::router& routes, file_routes_context context)
+void bind_file(web::service_api<file_service> operations)
 {
-    if (!web::route_enabled(context.mode, context.capsules, context.files))
-        return;
-
-    auto files = std::move(context.files);
-    const web::file_transfer transfer{files, context.capsules};
-    web::api_router api{routes, context.openapi, context.capsules};
+    auto& api = operations.router();
+    const web::file_transfer transfer{operations.instance(), api.capsules()};
 
     api.stream_put<dto::file_upload_response>({
             .path = "/api/v1/files",
@@ -50,7 +46,6 @@ void declare_file_routes(cnetmod::http::router& routes, file_routes_context cont
         },
         transfer.download());
 
-    auto operations = web::service_api<file_service>::bind(api, context.mode, files);
     operations.del<&file_service::remove>({
             .path = "/api/v1/files",
             .summary = "Delete a tenant-scoped file from local or S3 object storage (?key=<path>)",

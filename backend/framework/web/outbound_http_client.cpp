@@ -1,6 +1,8 @@
 module cnetboot.framework.web.outbound_http_client;
 
 import std;
+import cnetmod.coro.mutex;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetmod.io.io_context;
 import cnetmod.protocol.http;
@@ -18,13 +20,15 @@ struct outbound_http_client::pool_registry
     std::atomic<std::uint64_t> clear_epoch{0};
 
     // Cold-path list of cache-line-padded per-thread idle counters (registered once per worker).
-    mutable std::mutex counters_mutex;
-    std::vector<std::shared_ptr<padded_idle_counter>> counters;
+    concurrency::published_state<std::vector<std::shared_ptr<padded_idle_counter>>> counters;
 
-    // Fallback pool only used when called off an active io_context thread.
-    mutable std::mutex fallback_mutex;
-    std::unique_ptr<cnetmod::http::client_pool> fallback_pool;
-    cnetmod::io_context* fallback_pool_io{nullptr};
+    struct fallback_state
+    {
+        cnetmod::async_mutex gate;
+        std::unique_ptr<cnetmod::http::client_pool> pool;
+        std::atomic_size_t idle{};
+    };
+    std::shared_ptr<fallback_state> fallback;
 };
 
 namespace {
@@ -41,8 +45,7 @@ struct tls_pool_entry
 
 using tls_pool_key = std::pair<std::uint64_t, cnetmod::io_context*>;
 
-[[nodiscard]] auto thread_local_pools()
-    -> std::map<tls_pool_key, tls_pool_entry>&
+[[nodiscard]] auto thread_local_pools() -> std::map<tls_pool_key, tls_pool_entry>&
 {
     thread_local std::map<tls_pool_key, tls_pool_entry> pools;
     return pools;
@@ -68,33 +71,28 @@ using tls_pool_key = std::pair<std::uint64_t, cnetmod::io_context*>;
     out.reserve(sv.size());
     for (const char ch : sv)
     {
-        out.push_back(static_cast<char>(
-            std::tolower(static_cast<unsigned char>(ch))));
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(ch))));
     }
     return out;
 }
 
-[[nodiscard]] auto parse_ipv4(std::string_view host)
-    -> std::optional<std::array<std::uint8_t, 4>>
+[[nodiscard]] auto parse_ipv4(std::string_view host) -> std::optional<std::array<std::uint8_t, 4>>
 {
     std::array<std::uint8_t, 4> octets{};
     std::size_t start = 0;
     for (std::size_t i = 0; i < 4; ++i)
     {
         const auto dot = host.find('.', start);
-        if ((i < 3 && dot == std::string_view::npos) ||
-            (i == 3 && dot != std::string_view::npos))
+        if ((i < 3 && dot == std::string_view::npos) || (i == 3 && dot != std::string_view::npos))
         {
             return std::nullopt;
         }
-        const auto part = (dot == std::string_view::npos)
-            ? host.substr(start)
-            : host.substr(start, dot - start);
+        const auto part = (dot == std::string_view::npos) ? host.substr(start)
+                                                          : host.substr(start, dot - start);
         if (part.empty() || part.size() > 3)
             return std::nullopt;
         unsigned value = 0;
-        const auto [ptr, ec] = std::from_chars(
-            part.data(), part.data() + part.size(), value);
+        const auto [ptr, ec] = std::from_chars(part.data(), part.data() + part.size(), value);
         if (ec != std::errc{} || ptr != part.data() + part.size() || value > 255)
             return std::nullopt;
         octets[i] = static_cast<std::uint8_t>(value);
@@ -124,18 +122,18 @@ using tls_pool_key = std::pair<std::uint64_t, cnetmod::io_context*>;
 {
     if (host_lower.empty())
         return true;
-    if (host_lower == "localhost" || host_lower.ends_with(".localhost") ||
-        host_lower.ends_with(".local") || host_lower.ends_with(".internal"))
+    if (host_lower == "localhost" || host_lower.ends_with(".localhost") || host_lower.ends_with(".local") ||
+        host_lower.ends_with(".internal"))
     {
         return true;
     }
     if (host_lower.front() == '[' && host_lower.back() == ']')
     {
         const auto inner = host_lower.substr(1, host_lower.size() - 2);
-        if (inner == "::1" || inner == "::" || inner.starts_with("fe80:") ||
-            inner.starts_with("fc") || inner.starts_with("fd") ||
-            inner.starts_with("::ffff:127.") || inner.starts_with("::ffff:10.") ||
-            inner.starts_with("::ffff:169.254.") || inner.starts_with("::ffff:192.168."))
+        if (inner == "::1" || inner == "::" || inner.starts_with("fe80:") || inner.starts_with("fc") ||
+            inner.starts_with("fd") || inner.starts_with("::ffff:127.") ||
+            inner.starts_with("::ffff:10.") || inner.starts_with("::ffff:169.254.") ||
+            inner.starts_with("::ffff:192.168."))
         {
             return true;
         }
@@ -153,8 +151,8 @@ struct parsed_endpoint
     bool tls{false};
 };
 
-[[nodiscard]] auto parse_and_validate_url(std::string_view url,
-    bool allow_private_network) -> std::expected<parsed_endpoint, std::string>
+[[nodiscard]] auto parse_and_validate_url(std::string_view url, bool allow_private_network)
+    -> std::expected<parsed_endpoint, std::string>
 {
     if (url.empty())
         return std::unexpected{"outbound url is empty"};
@@ -196,9 +194,11 @@ struct parsed_endpoint
             const auto port_sv = authority.substr(close + 2);
             unsigned parsed_port = 0;
             const auto [ptr, ec] = std::from_chars(
-                port_sv.data(), port_sv.data() + port_sv.size(), parsed_port);
-            if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() ||
-                parsed_port == 0 || parsed_port > 65535)
+                port_sv.data(),
+                port_sv.data() + port_sv.size(),
+                parsed_port);
+            if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() || parsed_port == 0 ||
+                parsed_port > 65535)
             {
                 return std::unexpected{"outbound url port is invalid"};
             }
@@ -211,9 +211,11 @@ struct parsed_endpoint
         const auto port_sv = authority.substr(colon + 1);
         unsigned parsed_port = 0;
         const auto [ptr, ec] = std::from_chars(
-            port_sv.data(), port_sv.data() + port_sv.size(), parsed_port);
-        if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() ||
-            parsed_port == 0 || parsed_port > 65535)
+            port_sv.data(),
+            port_sv.data() + port_sv.size(),
+            parsed_port);
+        if (ec != std::errc{} || ptr != port_sv.data() + port_sv.size() || parsed_port == 0 ||
+            parsed_port > 65535)
         {
             return std::unexpected{"outbound url port is invalid"};
         }
@@ -228,8 +230,8 @@ struct parsed_endpoint
     if (!allow_private_network && is_private_host(host_lower))
     {
         return std::unexpected{
-            std::format("outbound url host '{}' is blocked by SSRF private-network guard",
-                host_lower)};
+            std::format("outbound url host '{}' is blocked by SSRF private-network guard", host_lower)
+        };
     }
     return parsed_endpoint{.host = host_lower, .port = port, .tls = tls};
 }
@@ -238,13 +240,20 @@ struct parsed_endpoint
     -> std::optional<cnetmod::http::http_method>
 {
     using cnetmod::http::http_method;
-    if (method == "GET") return http_method::GET;
-    if (method == "POST") return http_method::POST;
-    if (method == "PUT") return http_method::PUT;
-    if (method == "DELETE") return http_method::DELETE_;
-    if (method == "PATCH") return http_method::PATCH;
-    if (method == "HEAD") return http_method::HEAD;
-    if (method == "OPTIONS") return http_method::OPTIONS;
+    if (method == "GET")
+        return http_method::GET;
+    if (method == "POST")
+        return http_method::POST;
+    if (method == "PUT")
+        return http_method::PUT;
+    if (method == "DELETE")
+        return http_method::DELETE_;
+    if (method == "PATCH")
+        return http_method::PATCH;
+    if (method == "HEAD")
+        return http_method::HEAD;
+    if (method == "OPTIONS")
+        return http_method::OPTIONS;
     return std::nullopt;
 }
 
@@ -263,7 +272,8 @@ auto validate_outbound_url(std::string_view url, bool allow_private_network)
     return {};
 }
 
-outbound_http_client::outbound_http_client(cnetmod::io_context* fallback_io,
+outbound_http_client::outbound_http_client(
+    cnetmod::io_context* fallback_io,
     outbound_http_options options,
     outbound_http_override override_transport) noexcept
     : instance_id_{g_next_client_instance_id.fetch_add(1, std::memory_order_relaxed)},
@@ -271,8 +281,7 @@ outbound_http_client::outbound_http_client(cnetmod::io_context* fallback_io,
       options_{std::move(options)},
       override_transport_{std::move(override_transport)},
       pools_{std::make_shared<pool_registry>()}
-{
-}
+{}
 
 auto outbound_http_client::idle_connections() const noexcept -> std::size_t
 {
@@ -280,18 +289,15 @@ auto outbound_http_client::idle_connections() const noexcept -> std::size_t
         return 0;
     std::size_t total = 0;
     {
-        std::lock_guard lock{pools_->counters_mutex};
-        for (const auto& counter : pools_->counters)
+        auto counters = pools_->counters.read();
+        for (const auto& counter : *counters)
         {
             if (counter)
                 total += counter->value.load(std::memory_order_relaxed);
         }
     }
-    {
-        std::lock_guard lock{pools_->fallback_mutex};
-        if (pools_->fallback_pool)
-            total += pools_->fallback_pool->idle_count();
-    }
+    if (auto fallback = std::atomic_load(&pools_->fallback))
+        total += fallback->idle.load(std::memory_order_relaxed);
     return total;
 }
 
@@ -301,27 +307,20 @@ void outbound_http_client::clear_pools() noexcept
         return;
     pools_->clear_epoch.fetch_add(1, std::memory_order_release);
     {
-        std::lock_guard lock{pools_->counters_mutex};
-        for (const auto& counter : pools_->counters)
+        auto counters = pools_->counters.read();
+        for (const auto& counter : *counters)
         {
             if (counter)
                 counter->value.store(0, std::memory_order_relaxed);
         }
     }
-    {
-        std::lock_guard lock{pools_->fallback_mutex};
-        if (pools_->fallback_pool)
-            pools_->fallback_pool->clear();
-        pools_->fallback_pool.reset();
-        pools_->fallback_pool_io = nullptr;
-    }
+    std::atomic_store(&pools_->fallback, std::shared_ptr<pool_registry::fallback_state>{});
 }
 
 auto outbound_http_client::send(const outbound_http_request& request) const
     -> cnetmod::task<std::expected<outbound_http_response, std::string>>
 {
-    const bool allow_private =
-        request.allow_private_network || !options_.block_private_networks;
+    const bool allow_private = request.allow_private_network || !options_.block_private_networks;
     const auto endpoint = parse_and_validate_url(request.url, allow_private);
     if (!endpoint)
         co_return std::unexpected{endpoint.error()};
@@ -334,8 +333,7 @@ auto outbound_http_client::send(const outbound_http_request& request) const
     if (!effective.traceparent.empty() && !effective.headers.contains("traceparent"))
         effective.headers["traceparent"] = effective.traceparent;
 
-    const std::uint32_t retries =
-        effective.max_retries.value_or(options_.default_max_retries);
+    const std::uint32_t retries = effective.max_retries.value_or(options_.default_max_retries);
 
     if (override_transport_)
     {
@@ -362,11 +360,10 @@ auto outbound_http_client::send(const outbound_http_request& request) const
     };
 
     // Lock-free thread-local pool on active io_context worker threads;
-    // mutex-guarded fallback pool only when invoked off an event-loop thread.
+    // coroutine-guarded fallback pool only when invoked off an event-loop thread.
     const bool use_tls_pool = (current_io != nullptr);
 
-    auto get_tls_entry = [&]() -> tls_pool_entry&
-    {
+    auto get_tls_entry = [&]() -> tls_pool_entry& {
         auto& tls_map = thread_local_pools();
         const auto current_epoch = pools_->clear_epoch.load(std::memory_order_acquire);
         auto& entry = tls_map[tls_pool_key{instance_id_, io}];
@@ -377,59 +374,52 @@ auto outbound_http_client::send(const outbound_http_request& request) const
             entry.owner = pools_;
             entry.epoch = current_epoch;
             entry.pool = std::make_unique<cnetmod::http::client_pool>(
-                *io, build_client_options(options_), options_.max_idle_per_loop);
+                *io,
+                build_client_options(options_),
+                options_.max_idle_per_loop);
             if (!entry.idle_counter)
             {
                 entry.idle_counter = std::make_shared<padded_idle_counter>();
-                std::lock_guard lock{pools_->counters_mutex};
-                pools_->counters.push_back(entry.idle_counter);
+                pools_->counters.update([&](auto& next) { next.push_back(entry.idle_counter); });
             }
             entry.idle_counter->value.store(0, std::memory_order_relaxed);
         }
         return entry;
     };
 
-    auto acquire_pooled = [&]() -> std::unique_ptr<cnetmod::http::client>
+    std::shared_ptr<pool_registry::fallback_state> fallback;
+    if (!use_tls_pool)
     {
-        if (use_tls_pool)
+        fallback = std::atomic_load(&pools_->fallback);
+        if (!fallback)
         {
-            auto& entry = get_tls_entry();
-            auto client = entry.pool->acquire(pool_key);
-            entry.idle_counter->value.store(
-                entry.pool->idle_count(), std::memory_order_relaxed);
-            return client;
+            auto fresh = std::make_shared<pool_registry::fallback_state>();
+            fresh->pool = std::make_unique<cnetmod::http::client_pool>(
+                *io,
+                build_client_options(options_),
+                options_.max_idle_per_loop);
+            if (std::atomic_compare_exchange_strong(&pools_->fallback, &fallback, fresh))
+                fallback = std::move(fresh);
         }
-        std::lock_guard lock{pools_->fallback_mutex};
-        if (!pools_->fallback_pool || pools_->fallback_pool_io != io)
-        {
-            pools_->fallback_pool = std::make_unique<cnetmod::http::client_pool>(
-                *io, build_client_options(options_), options_.max_idle_per_loop);
-            pools_->fallback_pool_io = io;
-        }
-        return pools_->fallback_pool->acquire(pool_key);
-    };
-
-    auto release_pooled = [&](std::unique_ptr<cnetmod::http::client> client)
-    {
-        if (!client)
-            return;
-        if (use_tls_pool)
-        {
-            auto& entry = get_tls_entry();
-            entry.pool->release(pool_key, std::move(client));
-            entry.idle_counter->value.store(
-                entry.pool->idle_count(), std::memory_order_relaxed);
-            return;
-        }
-        std::lock_guard lock{pools_->fallback_mutex};
-        if (pools_->fallback_pool && pools_->fallback_pool_io == io)
-            pools_->fallback_pool->release(pool_key, std::move(client));
-    };
+    }
 
     std::string last_error;
     for (std::uint32_t attempt = 0; attempt <= retries; ++attempt)
     {
-        auto client = acquire_pooled();
+        std::unique_ptr<cnetmod::http::client> client;
+        if (fallback)
+        {
+            co_await fallback->gate.lock();
+            cnetmod::async_lock_guard access{fallback->gate, std::adopt_lock};
+            client = fallback->pool->acquire(pool_key);
+            fallback->idle.store(fallback->pool->idle_count(), std::memory_order_relaxed);
+        }
+        else
+        {
+            auto& entry = get_tls_entry();
+            client = entry.pool->acquire(pool_key);
+            entry.idle_counter->value.store(entry.pool->idle_count(), std::memory_order_relaxed);
+        }
         cnetmod::http::request http_req(*method, effective.url);
         for (const auto& [k, v] : effective.headers)
             http_req.set_header(k, v);
@@ -447,7 +437,19 @@ auto outbound_http_client::send(const outbound_http_request& request) const
         outbound_http_response out;
         out.status_code = resp->status_code();
         out.body = resp->body();
-        release_pooled(std::move(client));
+        if (fallback)
+        {
+            co_await fallback->gate.lock();
+            cnetmod::async_lock_guard access{fallback->gate, std::adopt_lock};
+            fallback->pool->release(pool_key, std::move(client));
+            fallback->idle.store(fallback->pool->idle_count(), std::memory_order_relaxed);
+        }
+        else
+        {
+            auto& entry = get_tls_entry();
+            entry.pool->release(pool_key, std::move(client));
+            entry.idle_counter->value.store(entry.pool->idle_count(), std::memory_order_relaxed);
+        }
 
         if (!is_retryable_status(out.status_code) || attempt == retries)
             co_return out;

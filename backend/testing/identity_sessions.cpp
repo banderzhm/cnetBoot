@@ -15,7 +15,7 @@ import cnetboot.framework.error;
 import cnetboot.framework.mq.message_queue;
 import cnetboot.framework.security.jwt_security;
 import cnetboot.system.service.login_guard;
-import cnetboot.system.mapper.redis_login_attempt_store;
+import cnetboot.system.mapper.redis_login_attempt_mapper;
 
 namespace {
 
@@ -98,7 +98,7 @@ void run_with_pool(cnetmod::io_context& io, cnetmod::redis::pool_params params, 
 auto exercise_guard(std::shared_ptr<cnetmod::redis::redis_template> store,
     assertions& expect) -> cnetmod::task<void>
 {
-    cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_store>(store),
+    cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_mapper>(store),
         cnetboot::system::login_protection_options{
             .max_account_failures = 2,
             .max_client_failures = 3,
@@ -529,7 +529,7 @@ auto main() -> int
             auto store = std::make_shared<cnetmod::redis::redis_template>(
                 cnetmod::redis::redis_template{pool, {.ns = {.prefix = unique_prefix()}},
                     {}, {}, io.get()});
-            cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_store>(store), {}};
+            cnetboot::system::login_guard guard{std::make_shared<cnetboot::system::redis_login_attempt_mapper>(store), {}};
             const auto admitted = co_await guard.admit("alice", "203.0.113.10");
             expect.check(!admitted && admitted.error() == error_code::upstream_unavailable,
                 "login guard fails closed without Redis");

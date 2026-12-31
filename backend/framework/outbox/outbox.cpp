@@ -1,6 +1,7 @@
 module cnetboot.framework.outbox;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetboot.framework.concurrency.lease_renewal;
 import cnetmod.coro.task;
 
@@ -10,7 +11,8 @@ auto in_memory_outbox_store::backlog(std::int64_t now_ms)
     -> cnetmod::task<std::expected<outbox_backlog, std::string>>
 {
     outbox_backlog result;
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     for (const auto& [_, row] : events_)
     {
         if (row.status == outbox_status::pending) ++result.pending;
@@ -25,7 +27,8 @@ auto in_memory_outbox_store::backlog(std::int64_t now_ms)
 auto in_memory_outbox_store::append(outbox_event event)
     -> cnetmod::task<std::expected<std::int64_t, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     if (!event.event_key.empty())
         for (const auto& [id, row] : events_)
             if (row.tenant_id == event.tenant_id && row.event_key == event.event_key) co_return id;
@@ -39,7 +42,8 @@ auto in_memory_outbox_store::append(outbox_event event)
 auto in_memory_outbox_store::fetch_due(std::int64_t now_ms, std::size_t limit)
     -> cnetmod::task<std::expected<std::vector<outbox_event>, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     std::vector<outbox_event> due;
     for (const auto& [_, ev] : events_)
     {
@@ -56,7 +60,8 @@ auto in_memory_outbox_store::fetch_due(std::int64_t now_ms, std::size_t limit)
 auto in_memory_outbox_store::claim(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     auto it = events_.find(event.id);
     if (it == events_.end() || it->second.lease_version != event.lease_version ||
         it->second.next_attempt_at_ms > now_ms ||
@@ -71,7 +76,8 @@ auto in_memory_outbox_store::claim(const outbox_event& event, std::int64_t now_m
 auto in_memory_outbox_store::renew(const outbox_event& event, std::int64_t now_ms, std::int64_t until_ms)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     auto it = events_.find(event.id);
     if (it == events_.end() || it->second.status != outbox_status::processing ||
         it->second.lease_version != event.lease_version || it->second.next_attempt_at_ms <= now_ms)
@@ -83,7 +89,8 @@ auto in_memory_outbox_store::renew(const outbox_event& event, std::int64_t now_m
 auto in_memory_outbox_store::mark_dispatched(const outbox_event& claim)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = events_.find(claim.id);
     if (it == events_.end() || it->second.status != outbox_status::processing ||
         it->second.lease_version != claim.lease_version)
@@ -98,7 +105,8 @@ auto in_memory_outbox_store::mark_retry(
     std::string_view error_message)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = events_.find(claim.id);
     if (it == events_.end() || it->second.status != outbox_status::processing ||
         it->second.lease_version != claim.lease_version)
@@ -114,7 +122,8 @@ auto in_memory_outbox_store::mark_dead_letter(
     const outbox_event& claim, int retry_count, std::string_view error_message)
     -> cnetmod::task<std::expected<void, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = events_.find(claim.id);
     if (it == events_.end() || it->second.status != outbox_status::processing ||
         it->second.lease_version != claim.lease_version)
@@ -128,7 +137,8 @@ auto in_memory_outbox_store::mark_dead_letter(
 auto in_memory_outbox_store::replay_dead_letter(std::int64_t id, std::int64_t now_ms)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = events_.find(id);
     if (it == events_.end() || it->second.status != outbox_status::dead_letter)
         co_return false;
@@ -142,7 +152,8 @@ auto in_memory_outbox_store::replay_dead_letter(std::int64_t id, std::int64_t no
 auto in_memory_outbox_store::count_by_status(outbox_status status)
     -> cnetmod::task<std::expected<std::size_t, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     std::size_t count{};
     for (const auto& [_, ev] : events_)
         if (ev.status == status)
@@ -150,13 +161,14 @@ auto in_memory_outbox_store::count_by_status(outbox_status status)
     co_return count;
 }
 
-auto in_memory_outbox_store::find(std::int64_t id) -> std::optional<outbox_event>
+auto in_memory_outbox_store::find(std::int64_t id) -> cnetmod::task<std::optional<outbox_event>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = events_.find(id);
     if (it == events_.end())
-        return std::nullopt;
-    return it->second;
+        co_return std::nullopt;
+    co_return it->second;
 }
 
 outbox_relay::outbox_relay(

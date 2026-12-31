@@ -2,6 +2,7 @@
 export module cnetboot.framework.saas.gas_meter;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetboot.framework.saas.tenant_capsule;
 
@@ -107,7 +108,7 @@ private:
 class in_memory_gas_bank final : public gas_bank
 {
 public:
-    explicit in_memory_gas_bank(ledger_sink sink = {}) noexcept;
+    explicit in_memory_gas_bank(ledger_sink sink = {});
 
     void credit(std::string_view tenant_id, std::int64_t amount);
     /// Reclaims up to `amount` gas on refund clawback, clamping balance at zero.
@@ -132,11 +133,13 @@ private:
         std::uint32_t active{0};
     };
 
-    void finalize_locked(const gas_reservation& reservation, std::int64_t actual_gas,
+    void finalize(const gas_reservation& reservation, std::int64_t actual_gas,
         std::optional<ledger_entry>& emitted);
 
-    mutable std::mutex mutex_;
-    std::map<std::string, account_state, std::less<>> accounts_;
+    using account_cell = cnetboot::framework::concurrency::published_state<account_state>;
+    using directory = std::map<std::string, std::shared_ptr<account_cell>, std::less<>>;
+    auto account_for(std::string_view id) -> std::shared_ptr<account_cell>;
+    cnetboot::framework::concurrency::published_state<directory> accounts_;
     std::atomic<std::uint64_t> sequence_{0};
     ledger_sink sink_;
 };

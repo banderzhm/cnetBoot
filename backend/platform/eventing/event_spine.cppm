@@ -2,6 +2,7 @@
 export module cnetboot.framework.saas.event_spine;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetboot.framework.saas.tenant_capsule;
 
@@ -56,8 +57,7 @@ public:
         -> cnetmod::task<fanout_report>;
 
 private:
-    mutable std::shared_mutex mutex_;
-    std::vector<event_reactor> reactors_;
+    cnetboot::framework::concurrency::published_state<std::vector<event_reactor>> reactors_;
     std::atomic<std::uint64_t> sequence_{0};
 };
 

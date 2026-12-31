@@ -5,6 +5,7 @@
 export module cnetboot.framework.outbox;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetmod.coro.task;
 
 export namespace cnetboot::framework::outbox {
@@ -130,10 +131,10 @@ public:
     [[nodiscard]] auto count_by_status(outbox_status status)
         -> cnetmod::task<std::expected<std::size_t, std::string>> override;
 
-    [[nodiscard]] auto find(std::int64_t id) -> std::optional<outbox_event>;
+    [[nodiscard]] auto find(std::int64_t id) -> cnetmod::task<std::optional<outbox_event>>;
 
 private:
-    std::mutex mutex_;
+    cnetmod::async_mutex mutex_;
     std::int64_t next_id_{1};
     std::map<std::int64_t, outbox_event> events_;
 };

@@ -1,6 +1,7 @@
 export module cnetboot.tenant.service.webhook_service;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
@@ -56,12 +57,12 @@ class webhook_dispatcher
 public:
     explicit webhook_dispatcher(webhook_transport transport) noexcept;
 
-    void register_subscription(const tenant_scope& scope,
-        webhook_subscription subscription);
+    auto register_subscription(const tenant_scope& scope,
+        webhook_subscription subscription) -> cnetmod::task<void>;
 
-    void hydrate(webhook_subscription subscription);
-    void update_subscription(webhook_subscription settings);
-    void remove_subscription(std::string_view tenant_id, std::string_view id);
+    auto hydrate(webhook_subscription subscription) -> cnetmod::task<void>;
+    auto update_subscription(webhook_subscription settings) -> cnetmod::task<void>;
+    auto remove_subscription(std::string_view tenant_id, std::string_view id) -> cnetmod::task<void>;
 
     [[nodiscard]] auto dispatch_report(const tenant_scope& scope,
         std::string_view event_type, std::string payload, std::int64_t outbox_id = 0)
@@ -72,7 +73,7 @@ public:
         -> cnetmod::task<std::size_t>;
 
 private:
-    mutable std::shared_mutex mutex_;
+    mutable cnetmod::async_shared_mutex state_guard_;
     std::vector<webhook_subscription> subscriptions_;
     std::atomic<std::uint64_t> sequence_{0};
     webhook_transport transport_;

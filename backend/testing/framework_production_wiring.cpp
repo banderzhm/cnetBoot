@@ -1,6 +1,13 @@
 #include <cnetmod/orm.hpp>
 
 import std;
+import cnetboot.tenant.service.job_service;
+import cnetboot.billing.service.billing_service;
+import cnetboot.tenant.controller.workspace_controller;
+import cnetboot.tenant.controller.api_key_controller;
+import cnetboot.tenant.controller.file_controller;
+import cnetboot.tenant.controller.job_controller;
+import cnetboot.tenant.controller.webhook_controller;
 import cnetboot.tenant.service.workspace_service;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
@@ -52,7 +59,8 @@ import cnetboot.billing.service.settlement_engine;
 import cnetboot.billing.controller.billing_controller;
 import cnetboot.framework.saas.async_job;
 import cnetboot.tenant.service.api_key_service;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.api_key_mapper;
+import cnetboot.tenant.mapper.invite_mapper;
 import cnetboot.tenant.service.file_service;
 import cnetboot.tenant.service.tenant_lifecycle_service;
 import cnetboot.tenant.service.webhook_service;
@@ -288,10 +296,23 @@ void check_payment_http_transport_and_oidc(checklist& expect)
 
     // OIDC CSRF state store + OpenAPI registration.
     tenant::oidc_state_store states;
-    const auto s1 = states.issue("feishu");
-    expect.check(!states.consume("github", s1) && states.consume("feishu", s1) &&
-            !states.consume("feishu", s1),
+    const auto s1 = cnetmod::sync_wait(states.issue("feishu"));
+    expect.check(!cnetmod::sync_wait(states.consume("github", s1)) && cnetmod::sync_wait(states.consume("feishu", s1)) &&
+            !cnetmod::sync_wait(states.consume("feishu", s1)),
         "OIDC state store binds provider and enforces single-use CSRF consumption");
+
+    const auto shared_state = cnetmod::sync_wait(states.issue("feishu"));
+    std::atomic_int successes{};
+    std::barrier race{4};
+    {
+        std::vector<std::jthread> workers;
+        for (int i = 0; i < 4; ++i)
+            workers.emplace_back([&] {
+                race.arrive_and_wait();
+                if (cnetmod::sync_wait(states.consume("feishu", shared_state))) ++successes;
+            });
+    }
+    expect.check(successes == 1, "only one concurrent callback consumes the pending state");
 
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
@@ -299,13 +320,10 @@ void check_payment_http_transport_and_oidc(checklist& expect)
         {{"feishu", {.name = "feishu", .authorize_url = "https://open.feishu.cn/auth", .client_id = "cli_1", .redirect_uri = "https://app.test/cb"}}};
     auto oidc = std::make_shared<tenant::oidc_auth_service>(
         std::move(providers), std::make_shared<saas::workspace_directory>(), tenant::oidc_code_exchanger{});
-    const auto redirect = oidc->authorize("feishu");
-    expect.check(redirect && redirect->authorizeUrl.contains(redirect->state) && !oidc->authorize("missing"),
+    const auto redirect = cnetmod::sync_wait(oidc->authorize("feishu"));
+    expect.check(redirect && redirect->authorizeUrl.contains(redirect->state) && !cnetmod::sync_wait(oidc->authorize("missing")),
         "OIDC service resolves configured providers and issues state");
-    tenant::declare_oidc_auth_routes(router, {
-        .service = oidc,
-        .openapi = openapi,
-    });
+    tenant::bind_oidc({{router, openapi}, oidc});
     const auto spec_json =
         cnetmod::json::write_document(openapi->build_document()).value_or("");
     expect.check(spec_json.contains("\"/api/v1/auth/oidc/{provider}/authorize\"") &&
@@ -316,22 +334,18 @@ void check_payment_http_transport_and_oidc(checklist& expect)
     auto capsules = std::make_shared<saas::tenant_capsule_store>();
     auto rails = std::make_shared<billing::payment_rail_registry>();
     auto engine = std::make_shared<billing::billing_engine>(*rails, capsules.get());
-    tenant::declare_tenant_control_routes(router, {
-        .capsules = capsules,
-        .api_keys = std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>()),
-        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(
-            std::make_shared<cnetboot::tenant::webhook_resource_store>(),
-            std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
-            nullptr),
-        .workspaces = std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>()),
-        .jobs = std::make_shared<saas::async_job_runner>(),
-        .openapi = openapi,
-    });
-    billing::declare_billing_routes(router, {
-        .capsules = capsules,
-        .engine = engine,
-        .openapi = openapi,
-    });
+    {
+        web::api_router api{router, openapi, capsules};
+        tenant::bind_api_key({api, std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>())});
+        tenant::bind_webhook({api, std::make_shared<cnetboot::tenant::webhook_resource_service>(
+                std::make_shared<cnetboot::tenant::webhook_resource_store>(),
+                std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
+                nullptr)});
+        tenant::bind_workspace({api, std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>())});
+        tenant::bind_job({api, std::make_shared<cnetboot::tenant::job_service>(
+            std::make_shared<saas::async_job_runner>())});
+    }
+    billing::bind_billing({{router, openapi, capsules}, std::make_shared<billing::billing_service>(engine)});
 
     auto has_perm = [&](cnetmod::http::http_method method, std::string_view pattern,
                         std::string_view expected_perm) -> bool
@@ -1572,7 +1586,7 @@ void check_commercial_loop_e2e(checklist& expect)
     const auto checkout = cnetmod::sync_wait(engine.create_subscription_checkout(
         scope, "pro", "stripe", "idem-loop-1", "https://app.test/ok"));
     expect.check(checkout.has_value() && persisted_subs == 1 && persisted_invoices == 1,
-        "commercial loop: checkout persists subscription and invoice via settlement_persistence_sink");
+        "commercial loop: checkout persists subscription and invoice via settlement_mapper");
 
     // 3. Payment webhook settles -> upgrades capsule to pro, credits 50,000 gas, writes journal & event
     const auto paid = cnetmod::sync_wait(engine.ingest_fact({
@@ -1648,13 +1662,12 @@ void check_tenant_dogfooding_webhook_and_lifecycle(checklist& expect)
     std::filesystem::remove_all(storage_dir, tmp_ec);
     auto storage = std::make_shared<storage::local_object_storage>(storage_dir);
 
-    tenant::declare_tenant_control_routes(routes, {
-        .capsules = capsules,
-        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(store, dispatcher, vault),
-        .lifecycle = std::make_shared<cnetboot::tenant::tenant_lifecycle_service>(lifecycle, storage),
-        .files = std::make_shared<cnetboot::tenant::file_service>(storage),
-        .openapi = openapi,
-    });
+    {
+        web::api_router api{routes, openapi, capsules};
+        tenant::bind_webhook({api, std::make_shared<cnetboot::tenant::webhook_resource_service>(store, dispatcher, vault)});
+        tenant::bind_lifecycle({api, std::make_shared<cnetboot::tenant::tenant_lifecycle_service>(lifecycle, storage)});
+        tenant::bind_file({api, std::make_shared<cnetboot::tenant::file_service>(storage)});
+    }
 
     cnetboot::framework::tenant::tenant_options topts{
         .enabled = true, .require_header = false,
@@ -1846,9 +1859,9 @@ void check_outbound_http_and_lifecycle(checklist& expect)
     saas::tenant_capsule_store caps;
     caps.put({.tenant_id = "acme", .plan = "pro"});
     const auto scope = *saas::tenant_scope_issuer::issue_from_store(caps, "acme");
-    const auto issued = keys_before->issue(scope, "ci-bot", {"saas:read"});
+    const auto issued = cnetmod::sync_wait(keys_before->issue(scope, "ci-bot", {"saas:read"}));
 
-    struct unavailable_mapper final : tenant::api_key_writer, tenant::invite_writer
+    struct unavailable_mapper final : tenant::api_key_mapper, tenant::invite_mapper
     {
         auto save_api_key(const tenant::saas_api_key_record&) -> cnetmod::task<std::expected<void, std::string>>
         {
@@ -1862,25 +1875,25 @@ void check_outbound_http_and_lifecycle(checklist& expect)
     tenant::api_key_service failed{keys_before, std::make_shared<unavailable_mapper>()};
     auto pending = tenant::api_key_store::prepare_issue(scope, "pending", {"saas:read"});
     expect.check(!cnetmod::sync_wait(failed.issue(pending)) &&
-        !keys_before->find_by_id(pending.record.key_id), "failed insert does not publish an API key");
+        !cnetmod::sync_wait(keys_before->find_by_id(pending.record.key_id)), "failed insert does not publish an API key");
     expect.check(!cnetmod::sync_wait(failed.revoke(scope, issued.record.key_id)) &&
-        keys_before->authenticate(issued.plaintext).has_value(), "failed revoke leaves the committed state intact");
+        cnetmod::sync_wait(keys_before->authenticate(issued.plaintext)).has_value(), "failed revoke leaves the committed state intact");
     auto directory = std::make_shared<saas::workspace_directory>();
     tenant::workspace_service failed_invites{directory, std::make_shared<unavailable_mapper>()};
     auto pending_invite = saas::workspace_directory::prepare_create_invite(
         scope, "test@example.org", "member", 7, 60000, 1000);
     expect.check(!cnetmod::sync_wait(failed_invites.invite(pending_invite)) &&
-        !directory->accept_invite(pending_invite.token, 42, 2000), "failed invite remains unpublished");
+        !cnetmod::sync_wait(directory->accept_invite(pending_invite.token, 42, 2000)), "failed invite remains unpublished");
 
     tenant::api_key_store keys_after_restart;
-    keys_after_restart.hydrate(issued.record);
-    const auto authed = keys_after_restart.authenticate(issued.plaintext);
+    cnetmod::sync_wait(keys_after_restart.hydrate(issued.record));
+    const auto authed = cnetmod::sync_wait(keys_after_restart.authenticate(issued.plaintext));
 
     saas::workspace_directory ws_before;
-    const auto inv = ws_before.create_invite(scope, "alice@acme.test", "admin", 7, 60'000, 1000);
+    const auto inv = cnetmod::sync_wait(ws_before.create_invite(scope, "alice@acme.test", "admin", 7, 60'000, 1000));
     saas::workspace_directory ws_after_restart;
-    ws_after_restart.hydrate_invite(inv);
-    const auto accepted = ws_after_restart.accept_invite(inv.token, 42, 2000);
+    cnetmod::sync_wait(ws_after_restart.hydrate_invite(inv));
+    const auto accepted = cnetmod::sync_wait(ws_after_restart.accept_invite(inv.token, 42, 2000));
     expect.check(authed.has_value() && authed->tenant_id == "acme" &&
             accepted.has_value() && accepted->role == "admin" && accepted->dept_id == 7,
         "tenant API keys and workspace invites survive cold-start hydration across restarts");
@@ -1910,7 +1923,7 @@ void check_outbound_http_and_lifecycle(checklist& expect)
             ++fail_once;
             co_return std::unexpected{"transient downstream failure"};
         }));
-    const auto pending_after_nack = mem_q.pending_count("events");
+    const auto pending_after_nack = cnetmod::sync_wait(mem_q.pending_count("events"));
     const auto second_try = cnetmod::sync_wait(mem_q.consume_batch("events", 10,
         [&consumed_event](const mq::mq_message& m)
             -> cnetmod::task<std::expected<void, std::string>> {
@@ -1921,7 +1934,7 @@ void check_outbound_http_and_lifecycle(checklist& expect)
             mq_kafka_ok.has_value() && !mq_redis_missing_client && mq_outbox.has_value() &&
             pub_id.has_value() && first_try && *first_try == 0 && pending_after_nack == 1 &&
             second_try && *second_try == 1 && consumed_event == "billing.invoice.paid" &&
-            mem_q.pending_count("events") == 0,
+            cnetmod::sync_wait(mem_q.pending_count("events")) == 0,
         "MQ config validators and publish/consume/requeue-on-failure operate cleanly");
 
     // 6. MySQL / PostgreSQL transient jitter retry helper (retries 2006/1213/40001; fails fast on 1062)

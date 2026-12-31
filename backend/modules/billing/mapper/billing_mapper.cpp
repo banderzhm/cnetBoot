@@ -11,7 +11,7 @@ import cnetboot.framework.transaction.mysql;
 import cnetboot.framework.transaction.unit_of_work;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.billing_records;
-import cnetboot.billing.domain.settlement_persistence;
+import cnetboot.billing.mapper.settlement_mapper;
 
 namespace cnetboot::billing {
 using cnetboot::framework::now_ms;

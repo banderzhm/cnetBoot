@@ -2,6 +2,7 @@
 module cnetboot.framework.saas.async_job;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
@@ -56,44 +57,36 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
     const auto now = now_ms();
     const auto job_id = std::format("job-{}-{}", scope.tenant_id(),
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
+    auto state = std::make_shared<job_entry>();
+    state->record = {
+        .job_id = job_id,
+        .tenant_id = std::string{scope.tenant_id()},
+        .kind = std::move(kind),
+        .status = job_status::running,
+        .created_at_ms = now,
+        .updated_at_ms = now,
+    };
+    state->updated = now;
     {
-        std::unique_lock lock{mutex_};
-        jobs_.emplace(job_id, job_entry{
-            .record = async_job_record{
-                .job_id = job_id,
-                .tenant_id = std::string{scope.tenant_id()},
-                .kind = std::move(kind),
-                .status = job_status::running,
-                .progress_percent = 0,
-                .created_at_ms = now,
-                .updated_at_ms = now,
-            },
-        });
+        co_await state_.lock();
+        cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
+        jobs_.emplace(job_id, state);
     }
 
     job_context ctx{
         scope,
-        [this, job_id](int percent)
-        {
-            std::unique_lock lock{mutex_};
-            if (const auto it = jobs_.find(job_id); it != jobs_.end())
-            {
-                it->second.record.progress_percent = percent;
-                it->second.record.updated_at_ms = now_ms();
-            }
+        [state](int percent) {
+            state->progress = percent;
+            state->updated = now_ms();
         },
-        [this, job_id]() -> bool
-        {
-            std::shared_lock lock{mutex_};
-            const auto it = jobs_.find(job_id);
-            return it != jobs_.end() && it->second.cancel_requested;
-        },
+        [state] { return state->cancel_requested.load(); },
     };
-
     auto outcome = co_await work(ctx);
 
-    std::unique_lock lock{mutex_};
-    auto& entry = jobs_.at(job_id);
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
+    auto& entry = *state;
+    entry.record.progress_percent = entry.progress.load();
     entry.record.updated_at_ms = now_ms();
     if (entry.cancel_requested)
     {
@@ -114,28 +107,36 @@ auto async_job_runner::run(const tenant_scope& scope, std::string kind, job_work
 }
 
 auto async_job_runner::find(const tenant_scope& scope, std::string_view job_id) const
-    -> std::expected<async_job_record, error_code>
+    -> cnetmod::task<std::expected<async_job_record, error_code>>
 {
-    std::shared_lock lock{mutex_};
+    co_await state_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
     const auto it = jobs_.find(job_id);
     if (it == jobs_.end())
-        return std::unexpected{error_code::request_not_found};
-    if (!scope.is_system_admin() && it->second.record.tenant_id != scope.tenant_id())
-        return std::unexpected{error_code::request_not_found};
-    return it->second.record;
+        co_return std::unexpected{error_code::request_not_found};
+    if (!scope.is_system_admin() && it->second->record.tenant_id != scope.tenant_id())
+        co_return std::unexpected{error_code::request_not_found};
+    auto copy = it->second->record;
+    if (copy.status == job_status::running)
+    {
+        copy.updated_at_ms = it->second->updated.load();
+        copy.progress_percent = it->second->progress.load();
+    }
+    co_return copy;
 }
 
 auto async_job_runner::request_cancel(const tenant_scope& scope, std::string_view job_id)
-    -> bool
+    -> cnetmod::task<bool>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
     const auto it = jobs_.find(job_id);
     if (it == jobs_.end())
-        return false;
-    if (!scope.is_system_admin() && it->second.record.tenant_id != scope.tenant_id())
-        return false;
-    it->second.cancel_requested = true;
-    return true;
+        co_return false;
+    if (!scope.is_system_admin() && it->second->record.tenant_id != scope.tenant_id())
+        co_return false;
+    it->second->cancel_requested = true;
+    co_return true;
 }
 
 } // namespace cnetboot::framework::saas

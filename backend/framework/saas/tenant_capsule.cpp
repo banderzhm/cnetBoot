@@ -9,8 +9,9 @@ auto tenant_capsule::allows_model(std::string_view model) const noexcept -> bool
 {
     if (allowed_models.empty())
         return true;
-    return std::ranges::any_of(allowed_models,
-        [model](std::string_view item) noexcept { return item == model; });
+    return std::ranges::any_of(allowed_models, [model](std::string_view item) noexcept {
+        return item == model;
+    });
 }
 
 auto tenant_capsule::allows_feature(std::string_view flag) const noexcept -> bool
@@ -25,12 +26,10 @@ auto tenant_capsule::clamp_thinking_budget(int requested) const noexcept -> int
     return std::min(requested, max_thinking_budget);
 }
 
-tenant_scope::tenant_scope(std::shared_ptr<const tenant_capsule> capsule,
-    bool system_admin) noexcept
+tenant_scope::tenant_scope(std::shared_ptr<const tenant_capsule> capsule, bool system_admin) noexcept
     : capsule_{std::move(capsule)},
       system_admin_{system_admin}
-{
-}
+{}
 
 auto tenant_scope::tenant_id() const noexcept -> std::string_view
 {
@@ -53,118 +52,109 @@ auto tenant_scope::scoped_key(std::string_view key) const -> std::string
 }
 
 tenant_capsule_store::tenant_capsule_store()
-    : snapshot_{std::make_shared<const snapshot_map>()}
-{
-}
-
-auto tenant_capsule_store::load_snapshot() const -> std::shared_ptr<const snapshot_map>
-{
-    std::lock_guard lock{write_mutex_};
-    return snapshot_;
-}
+    : identity_{[] {
+          static std::atomic_uint64_t ids{};
+          return ++ids;
+      }()}
+{}
 
 void tenant_capsule_store::put(tenant_capsule capsule)
 {
     if (capsule.tenant_id.empty())
         return;
     auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
-    std::lock_guard lock{write_mutex_};
-    const auto next_ver = version_.load(std::memory_order_relaxed) + 1;
-    auto next = std::make_shared<snapshot_map>(*snapshot_);
-    put_versions_[entry->tenant_id] = next_ver;
-    (*next)[entry->tenant_id] = std::move(entry);
-    snapshot_ = std::move(next);
-    version_.store(next_ver, std::memory_order_release);
+    auto before = std::atomic_load(&current_);
+    for (;;)
+    {
+        auto next = std::make_shared<state>(*before);
+        next->puts[entry->tenant_id] = ++next->version;
+        next->entries[entry->tenant_id] = entry;
+        if (std::atomic_compare_exchange_weak(&current_, &before, std::shared_ptr<const state>{next}))
+            break;
+    }
+    epoch_.fetch_add(1, std::memory_order_release);
 }
 
-void tenant_capsule_store::replace_all(std::vector<tenant_capsule> capsules,
+void tenant_capsule_store::replace_all(
+    std::vector<tenant_capsule> capsules,
     std::uint64_t expected_base_version)
 {
-    // Build the full immutable snapshot map outside write_mutex_ in O(N log N)
-    // instead of O(N^2) per-item COW copies.
-    auto next = std::make_shared<snapshot_map>();
+    auto base = std::make_shared<state>();
     for (auto& capsule : capsules)
     {
         if (capsule.tenant_id.empty())
             continue;
         auto entry = std::make_shared<const tenant_capsule>(std::move(capsule));
-        next->insert_or_assign(entry->tenant_id, std::move(entry));
+        base->entries.insert_or_assign(entry->tenant_id, entry);
     }
 
-    std::lock_guard lock{write_mutex_};
-    const auto current_ver = version_.load(std::memory_order_relaxed);
-    const auto next_ver = current_ver + 1;
-
-    // Uncontended fast path: zero map traversal under lock when no concurrent put() occurred.
-    if (expected_base_version != 0 && expected_base_version == current_ver)
+    auto before = std::atomic_load(&current_);
+    for (;;)
     {
-        put_versions_.clear();
-        snapshot_ = std::move(next);
-        version_.store(next_ver, std::memory_order_release);
-        return;
-    }
-
-    // Conflict merge path: preserve both newer versions of existing tenants AND
-    // newly created tenants inserted via put() after expected_base_version.
-    if (snapshot_)
-    {
-        for (const auto& [tid, current] : *snapshot_)
+        auto next = base;
+        if (expected_base_version != before->version && !before->entries.empty())
         {
-            if (const auto it = next->find(tid); it != next->end())
+            next = std::make_shared<state>(*base);
+            next->puts = before->puts;
+            for (const auto& [id, entry] : before->entries)
             {
-                if (current->version > it->second->version)
-                    it->second = current;
-            }
-            else if (expected_base_version != 0)
-            {
-                if (const auto pv = put_versions_.find(tid);
-                    pv != put_versions_.end() && pv->second > expected_base_version)
+                if (auto it = next->entries.find(id); it != next->entries.end())
                 {
-                    next->emplace(tid, current);
+                    if (entry->version > it->second->version)
+                        it->second = entry;
                 }
+                else if (auto put = before->puts.find(id); expected_base_version &&
+                    put != before->puts.end() && put->second > expected_base_version)
+                    next->entries.emplace(id, entry);
+                else
+                    next->puts.erase(id);
             }
         }
+        next->version = before->version + 1;
+        if (std::atomic_compare_exchange_strong(&current_, &before, std::shared_ptr<const state>{next}))
+            break;
     }
-    snapshot_ = std::move(next);
-    version_.store(next_ver, std::memory_order_release);
+    epoch_.fetch_add(1, std::memory_order_release);
 }
 
 void tenant_capsule_store::invalidate(std::string_view tenant_id)
 {
-    std::lock_guard lock{write_mutex_};
-    if (!snapshot_->contains(tenant_id))
-        return;
-    auto next = std::make_shared<snapshot_map>(*snapshot_);
-    if (const auto it = next->find(tenant_id); it != next->end())
-        next->erase(it);
-    if (const auto pv = put_versions_.find(tenant_id); pv != put_versions_.end())
-        put_versions_.erase(pv);
-    snapshot_ = std::move(next);
-    version_.fetch_add(1, std::memory_order_release);
+    auto before = std::atomic_load(&current_);
+    while (before->entries.contains(tenant_id))
+    {
+        auto next = std::make_shared<state>(*before);
+        next->entries.erase(next->entries.find(tenant_id));
+        next->puts.erase(std::string{tenant_id});
+        ++next->version;
+        if (std::atomic_compare_exchange_weak(&current_, &before, std::shared_ptr<const state>{next}))
+        {
+            epoch_.fetch_add(1, std::memory_order_release);
+            return;
+        }
+    }
 }
 
-auto tenant_capsule_store::find(std::string_view tenant_id) const
-    -> std::shared_ptr<const tenant_capsule>
+auto tenant_capsule_store::find(std::string_view tenant_id) const -> std::shared_ptr<const tenant_capsule>
 {
     // Lock-free steady-state read via thread-local versioned immutable COW snapshot.
     struct tls_cache_entry
     {
-        const tenant_capsule_store* store{nullptr};
+        std::uint64_t store{};
         std::uint64_t version{0};
-        std::shared_ptr<const snapshot_map> snapshot;
+        std::shared_ptr<const state> snapshot;
     };
     thread_local tls_cache_entry tls{};
 
-    const auto current_ver = version_.load(std::memory_order_acquire);
-    if (tls.store != this || tls.version != current_ver || !tls.snapshot)
+    const auto current_ver = epoch_.load(std::memory_order_acquire);
+    if (tls.store != identity_ || tls.version != current_ver || !tls.snapshot)
     {
-        tls.snapshot = load_snapshot();
-        tls.store = this;
+        tls.snapshot = std::atomic_load(&current_);
+        tls.store = identity_;
         tls.version = current_ver;
     }
 
-    const auto it = tls.snapshot->find(tenant_id);
-    return it != tls.snapshot->end() ? it->second : nullptr;
+    const auto it = tls.snapshot->entries.find(tenant_id);
+    return it != tls.snapshot->entries.end() ? it->second : nullptr;
 }
 
 auto tenant_scope_issuer::issue(std::shared_ptr<const tenant_capsule> capsule)
@@ -175,8 +165,8 @@ auto tenant_scope_issuer::issue(std::shared_ptr<const tenant_capsule> capsule)
     return tenant_scope{std::move(capsule), false};
 }
 
-auto tenant_scope_issuer::issue_from_store(const tenant_capsule_store& store,
-    std::string_view tenant_id) -> std::optional<tenant_scope>
+auto tenant_scope_issuer::issue_from_store(const tenant_capsule_store& store, std::string_view tenant_id)
+    -> std::optional<tenant_scope>
 {
     return issue(store.find(tenant_id));
 }

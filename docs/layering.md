@@ -8,12 +8,51 @@ modules/<context>/
   dto/         request/response transport types and projection
   service/     named use cases and business orchestration
   domain/      entities, value objects, rules and ORM records
-  mapper/      repository implementation and XML statements
+  mapper/      data access contracts, implementations and XML statements
 ```
 
 Controllers call services. Services coordinate domain rules and persistence. Mappers depend on
 domain types. DTOs can project domain data without importing services, mappers, or controllers.
 Bootstrap composes dependencies. A mapper must never resolve its own dependencies from Application.
+
+### Data access and synchronization
+
+Put data access interfaces in `mapper/<business>_mapper.cppm`. Bootstrap injects an implementation
+or test double. A contract must not import a driver or a concrete mapper. For example,
+`chat_service` maps `dto::chat_session_query` to `chat_session_filter` and calls
+`chat_mapper`. Only `mysql_chat_mapper` builds ORM queries. Keep DTOs out of mapper and domain.
+Domain files must contain synchronous values and rules. Put coroutine callbacks in services
+or mapper contracts.
+
+Match the public type, module suffix and filename. For example, `user_mapper` lives in
+`mapper/user_mapper.cppm` and `mysql_user_mapper` implements it. Put shared SQL
+parameter builders, statement registries and mapper error helpers under `mapper/detail/`.
+Keep XML names in PascalCase, such as `UserMapper.xml`.
+
+Business code may only use coroutine locks (`cnetmod::async_mutex` or
+`cnetmod::async_shared_mutex`) or a Channel (`cnetmod::channel<T>`) for locking and waiting.
+Release state guards before callbacks or network I/O. The gate rejects blocking mutexes, lock guards and
+condition variables across repository-owned C++ sources, tests, examples and headers.
+No file has an exemption. Read-mostly synchronous registries
+publish immutable versions. Keep retryable edits free of side effects and dispatch callbacks
+after the update completes.
+Asynchronous code uses the caller's event loop. The architecture gate warns on
+`sync_wait` in backend production code and reports the file and line without failing
+the build. Prefer `co_await`. Before using `sync_wait`, check whether a third-party
+framework requires a synchronous return and offers no asynchronous alternative.
+Keep any necessary blocking bridge off event-loop threads. A cache miss waits on the in-flight channel. Waiting for active
+requests to drain requires a running event loop. In asynchronous HTTP tests use
+co_await client.request_async(method, target). Only the synchronous test entry
+point owns a test loop.
+
+Run `cmake --build <build-dir> --target cnetboot_architecture_gate` from the repository root.
+
+The billing service directory has two implementation groups. The public
+`billing_service` and the `payment_rail` contract stay at its root.
+`providers/` implements `payment_rails` for individual gateways. `settlement/`
+implements `settlement_engine` across checkout, refunds, reconciliation,
+commit and cache management. The grouping does not change C++ import names.
+Settlement uses the payment rail and settlement mapper contracts.
 
 - Keep payment facts, settlement plans and transaction inputs in the billing domain. Each write
   transaction has one mapper implementation unit. Provider adapters verify and parse callbacks.
@@ -30,14 +69,14 @@ Bootstrap composes dependencies. A mapper must never resolve its own dependencie
 ## Storage adapters
 
 Keep Redis and MySQL driver types in business mappers. For example, the system login guard
-owns the account and client thresholds. It calls the domain login attempt store. The Redis
+owns the account and client thresholds. It calls the login attempt mapper contract. The Redis
 mapper owns key encoding and applies the rolling window and lock together per subject.
 Bootstrap binds this implementation to the platform session template shared with JWT.
 Infrastructure cannot import a business context. Cross-context dependencies use contracts
 or services and never reach into another context's controller or mapper.
 
 The user and chat route resolvers bind repositories to the current request in bootstrap.
-The chat service owns a domain repository for the lifetime of the request, including SSE
+The chat service owns the injected chat mapper for the lifetime of the request, including SSE
 delivery. Its constructor receives the complete configuration. Controllers receive the
 service directly and do not manage mapper lifetimes.
 
@@ -46,9 +85,9 @@ service directly and do not manage mapper lifetimes.
 - Bootstrap supplies API key and invite writers, a webhook repository and a read-only
   tenant snapshot source. The services depend on these contracts, and the in-memory profile
   can omit persistence. A failed write must never publish an uncommitted change.
-- User CRUD uses a request-bound user_repository. Permission checks read roles, menus and
+- User CRUD uses a request-bound user_mapper. Permission checks read roles, menus and
   department visibility through dedicated query interfaces. Only the mappers build XML
-  parameters or access the statement registry. Service modules cannot import mappers.
+  parameters or access the statement registry. Services may import only their own mapper contracts.
 - The resource_engine module exports service_api and the resource builder. resource_routes
   derives route metadata. resource_crud mounts the standard handlers after the builder registers
   custom actions. Wire schema generation, protobuf encoding and HTTP negotiation
@@ -133,9 +172,10 @@ Migration scripts and generated model probes still run as external inputs.
 
 ## Module binding
 
-Business modules use `binding_module<Derived>` for lifecycle integration and
-declare routes once in `bind(module_builder&)`. Extensions can use `module`
-or `service_module` to get automatic registration. The static catalog handles
+Built-in business modules and generated extensions share `module<Derived, Services...>`.
+Declare routes once in `static void bind(module_builder&)`. Use `service<T>()`
+for singletons and `scoped_service<T>(make)` for request-owned services.
+The base class provides the live and offline entry points. The static catalog handles
 dependency order separately. Keep infrastructure startup in `prepare` and
 recovery in `on_started`. Neither runs during offline export.
 

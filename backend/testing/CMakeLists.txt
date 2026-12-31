@@ -38,6 +38,7 @@ set(CNETBOOT_UNIT_TESTS
     framework_billing_clearinghouse
     framework_production_wiring
     identity_sessions
+    chat_delivery
     llm_provider_selection)
 foreach(name IN LISTS CNETBOOT_UNIT_TESTS)
     add_executable(cnetboot_${name}_test ${name}.cpp)
@@ -77,6 +78,8 @@ target_link_libraries(cnetboot_framework_outbox_scheduler_platform_test PRIVATE
     cnetboot::framework_infra cnetboot::framework_web)
 target_link_libraries(cnetboot_identity_sessions_test PRIVATE
     cnetmod::runtime cnetmod::redis cnetboot::security cnetboot::system cnetboot::framework_web_redis)
+target_link_libraries(cnetboot_chat_delivery_test PRIVATE
+    cnetmod::runtime cnetboot::chat cnetboot::ai)
 target_link_libraries(cnetboot_llm_provider_selection_test PRIVATE
     cnetmod::runtime cnetmod::application cnetmod::openai
     cnetboot::ai cnetboot::framework_infra)

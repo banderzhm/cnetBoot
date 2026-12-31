@@ -1,6 +1,7 @@
 export module cnetboot.tenant.service.oidc_auth_service;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.access_scope;
@@ -25,11 +26,11 @@ using oidc_code_exchanger = std::function<cnetmod::task<std::expected<
 class oidc_state_store
 {
 public:
-    [[nodiscard]] auto issue(std::string_view provider) -> std::string;
-    [[nodiscard]] auto consume(std::string_view provider, std::string_view state) -> bool;
+    [[nodiscard]] auto issue(std::string_view provider) -> cnetmod::task<std::string>;
+    [[nodiscard]] auto consume(std::string_view provider, std::string_view state) -> cnetmod::task<bool>;
 
 private:
-    mutable std::mutex mutex_;
+    mutable cnetmod::async_shared_mutex state_guard_;
     std::map<std::string, std::string, std::less<>> pending_;
     std::atomic<std::uint64_t> sequence_{0};
 };
@@ -48,7 +49,7 @@ public:
         : providers_{std::move(providers)}, workspaces_{std::move(workspaces)},
           exchange_code_{std::move(exchange_code)} {}
 
-    auto authorize(std::string_view provider_name) -> std::expected<dto::oidc_authorize_response, error_code>;
+    auto authorize(std::string_view provider_name) -> cnetmod::task<std::expected<dto::oidc_authorize_response, error_code>>;
     auto callback(std::string_view provider_name, const dto::oidc_callback_request& body)
         -> cnetmod::task<std::expected<dto::oidc_callback_response, error_code>>;
 };

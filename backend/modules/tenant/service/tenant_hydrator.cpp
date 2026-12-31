@@ -6,7 +6,7 @@ import cnetmod.json;
 import cnetboot.framework.saas.access_scope;
 import cnetboot.framework.saas.tenant_capsule;
 import cnetboot.framework.security.secret_vault;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.tenant_snapshot_mapper;
 import cnetboot.tenant.service.api_key_service;
 import cnetboot.tenant.service.webhook_service;
 import cnetboot.tenant.service.webhook_resource_store;
@@ -45,7 +45,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
                 }
                 if (rec.scopes.empty())
                     rec.scopes.insert("*");
-                targets.api_keys->hydrate(std::move(rec));
+                co_await targets.api_keys->hydrate(std::move(rec));
             }
             report.api_keys = keys->size();
         }
@@ -63,7 +63,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
             for (const auto& row : *hooks)
             {
                 if (targets.webhook_store)
-                    targets.webhook_store->hydrate(row);
+                    co_await targets.webhook_store->hydrate(row);
                 if (targets.webhooks)
                 {
                     std::string secret = row.encrypted_secret;
@@ -94,7 +94,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
                     }
                     if (sub.events.empty())
                         sub.events.insert("*");
-                    targets.webhooks->hydrate(std::move(sub));
+                    co_await targets.webhooks->hydrate(std::move(sub));
                 }
             }
             report.webhooks = hooks->size();
@@ -112,7 +112,7 @@ auto hydrate_tenant_control_plane(tenant_hydration_targets targets)
         {
             for (const auto& row : *invites)
             {
-                targets.workspaces->hydrate_invite(saas::workspace_invite{
+                co_await targets.workspaces->hydrate_invite(saas::workspace_invite{
                     .token = row.token,
                     .tenant_id = row.tenant_id,
                     .email = row.email,

@@ -4,15 +4,18 @@
 export module cnetboot.tenant.mapper.tenant_mapper;
 
 import std;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.api_key_mapper;
+import cnetboot.tenant.mapper.invite_mapper;
+import cnetboot.tenant.mapper.webhook_mapper;
+import cnetboot.tenant.mapper.tenant_snapshot_mapper;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.tenant.domain.tenant_record;
 
 export namespace cnetboot::tenant {
 
-class tenant_mapper final : public api_key_writer, public invite_writer,
-    public webhook_repository, public tenant_snapshot_reader
+class tenant_mapper final : public api_key_mapper, public invite_mapper,
+    public webhook_mapper, public tenant_snapshot_mapper
 {
 public:
     tenant_mapper(

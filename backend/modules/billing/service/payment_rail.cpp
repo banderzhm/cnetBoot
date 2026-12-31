@@ -31,24 +31,29 @@ void payment_rail_registry::register_rail(std::shared_ptr<payment_rail> rail)
 {
     if (!rail || rail->name().empty())
         return;
-    std::unique_lock lock{mutex_};
-    rails_[std::string{rail->name()}] = std::move(rail);
+    const std::string name{rail->name()};
+    auto current = std::atomic_load(&rails_);
+    do {
+        auto next = std::make_shared<rail_table>(*current);
+        next->insert_or_assign(name, rail);
+        if (std::atomic_compare_exchange_weak(&rails_, &current, std::shared_ptr<const rail_table>{std::move(next)})) return;
+    } while (true);
 }
 
 auto payment_rail_registry::find(std::string_view name) const
     -> std::shared_ptr<payment_rail>
 {
-    std::shared_lock lock{mutex_};
-    const auto it = rails_.find(name);
-    return it != rails_.end() ? it->second : nullptr;
+    const auto rails = std::atomic_load(&rails_);
+    const auto it = rails->find(name);
+    return it != rails->end() ? it->second : nullptr;
 }
 
 auto payment_rail_registry::names() const -> std::vector<std::string>
 {
-    std::shared_lock lock{mutex_};
+    const auto rails = std::atomic_load(&rails_);
     std::vector<std::string> result;
-    result.reserve(rails_.size());
-    for (const auto& [name, _] : rails_)
+    result.reserve(rails->size());
+    for (const auto& [name, _] : *rails)
         result.push_back(name);
     return result;
 }

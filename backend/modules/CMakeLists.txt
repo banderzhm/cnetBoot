@@ -3,12 +3,12 @@
 cnetboot_module(system
     SOURCES
         system/dto/inspection_dto.cpp
-        system/mapper/department_access_mapper.cpp
-        system/mapper/menu_mapper.cpp
-        system/mapper/redis_login_attempt_store.cpp
-        system/mapper/role_mapper.cpp
-        system/mapper/system_mapper_registry.cpp
-        system/mapper/user_mapper.cpp
+        system/mapper/mysql_department_access_mapper.cpp
+        system/mapper/mysql_menu_mapper.cpp
+        system/mapper/redis_login_attempt_mapper.cpp
+        system/mapper/mysql_role_mapper.cpp
+        system/mapper/detail/system_mapper_registry.cpp
+        system/mapper/mysql_user_mapper.cpp
         system/service/account_registration.cpp
         system/service/auth_service.cpp
         system/service/auth_session.cpp
@@ -21,8 +21,11 @@ cnetboot_module(system
         system/service/system_inspection_service.cpp
         system/service/user_service.cpp
     MODULES
-        system/domain/login_attempt_store.cppm
-        system/domain/permission_queries.cppm
+        system/domain/login_policy.cppm
+        system/mapper/login_attempt_mapper.cppm
+        system/mapper/role_mapper.cppm
+        system/mapper/menu_mapper.cppm
+        system/mapper/department_access_mapper.cppm
         system/domain/sys_dept.cppm
         system/domain/sys_login_history.cppm
         system/domain/sys_menu.cppm
@@ -32,18 +35,18 @@ cnetboot_module(system
         system/domain/sys_user.cppm
         system/domain/sys_user_role.cppm
         system/domain/user_projection.cppm
-        system/domain/user_repository.cppm
+        system/mapper/user_mapper.cppm
         system/dto/auth_dto.cppm
         system/dto/inspection_dto.cppm
         system/dto/role_dto.cppm
         system/dto/user_dto.cppm
-        system/mapper/department_access_mapper.cppm
-        system/mapper/mapper_error.cppm
-        system/mapper/menu_mapper.cppm
-        system/mapper/redis_login_attempt_store.cppm
-        system/mapper/role_mapper.cppm
-        system/mapper/system_mapper_registry.cppm
-        system/mapper/user_mapper.cppm
+        system/mapper/mysql_department_access_mapper.cppm
+        system/mapper/detail/mapper_error.cppm
+        system/mapper/mysql_menu_mapper.cppm
+        system/mapper/redis_login_attempt_mapper.cppm
+        system/mapper/mysql_role_mapper.cppm
+        system/mapper/detail/system_mapper_registry.cppm
+        system/mapper/mysql_user_mapper.cppm
         system/service/auth_service.cppm
         system/service/department_service.cppm
         system/service/login_guard.cppm
@@ -123,17 +126,17 @@ cnetboot_module(chat
         chat/domain/chat_domain.cpp
         chat/dto/chat_message_dto.cpp
         chat/dto/chat_session_dto.cpp
-        chat/mapper/chat_mapper.cpp
+        chat/mapper/mysql_chat_mapper.cpp
         chat/service/chat_context.cpp
         chat/service/chat_service.cpp
         chat/service/chat_turn.cpp
     MODULES
         chat/domain/chat_domain.cppm
         chat/domain/chat_record.cppm
-        chat/domain/chat_repository.cppm
+        chat/mapper/chat_mapper.cppm
         chat/dto/chat_message_dto.cppm
         chat/dto/chat_session_dto.cppm
-        chat/mapper/chat_mapper.cppm
+        chat/mapper/mysql_chat_mapper.cppm
         chat/service/chat_service.cppm
     CNETMOD
         cnetmod::application
@@ -145,7 +148,6 @@ cnetboot_module(chat
 
 cnetboot_module(chat_web
     SOURCES
-        chat/controller/chat_controller.cpp
         chat/controller/chat_message_controller.cpp
         chat/controller/chat_route_bindings.cpp
     MODULES
@@ -164,35 +166,37 @@ cnetboot_module(billing
         billing/domain/money_ledger.cpp
         billing/domain/settlement.cpp
         billing/mapper/billing_mapper.cpp
-        billing/mapper/billing_reads.cpp
-        billing/mapper/checkout_transaction.cpp
-        billing/mapper/refund_transaction.cpp
-        billing/mapper/settlement_transaction.cpp
-        billing/service/alipay_rail.cpp
-        billing/service/checkout_service.cpp
+        billing/mapper/billing_read_mapper.cpp
+        billing/mapper/checkout_mapper.cpp
+        billing/mapper/refund_mapper.cpp
+        billing/mapper/settlement_write_mapper.cpp
+        billing/service/billing_service.cpp
         billing/service/payment_rail.cpp
-        billing/service/reconciliation_service.cpp
-        billing/service/refund_service.cpp
-        billing/service/settlement_cache.cpp
-        billing/service/settlement_commit.cpp
-        billing/service/settlement_engine.cpp
-        billing/service/stripe_rail.cpp
-        billing/service/wechat_pay_rail.cpp
+        billing/service/providers/alipay_rail.cpp
+        billing/service/providers/stripe_rail.cpp
+        billing/service/providers/wechat_pay_rail.cpp
+        billing/service/settlement/checkout.cpp
+        billing/service/settlement/refund.cpp
+        billing/service/settlement/reconciliation.cpp
+        billing/service/settlement/settlement_engine.cpp
+        billing/service/settlement/commit.cpp
+        billing/service/settlement/cache.cpp
     MODULES
         billing/domain/billing_records.cppm
         billing/domain/money_ledger.cppm
         billing/domain/payment.cppm
         billing/domain/settlement.cppm
-        billing/domain/settlement_persistence.cppm
+        billing/mapper/settlement_mapper.cppm
         billing/dto/checkout_dto.cppm
         billing/dto/invoice_dto.cppm
         billing/dto/refund_dto.cppm
         billing/dto/settlement_dto.cppm
         billing/mapper/billing_mapper.cppm
-        billing/mapper/transaction_parameters.cppm
+        billing/mapper/detail/transaction_parameters.cppm
+        billing/service/billing_service.cppm
         billing/service/payment_rail.cppm
-        billing/service/payment_rails.cppm
-        billing/service/settlement_engine.cppm
+        billing/service/providers/payment_rails.cppm
+        billing/service/settlement/settlement_engine.cppm
     CNETMOD
         cnetmod::application
         cnetmod::mysql
@@ -234,7 +238,10 @@ cnetboot_module(tenant
         tenant/service/webhook_resource_store.cpp
         tenant/service/webhook_service.cpp
     MODULES
-        tenant/domain/tenant_persistence.cppm
+        tenant/mapper/api_key_mapper.cppm
+        tenant/mapper/invite_mapper.cppm
+        tenant/mapper/webhook_mapper.cppm
+        tenant/mapper/tenant_snapshot_mapper.cppm
         tenant/domain/tenant_record.cppm
         tenant/dto/api_key_dto.cppm
         tenant/dto/file_dto.cppm
@@ -246,6 +253,7 @@ cnetboot_module(tenant
         tenant/mapper/tenant_mapper.cppm
         tenant/service/api_key_service.cppm
         tenant/service/file_service.cppm
+        tenant/service/job_service.cppm
         tenant/service/oidc_auth_service.cppm
         tenant/service/tenant_hydrator.cppm
         tenant/service/tenant_lifecycle_service.cppm
@@ -292,7 +300,7 @@ cnetboot_module(tenant_web
 # Check the actual targets, including their C++ module file sets. New source
 # files must participate in the build even when no existing unit imports them.
 file(GLOB business_units CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
-    "*/*/*.cpp" "*/*/*.cppm")
+    "*/*/*.cpp" "*/*/*.cppm" "*/mapper/detail/*.cpp" "*/mapper/detail/*.cppm")
 foreach(unit IN LISTS business_units)
     string(REGEX MATCH "^[^/]+" context "${unit}")
     set(owner "cnetboot_${context}")

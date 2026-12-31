@@ -16,15 +16,13 @@ namespace web = cnetboot::framework::web;
 auto authorize(oidc_auth_service& service, std::string_view provider)
     -> cnetmod::task<web::typed_api_result<dto::oidc_authorize_response>>
 {
-    co_return service.authorize(provider);
+    co_return co_await service.authorize(provider);
 }
 
 } // namespace
 
-void declare_oidc_auth_routes(cnetmod::http::router& routes, oidc_auth_context context)
+void bind_oidc(web::service_api<oidc_auth_service> api)
 {
-    auto api = web::service_api<oidc_auth_service>::bind({routes, context.openapi}, context.mode, context.service);
-
     api.get<&authorize>(
         {.path = "/api/v1/auth/oidc/:provider/authorize",
          .summary = "Generate enterprise OIDC/SSO authorization redirect URL",

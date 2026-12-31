@@ -1,4 +1,12 @@
 import std;
+import cnetboot.tenant.service.job_service;
+import cnetboot.tenant.controller.workspace_controller;
+import cnetboot.tenant.controller.api_key_controller;
+import cnetboot.tenant.controller.file_controller;
+import cnetboot.tenant.controller.job_controller;
+import cnetboot.tenant.controller.webhook_controller;
+import cnetboot.framework.web.resource_engine;
+import cnetboot.framework.web.api_router;
 import cnetboot.tenant.service.workspace_service;
 import cnetmod.coro.task;
 import cnetmod.json;
@@ -106,12 +114,12 @@ void check_realtime_hub_and_cluster_fanout(checklist& expect)
 
     std::vector<saas::realtime_message> node_b_received;
     saas::realtime_hub node_b;
-    auto sub_b = node_b.subscribe(acme, "jobs",
+    auto sub_b = cnetmod::sync_wait(node_b.subscribe(acme, "jobs",
         [&node_b_received](const saas::realtime_message& msg) -> cnetmod::task<bool>
         {
             node_b_received.push_back(msg);
             co_return true;
-        });
+        }));
 
     saas::realtime_hub node_a{
         [&node_b](const saas::realtime_message& msg) -> cnetmod::task<void>
@@ -122,18 +130,18 @@ void check_realtime_hub_and_cluster_fanout(checklist& expect)
 
     std::vector<saas::realtime_message> node_a_acme;
     std::vector<saas::realtime_message> node_a_globex;
-    auto sub_a_acme = node_a.subscribe(acme, "jobs",
+    auto sub_a_acme = cnetmod::sync_wait(node_a.subscribe(acme, "jobs",
         [&node_a_acme](const saas::realtime_message& msg) -> cnetmod::task<bool>
         {
             node_a_acme.push_back(msg);
             co_return true;
-        });
-    auto sub_a_globex = node_a.subscribe(globex, "*",
+        }));
+    auto sub_a_globex = cnetmod::sync_wait(node_a.subscribe(globex, "*",
         [&node_a_globex](const saas::realtime_message& msg) -> cnetmod::task<bool>
         {
             node_a_globex.push_back(msg);
             co_return true;
-        });
+        }));
 
     const auto local_delivered = cnetmod::sync_wait(
         node_a.publish_local(acme, "jobs", "job.completed", R"({"id":"job-1"})"));
@@ -153,7 +161,7 @@ void check_realtime_hub_and_cluster_fanout(checklist& expect)
         "event spine reactor pushes events directly into realtime hub");
 
     sub_a_acme = {};
-    expect.check(node_a.subscriber_count("acme") == 0,
+    expect.check(cnetmod::sync_wait(node_a.subscriber_count("acme")) == 0,
         "RAII subscription handle unsubscribes on destruction");
 }
 
@@ -163,17 +171,17 @@ void check_control_routes_and_openapi(checklist& expect)
     auto openapi = std::make_shared<web::openapi_builder>();
     auto capsules = std::make_shared<saas::tenant_capsule_store>();
     capsules->put({.tenant_id = "acme", .plan = "pro"});
-    cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
-        .capsules = capsules,
-        .api_keys = std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>()),
-        .webhooks = std::make_shared<cnetboot::tenant::webhook_resource_service>(
-            std::make_shared<cnetboot::tenant::webhook_resource_store>(),
-            std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
-            nullptr),
-        .workspaces = std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>()),
-        .jobs = std::make_shared<saas::async_job_runner>(),
-        .openapi = openapi,
-    });
+    {
+        web::api_router api{router, openapi, capsules};
+        cnetboot::tenant::bind_api_key({api, std::make_shared<cnetboot::tenant::api_key_service>(std::make_shared<cnetboot::tenant::api_key_store>())});
+        cnetboot::tenant::bind_webhook({api, std::make_shared<cnetboot::tenant::webhook_resource_service>(
+                std::make_shared<cnetboot::tenant::webhook_resource_store>(),
+                std::make_shared<cnetboot::tenant::webhook_dispatcher>(cnetboot::tenant::webhook_transport{}),
+                nullptr)});
+        cnetboot::tenant::bind_workspace({api, std::make_shared<cnetboot::tenant::workspace_service>(std::make_shared<saas::workspace_directory>())});
+        cnetboot::tenant::bind_job({api, std::make_shared<cnetboot::tenant::job_service>(
+            std::make_shared<saas::async_job_runner>())});
+    }
 
     web::test_client client{router, {cnetboot::framework::tenant::tenant_middleware({
         .enabled = true, .require_header = true, .header_name = "X-Tenant-ID", .default_tenant = "default",
@@ -216,11 +224,10 @@ void check_local_file_upload_download(checklist& expect)
     auto storage = std::make_shared<cnetboot::framework::storage::local_object_storage>(temp_root);
     auto openapi = std::make_shared<web::openapi_builder>();
     cnetmod::http::router router;
-    cnetboot::tenant::declare_tenant_control_routes(router, cnetboot::tenant::tenant_control_context{
-        .capsules = capsules,
-        .files = std::make_shared<cnetboot::tenant::file_service>(storage),
-        .openapi = openapi,
-    });
+    {
+        web::api_router api{router, openapi, capsules};
+        cnetboot::tenant::bind_file({api, std::make_shared<cnetboot::tenant::file_service>(storage)});
+    }
 
     const auto spec_json =
         cnetmod::json::write_document(openapi->build_document()).value_or("");

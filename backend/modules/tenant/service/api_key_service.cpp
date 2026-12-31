@@ -1,6 +1,7 @@
 module cnetboot.tenant.service.api_key_service;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.security.jwt;
 import cnetmod.coro.task;
 import cnetboot.framework.crypto;
@@ -62,64 +63,68 @@ auto api_key_store::prepare_issue(const tenant_scope& scope, std::string name,
 }
 
 auto api_key_store::issue(const tenant_scope& scope, std::string name,
-    std::vector<std::string> scopes, std::int64_t ttl_ms) -> issued_api_key
+    std::vector<std::string> scopes, std::int64_t ttl_ms) -> cnetmod::task<issued_api_key>
 {
     auto issued = prepare_issue(scope, std::move(name), std::move(scopes), ttl_ms);
-    hydrate(issued.record);
-    return issued;
+    co_await hydrate(issued.record);
+    co_return issued;
 }
 
 auto api_key_store::authenticate(std::string_view raw_key, std::int64_t now_ms) const
-    -> std::expected<api_key_record, error_code>
+    -> cnetmod::task<std::expected<api_key_record, error_code>>
 {
     if (raw_key.empty())
-        return std::unexpected{error_code::auth_token_missing};
+        co_return std::unexpected{error_code::auth_token_missing};
     const auto hash = to_hex(sha256_bytes(raw_key));
     const auto effective_now = now_ms > 0 ? now_ms : system_now_ms();
 
-    std::shared_lock lock{mutex_};
+    co_await state_guard_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
     const auto id_it = hash_to_id_.find(hash);
     if (id_it == hash_to_id_.end())
-        return std::unexpected{error_code::auth_token_invalid};
+        co_return std::unexpected{error_code::auth_token_invalid};
     const auto rec_it = by_id_.find(id_it->second);
     if (rec_it == by_id_.end())
-        return std::unexpected{error_code::auth_token_invalid};
+        co_return std::unexpected{error_code::auth_token_invalid};
 
     const auto& rec = rec_it->second;
     if (rec.revoked)
-        return std::unexpected{error_code::auth_token_invalid};
+        co_return std::unexpected{error_code::auth_token_invalid};
     if (rec.expires_at_ms > 0 && effective_now >= rec.expires_at_ms)
-        return std::unexpected{error_code::auth_token_expired};
-    return rec;
+        co_return std::unexpected{error_code::auth_token_expired};
+    co_return rec;
 }
 
-auto api_key_store::revoke(const tenant_scope& scope, std::string_view key_id) -> bool
+auto api_key_store::revoke(const tenant_scope& scope, std::string_view key_id) -> cnetmod::task<bool>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     const auto it = by_id_.find(key_id);
     if (it == by_id_.end())
-        return false;
+        co_return false;
     if (!scope.is_system_admin() && it->second.tenant_id != scope.tenant_id())
-        return false;
+        co_return false;
     it->second.revoked = true;
-    return true;
+    co_return true;
 }
 
-void api_key_store::hydrate(api_key_record record)
+auto api_key_store::hydrate(api_key_record record) -> cnetmod::task<void>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     hash_to_id_[record.key_hash] = record.key_id;
     by_id_[record.key_id] = std::move(record);
 }
 
 auto api_key_store::find_by_id(std::string_view key_id) const
-    -> std::optional<api_key_record>
+    -> cnetmod::task<std::optional<api_key_record>>
 {
-    std::shared_lock lock{mutex_};
+    co_await state_guard_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
     const auto it = by_id_.find(key_id);
     if (it == by_id_.end())
-        return std::nullopt;
-    return it->second;
+        co_return std::nullopt;
+    co_return it->second;
 }
 
 } // namespace cnetboot::tenant

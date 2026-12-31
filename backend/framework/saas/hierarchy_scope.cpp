@@ -1,6 +1,7 @@
 module cnetboot.framework.saas.hierarchy_scope;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetboot.framework.error;
 
 namespace cnetboot::framework::saas {
@@ -98,39 +99,53 @@ void hierarchy_directory::upsert_tenant(tenant_node node)
 {
     if (node.id <= 0)
         return;
-    std::unique_lock lock{mutex_};
-    if (!node.key.empty())
-        tenant_keys_[node.key] = node.id;
-    tenants_[node.id] = std::move(node);
+    tree_.update([&](tree& next) {
+        if (auto old = next.tenants.find(node.id); old != next.tenants.end() && old->second.key != node.key)
+        {
+            auto key = next.keys.find(old->second.key);
+            if (key != next.keys.end() && key->second == node.id) next.keys.erase(key);
+        }
+        if (!node.key.empty()) next.keys[node.key] = node.id;
+        next.tenants[node.id] = node;
+    });
 }
 
 void hierarchy_directory::upsert_department(department_node node)
 {
     if (node.id <= 0 || node.tenant_id <= 0)
         return;
-    std::unique_lock lock{mutex_};
-    departments_[node.id] = node;
+    tree_.update([&](tree& next) { next.departments[node.id] = node; });
 }
 
 auto hierarchy_directory::find_tenant_by_key(std::string_view key) const
     -> std::optional<tenant_node>
 {
-    std::shared_lock lock{mutex_};
-    const auto it = tenant_keys_.find(key);
-    if (it == tenant_keys_.end())
+    const auto view = tree_.read();
+    const auto it = view->keys.find(key);
+    if (it == view->keys.end())
         return std::nullopt;
-    const auto node_it = tenants_.find(it->second);
-    if (node_it == tenants_.end() || !node_it->second.active)
+    const auto node_it = view->tenants.find(it->second);
+    if (node_it == view->tenants.end() || !node_it->second.active)
         return std::nullopt;
     return node_it->second;
 }
 
-auto hierarchy_directory::tenant_subtree(std::int64_t root_tenant_id) const
+auto hierarchy_directory::tenant_subtree(std::int64_t root) const -> std::vector<std::int64_t>
+{
+    return tree_.read()->tenant_subtree(root);
+}
+
+auto hierarchy_directory::department_subtree(std::int64_t tenant, std::int64_t root) const
     -> std::vector<std::int64_t>
 {
-    std::shared_lock lock{mutex_};
-    const auto root_it = tenants_.find(root_tenant_id);
-    if (root_it == tenants_.end() || !root_it->second.active)
+    return tree_.read()->department_subtree(tenant, root);
+}
+
+auto hierarchy_directory::tree::tenant_subtree(std::int64_t root_tenant_id) const
+    -> std::vector<std::int64_t>
+{
+    const auto root_it = tenants.find(root_tenant_id);
+    if (root_it == tenants.end() || !root_it->second.active)
         return {};
 
     std::vector<std::int64_t> result;
@@ -144,7 +159,7 @@ auto hierarchy_directory::tenant_subtree(std::int64_t root_tenant_id) const
         const auto current = q.front();
         q.pop();
         result.push_back(current);
-        for (const auto& [id, node] : tenants_)
+        for (const auto& [id, node] : tenants)
         {
             if (node.active && node.parent_id == current && visited.insert(id).second)
                 q.push(id);
@@ -154,12 +169,11 @@ auto hierarchy_directory::tenant_subtree(std::int64_t root_tenant_id) const
     return result;
 }
 
-auto hierarchy_directory::department_subtree(std::int64_t tenant_id,
+auto hierarchy_directory::tree::department_subtree(std::int64_t tenant_id,
     std::int64_t root_dept_id) const -> std::vector<std::int64_t>
 {
-    std::shared_lock lock{mutex_};
-    const auto root_it = departments_.find(root_dept_id);
-    if (root_it == departments_.end() || !root_it->second.active ||
+    const auto root_it = departments.find(root_dept_id);
+    if (root_it == departments.end() || !root_it->second.active ||
         root_it->second.tenant_id != tenant_id)
         return {};
 
@@ -174,7 +188,7 @@ auto hierarchy_directory::department_subtree(std::int64_t tenant_id,
         const auto current = q.front();
         q.pop();
         result.push_back(current);
-        for (const auto& [id, node] : departments_)
+        for (const auto& [id, node] : departments)
         {
             if (node.active && node.tenant_id == tenant_id &&
                 node.parent_id == current && visited.insert(id).second)
@@ -195,22 +209,22 @@ auto hierarchy_directory::resolve(const hierarchy_grant& grant) const
     std::vector<std::int64_t> writable_tenants;
     std::string resolved_key = grant.tenant_key;
 
+    const auto view = tree_.read();
     {
-        std::shared_lock lock{mutex_};
-        const auto it = tenants_.find(grant.tenant_id);
-        if (it == tenants_.end() || !it->second.active)
+        const auto it = view->tenants.find(grant.tenant_id);
+        if (it == view->tenants.end() || !it->second.active)
             return std::unexpected{error_code::tenant_invalid};
         if (resolved_key.empty())
             resolved_key = it->second.key;
     }
 
     if (grant.can_read_child_tenants)
-        readable_tenants = tenant_subtree(grant.tenant_id);
+        readable_tenants = view->tenant_subtree(grant.tenant_id);
     else
         readable_tenants = {grant.tenant_id};
 
     if (grant.can_write_child_tenants)
-        writable_tenants = tenant_subtree(grant.tenant_id);
+        writable_tenants = view->tenant_subtree(grant.tenant_id);
     else
         writable_tenants = {grant.tenant_id};
 
@@ -224,7 +238,7 @@ auto hierarchy_directory::resolve(const hierarchy_grant& grant) const
     case hierarchy_data_scope::dept_and_children:
         if (grant.dept_id > 0)
         {
-            readable_depts = department_subtree(grant.tenant_id, grant.dept_id);
+            readable_depts = view->department_subtree(grant.tenant_id, grant.dept_id);
             writable_depts = grant.can_write_child_depts
                 ? readable_depts
                 : std::vector<std::int64_t>{grant.dept_id};

@@ -1,6 +1,7 @@
 module cnetboot.bootstrap.billing;
 
 import std;
+import cnetboot.billing.service.billing_service;
 import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.application;
 import cnetmod.core.log;
@@ -60,8 +61,6 @@ void register_default_plans(billing_mod::billing_engine& engine)
 
 } // namespace
 
-auto billing_module::name() const -> std::string_view { return "billing"; }
-
 void billing_module::configure_options(app::options_registry& options)
 {
     namespace cfg = cnetboot::framework::config;
@@ -69,7 +68,7 @@ void billing_module::configure_options(app::options_registry& options)
         .validate(cfg::validate_billing_options);
 }
 
-auto billing_module::register_components(app::registration_context& context)
+auto billing_module::configure_components(app::registration_context& context)
     -> std::expected<void, std::string>
 {
     auto& di = context.components;
@@ -227,7 +226,7 @@ auto billing_module::prepare(app::composition_context& context)
                 .interval = std::chrono::seconds{60},
                 .handler = [engine]() -> cnetmod::task<std::expected<void, std::string>>
                 {
-                    engine->trim_cache();
+                    co_await engine->trim_cache();
                     co_return {};
                 },
                 .local_only = true,
@@ -254,14 +253,9 @@ auto billing_module::prepare(app::composition_context& context)
     return {};
 }
 
-void billing_module::bind(module_builder& builder) const
+void billing_module::bind(module_builder& module)
 {
-    billing_mod::declare_billing_routes(builder.routes, {
-        .capsules = builder.shared<saas::tenant_capsule_store>(),
-        .engine = builder.shared<billing_mod::billing_engine>(),
-        .openapi = builder.openapi,
-        .mode = builder.mode(),
-    });
+    billing_mod::bind_billing(module.service<billing_mod::billing_service>());
 }
 
 auto billing_module::on_started(app::application_runtime& runtime)
@@ -273,7 +267,7 @@ auto billing_module::on_started(app::application_runtime& runtime)
         const auto snap = co_await mapper_->load_snapshot();
         if (snap)
         {
-            engine_->hydrate(*snap);
+            co_await engine_->hydrate(*snap);
             logger::info{
                 "cnetboot: cold-start hydrated billing engine ({} invoices, {} subs, {} facts)",
                 snap->invoices.size(), snap->subscriptions.size(), snap->processed_facts.size()};

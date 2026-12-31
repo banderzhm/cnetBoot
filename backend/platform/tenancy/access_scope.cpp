@@ -2,6 +2,8 @@
 module cnetboot.framework.saas.access_scope;
 
 import std;
+import cnetmod.coro.shared_mutex;
+import cnetmod.coro.task;
 import cnetmod.security.jwt;
 import cnetboot.framework.error;
 import cnetboot.framework.time;
@@ -69,56 +71,61 @@ auto access_scope::row_filter() const -> row_filter_spec
     return spec;
 }
 
-void workspace_directory::upsert_membership(workspace_membership membership)
+auto workspace_directory::upsert_membership(workspace_membership membership) -> cnetmod::task<void>
 {
     if (membership.user_id == 0 || membership.tenant_id.empty())
-        return;
-    std::unique_lock lock{mutex_};
+        co_return;
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
     const auto key = std::pair{membership.user_id, membership.tenant_id};
     memberships_[key] = std::move(membership);
 }
 
 auto workspace_directory::list_user_workspaces(std::uint64_t user_id) const
-    -> std::vector<workspace_membership>
+    -> cnetmod::task<std::vector<workspace_membership>>
 {
-    std::shared_lock lock{mutex_};
+    co_await state_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
     std::vector<workspace_membership> result;
     for (const auto& [key, item] : memberships_)
         if (key.first == user_id)
             result.push_back(item);
-    return result;
+    co_return result;
 }
 
 auto workspace_directory::resolve_access(const tenant_capsule_store& capsules,
     std::uint64_t user_id, std::string_view tenant_id) const
-    -> std::expected<access_scope, error_code>
+    -> cnetmod::task<std::expected<access_scope, error_code>>
 {
     auto scope = tenant_scope_issuer::issue_from_store(capsules, tenant_id);
     if (!scope)
-        return std::unexpected{error_code::tenant_invalid};
+        co_return std::unexpected{error_code::tenant_invalid};
 
-    std::shared_lock lock{mutex_};
+    co_await state_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
     const auto it = memberships_.find(std::pair{user_id, std::string{tenant_id}});
     if (it == memberships_.end())
-        return std::unexpected{error_code::auth_forbidden};
+        co_return std::unexpected{error_code::auth_forbidden};
 
-    return access_scope{std::move(*scope), it->second};
+    co_return access_scope{std::move(*scope), it->second};
 }
 
-void workspace_directory::link_oidc(std::uint64_t user_id, oidc_identity identity)
+auto workspace_directory::link_oidc(std::uint64_t user_id, oidc_identity identity) -> cnetmod::task<void>
 {
     if (user_id == 0 || identity.provider.empty() || identity.subject.empty())
-        return;
-    std::unique_lock lock{mutex_};
+        co_return;
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
     oidc_links_[std::pair{std::move(identity.provider), std::move(identity.subject)}] = user_id;
 }
 
 auto workspace_directory::find_user_by_oidc(std::string_view provider,
-    std::string_view subject) const -> std::optional<std::uint64_t>
+    std::string_view subject) const -> cnetmod::task<std::optional<std::uint64_t>>
 {
-    std::shared_lock lock{mutex_};
+    co_await state_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_, std::adopt_lock};
     const auto it = oidc_links_.find(std::pair{std::string{provider}, std::string{subject}});
-    return it != oidc_links_.end() ? std::optional{it->second} : std::nullopt;
+    co_return it != oidc_links_.end() ? std::optional{it->second} : std::nullopt;
 }
 
 auto workspace_directory::prepare_create_invite(const tenant_scope& scope, std::string email,
@@ -139,28 +146,28 @@ auto workspace_directory::prepare_create_invite(const tenant_scope& scope, std::
 
 auto workspace_directory::create_invite(const tenant_scope& scope, std::string email,
     std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
-    std::int64_t now_ms) -> workspace_invite
+    std::int64_t now_ms) -> cnetmod::task<workspace_invite>
 {
     auto invite = prepare_create_invite(scope, std::move(email), std::move(role), dept_id, ttl_ms, now_ms);
-    hydrate_invite(invite);
-    return invite;
+    co_await hydrate_invite(invite);
+    co_return invite;
 }
 
 auto workspace_directory::accept_invite(std::string_view token, std::uint64_t user_id,
-    std::int64_t now_ms) -> std::expected<workspace_membership, error_code>
+    std::int64_t now_ms) -> cnetmod::task<std::expected<workspace_membership, error_code>>
 {
     if (user_id == 0 || token.empty())
-        return std::unexpected{error_code::request_invalid_argument};
+        co_return std::unexpected{error_code::request_invalid_argument};
 
     const auto now = now_ms > 0 ? now_ms : cnetboot::framework::now_ms();
-    std::unique_lock lock{mutex_};
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
     const auto it = invites_.find(token);
     if (it == invites_.end() || it->second.accepted)
-        return std::unexpected{error_code::auth_token_invalid};
+        co_return std::unexpected{error_code::auth_token_invalid};
     if (it->second.expires_at_ms > 0 && now >= it->second.expires_at_ms)
-        return std::unexpected{error_code::auth_token_expired};
+        co_return std::unexpected{error_code::auth_token_expired};
 
-    it->second.accepted = true;
     workspace_membership membership{
         .user_id = user_id,
         .tenant_id = it->second.tenant_id,
@@ -169,14 +176,16 @@ auto workspace_directory::accept_invite(std::string_view token, std::uint64_t us
         .data_scope = data_scope_kind::dept_only,
     };
     memberships_[std::pair{user_id, membership.tenant_id}] = membership;
-    return membership;
+    it->second.accepted = true;
+    co_return membership;
 }
 
-void workspace_directory::hydrate_invite(workspace_invite invite)
+auto workspace_directory::hydrate_invite(workspace_invite invite) -> cnetmod::task<void>
 {
     if (invite.token.empty())
-        return;
-    std::unique_lock lock{mutex_};
+        co_return;
+    co_await state_.lock();
+    cnetmod::async_unique_lock_guard access{state_, std::adopt_lock};
     invites_[invite.token] = std::move(invite);
 }
 

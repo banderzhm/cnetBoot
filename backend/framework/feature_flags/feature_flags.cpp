@@ -1,6 +1,7 @@
 module cnetboot.framework.feature_flags;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 
 namespace cnetboot::framework::feature_flags {
 
@@ -24,9 +25,7 @@ auto compute_rollout_bucket(
 
 void feature_flag_service::upsert(feature_flag_rule rule)
 {
-    std::unique_lock guard{mutex_};
-    auto key = rule.key;
-    rules_.insert_or_assign(std::move(key), std::move(rule));
+    rules_.update([&](auto& next) { next.insert_or_assign(rule.key, rule); });
 }
 
 void feature_flag_service::reload(std::vector<feature_flag_rule> rules)
@@ -38,22 +37,20 @@ void feature_flag_service::reload(std::vector<feature_flag_rule> rules)
         auto key = rule.key;
         next.insert_or_assign(std::move(key), std::move(rule));
     }
-    std::unique_lock guard{mutex_};
-    rules_ = std::move(next);
+    rules_.replace(std::move(next));
 }
 
 void feature_flag_service::remove(std::string_view key)
 {
-    std::unique_lock guard{mutex_};
-    rules_.erase(std::string{key});
+    rules_.update([&](auto& next) { next.erase(std::string{key}); });
 }
 
 auto feature_flag_service::is_enabled(
     std::string_view key, const flag_evaluation_context& context) const -> bool
 {
-    std::shared_lock guard{mutex_};
-    const auto it = rules_.find(std::string{key});
-    if (it == rules_.end())
+    const auto rules = rules_.read();
+    const auto it = rules->find(std::string{key});
+    if (it == rules->end())
         return false;
     const auto& rule = it->second;
     if (!rule.enabled)
@@ -79,10 +76,10 @@ auto feature_flag_service::is_enabled(
 
 auto feature_flag_service::snapshot() const -> std::vector<feature_flag_rule>
 {
-    std::shared_lock guard{mutex_};
+    const auto rules = rules_.read();
     std::vector<feature_flag_rule> out;
-    out.reserve(rules_.size());
-    for (const auto& [_, rule] : rules_)
+    out.reserve(rules->size());
+    for (const auto& [_, rule] : *rules)
         out.push_back(rule);
     std::ranges::sort(out, {}, &feature_flag_rule::key);
     return out;

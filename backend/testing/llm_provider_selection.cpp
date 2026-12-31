@@ -650,6 +650,35 @@ void check_provider_dialects_and_generator_streaming(checklist& expect)
             "claude dialect maps thinking budget, fast mode, and enforces invariants");
     }
 
+    // Concurrent registrations must publish both the canonical entry and its aliases.
+    {
+        std::barrier start{4};
+        std::atomic_int failures{};
+        {
+            std::vector<std::jthread> workers;
+            for (int i = 0; i < 4; ++i)
+                workers.emplace_back([&, i] {
+                    start.arrive_and_wait();
+                    for (int j = 0; j < 16; ++j)
+                    {
+                        const auto name = std::format("test-{}-{}", i, j);
+                        const auto alias = name + "-alias";
+                        app_ai::register_provider_dialect({
+                            .name = name, .aliases = {alias},
+                            .describe = [name](std::string_view, std::string_view) {
+                                return app_ai::llm_model_capabilities{.provider_type = name};
+                            }});
+                        if (app_ai::describe_model_capabilities(alias, "test").provider_type != name)
+                            ++failures;
+                    }
+                });
+        }
+        const auto all = app_ai::registered_provider_dialects();
+        expect.check(failures == 0 && std::ranges::count_if(all, [](const auto& name) {
+            return name.starts_with("test-");
+        }) == 64, "concurrent dialect registration preserves aliases and every writer");
+    }
+
     // Extensible custom dialect registration without framework hardcoding.
     {
         app_ai::register_provider_dialect(app_ai::llm_provider_dialect{

@@ -4,6 +4,12 @@
 #include <openssl/rsa.h>
 
 import std;
+import cnetboot.billing.dto.checkout_dto;
+import cnetboot.billing.dto.invoice_dto;
+import cnetboot.billing.dto.refund_dto;
+import cnetboot.billing.service.billing_service;
+import cnetboot.framework.web.resource_engine;
+import cnetboot.framework.web.api_router;
 import cnetboot.framework.concurrency.distributed_lock;
 import cnetmod.coro.task;
 import cnetmod.json;
@@ -121,6 +127,28 @@ public:
     }
 };
 
+using event_kind = billing::payment_fact_kind;
+
+struct event_case
+{
+    std::string_view code;
+    std::optional<event_kind> kind;
+};
+
+template<class Parse>
+void check_provider_events(checklist& expect, std::string_view provider,
+    std::initializer_list<event_case> cases, Parse parse)
+{
+    for (const auto& [code, kind] : cases)
+    {
+        const auto fact = parse(code);
+        const bool matches = kind
+            ? fact && fact->rail_name == provider && fact->kind == *kind
+            : !fact && fact.error() == error_code::request_invalid_argument;
+        expect.check(matches, std::format("{} event mapping for '{}'", provider, code));
+    }
+}
+
 void check_all_three_rails_and_settlement(checklist& expect)
 {
     const auto rsa = generate_rsa2048_pem();
@@ -138,6 +166,31 @@ void check_all_three_rails_and_settlement(checklist& expect)
     });
     auto stripe = std::make_shared<billing::stripe_payment_rail>(billing::stripe_rail_config{
         .webhook_secret = stripe_secret,
+    });
+    // Exercise the real parsers with independent wire values, without applying settlements.
+    check_provider_events(expect, "alipay", {
+        {"TRADE_SUCCESS", event_kind::payment_succeeded},
+        {"TRADE_FINISHED", event_kind::payment_succeeded},
+        {"TRADE_CLOSED", event_kind::payment_failed},
+        {"REFUND_SUCCESS", event_kind::refund_succeeded},
+        {"", std::nullopt}, {"trade_success", std::nullopt}, {"REFUND.SUCCESS", std::nullopt},
+    }, [&](std::string_view status) {
+        const auto body = std::format(R"({{"notify_id":"test","trade_status":"{}"}})", status);
+        const auto signature = billing::sign_alipay_rsa2(rsa.private_pem, body).value();
+        return alipay->verify_and_parse_webhook({{"X-Alipay-Signature", signature}}, body);
+    });
+    check_provider_events(expect, "stripe", {
+        {"checkout.session.completed", event_kind::payment_succeeded},
+        {"payment_intent.succeeded", event_kind::payment_succeeded},
+        {"invoice.paid", event_kind::subscription_renewed},
+        {"charge.refunded", event_kind::refund_succeeded},
+        {"customer.subscription.deleted", event_kind::subscription_canceled},
+        {"", std::nullopt}, {"invoice.paid.extra", std::nullopt}, {"TRADE_SUCCESS", std::nullopt},
+    }, [&](std::string_view type) {
+        constexpr auto timestamp = 1'700'000'400;
+        const auto body = std::format(R"({{"id":"test","type":"{}"}})", type);
+        const auto signature = billing::sign_stripe_webhook(stripe_secret, timestamp, body);
+        return stripe->verify_and_parse_webhook({{"Stripe-Signature", signature}}, body, timestamp);
     });
     auto poll_rail = std::make_shared<pull_reconcile_rail>();
     rails->register_rail(alipay);
@@ -197,6 +250,51 @@ void check_all_three_rails_and_settlement(checklist& expect)
 
     // 1. Alipay RSA2 checkout -> webhook -> deduplication -> guarded partial & full refunds.
     const auto acme = *saas::tenant_scope_issuer::issue_from_store(*capsules, "acme");
+    {
+        billing::billing_engine concurrent{*rails};
+        concurrent.register_plan({.plan_id = "test", .price = {.minor = 100, .currency = "CNY"}});
+        std::atomic_int failures{};
+        std::barrier start{4};
+        {
+            std::vector<std::jthread> workers;
+            for (int i = 0; i < 4; ++i)
+                workers.emplace_back([&, i] {
+                    start.arrive_and_wait();
+                    for (int j = 0; j < 64; ++j)
+                    {
+                        const auto key = std::format("worker-{}-{}", i, j);
+                        auto created = cnetmod::sync_wait(concurrent.create_subscription_checkout(
+                            acme, "test", "poll_mock", key, ""));
+                        if (!created || !cnetmod::sync_wait(concurrent.find_invoice(acme, created->invoice.invoice_id)) ||
+                            !cnetmod::sync_wait(concurrent.find_subscription(acme, created->invoice.subscription_id)))
+                            ++failures;
+                    }
+                });
+        }
+        expect.check(failures == 0 && concurrent.cache_metrics().contains("cached_invoices 256\n"),
+            "concurrent checkouts and cache reads survive reservation reclamation");
+
+        billing::settlement_mapper probe;
+        bool conflict = false;
+        int calls = 0;
+        probe.checkout_invoice_id = [&](std::string_view, std::string_view)
+            -> cnetmod::task<std::expected<std::optional<std::string>, std::string>>
+        {
+            if (++calls == 1)
+            {
+                auto duplicate = co_await concurrent.create_subscription_checkout(acme, "test", "poll_mock", "nested", "");
+                conflict = !duplicate && duplicate.error() == error_code::request_idempotency_conflict;
+                co_return std::unexpected{std::string{"temporary failure"}};
+            }
+            co_return std::optional<std::string>{};
+        };
+        concurrent.set_persistence_sink(std::move(probe));
+        auto failed = cnetmod::sync_wait(concurrent.create_subscription_checkout(acme, "test", "poll_mock", "nested", ""));
+        auto retried = cnetmod::sync_wait(concurrent.create_subscription_checkout(acme, "test", "poll_mock", "nested", ""));
+        expect.check(conflict && !failed && retried && calls == 2,
+            "checkout rejects reentry during I/O and releases its key after a failed lookup");
+    }
+
     const auto ali_co = cnetmod::sync_wait(engine->create_subscription_checkout(
         acme, "pro_cny", "alipay", "idem-ali-1", "https://app.test/return"));
     const auto ali_co_dup = cnetmod::sync_wait(engine->create_subscription_checkout(
@@ -205,6 +303,16 @@ void check_all_three_rails_and_settlement(checklist& expect)
             ali_co->invoice.invoice_id == ali_co_dup->invoice.invoice_id,
         "idempotent checkout returns the same invoice on retry");
 
+    auto service = std::make_shared<billing::billing_service>(engine);
+    const auto retry = cnetmod::sync_wait(service->checkout(acme, {
+        .planId = "pro_cny", .rail = "alipay", .idempotencyKey = "idem-ali-1",
+        .returnUrl = "https://app.test/return"}));
+    expect.check(retry && ali_co && retry->invoiceId == ali_co->invoice.invoice_id &&
+            retry->subscriptionId == ali_co->subscription.subscription_id,
+        "checkout DTO preserves the operation identity on retries");
+    const auto missing = cnetmod::sync_wait(service->refund(acme, {}));
+    expect.check(!missing && missing.error() == error_code::request_invalid_argument,
+        "direct refund calls reject missing input");
     const auto wrong_plan = cnetmod::sync_wait(engine->create_subscription_checkout(
         acme, "pro_usd", "alipay", "idem-ali-1", "https://app.test/return"));
     const auto wrong_rail = cnetmod::sync_wait(engine->create_subscription_checkout(
@@ -237,14 +345,14 @@ void check_all_three_rails_and_settlement(checklist& expect)
     auto held = cnetmod::sync_wait(peer.try_lock(resource));
     const auto blocked_payment = cnetmod::sync_wait(engine->ingest_fact(*ali_fact));
     expect.check(held && *held && !blocked_payment && blocked_payment.error() == error_code::request_idempotency_conflict &&
-        engine->find_invoice(acme, ali_co->invoice.invoice_id)->status == billing::invoice_status::open,
+        cnetmod::sync_wait(engine->find_invoice(acme, ali_co->invoice.invoice_id))->status == billing::invoice_status::open,
         "a competing instance blocks settlement before local changes");
     if (held && *held) (void)cnetmod::sync_wait((**held).release());
     const billing::header_table headers{{"X-Alipay-Signature", *ali_sig}};
     const auto unknown = cnetmod::sync_wait(engine->ingest_webhook("unknown", headers, ali_body));
     const auto invalid = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, {}, ali_body));
     expect.check(!unknown && unknown.error() == error_code::request_not_found && !invalid &&
-        engine->find_invoice(acme, ali_co->invoice.invoice_id)->status == billing::invoice_status::open,
+        cnetmod::sync_wait(engine->find_invoice(acme, ali_co->invoice.invoice_id))->status == billing::invoice_status::open,
         "unknown rails and unsigned callbacks cannot apply a settlement");
     const auto settled1 = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, headers, ali_body));
     const auto settled_dup = cnetmod::sync_wait(engine->ingest_webhook(ali_fact->rail_name, headers, ali_body));
@@ -263,12 +371,15 @@ void check_all_three_rails_and_settlement(checklist& expect)
         billing::clawback_policy::immediate_downgrade, "ref-idem-1"));
     expect.check(reserved && *reserved && !blocked_refund &&
         blocked_refund.error() == error_code::request_idempotency_conflict &&
-        engine->find_invoice(acme, ali_co->invoice.invoice_id)->pending_refund_minor == 0,
+        cnetmod::sync_wait(engine->find_invoice(acme, ali_co->invoice.invoice_id))->pending_refund_minor == 0,
         "refunds share the webhook lease and contention leaves no reservation");
     if (reserved && *reserved) (void)cnetmod::sync_wait((**reserved).release());
     const auto ref1 = cnetmod::sync_wait(engine->request_refund(
         acme, ali_co->invoice.invoice_id, 6000, "partial",
         billing::clawback_policy::immediate_downgrade, "ref-idem-1"));
+    const auto invoice_view = cnetmod::sync_wait(service->read_invoice(acme, ali_co->invoice.invoice_id));
+    expect.check(invoice_view && invoice_view->refundableMinor == 3900 && invoice_view->currency == "CNY",
+        "invoice DTO reflects the pending refund reservation");
     const auto ref_over = cnetmod::sync_wait(engine->request_refund(
         acme, ali_co->invoice.invoice_id, 5000, "over_refund",
         billing::clawback_policy::immediate_downgrade, "ref-idem-over"));
@@ -285,7 +396,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         ref1_body, 1'700'000'100);
     expect.check(ref1_fact.has_value() && cnetmod::sync_wait(engine->ingest_fact(*ref1_fact))->applied,
         "partial refund settles cleanly");
-    expect.check(engine->find_invoice(acme, ali_co->invoice.invoice_id)->status ==
+    expect.check(cnetmod::sync_wait(engine->find_invoice(acme, ali_co->invoice.invoice_id))->status ==
             billing::invoice_status::partially_refunded &&
             capsules->find("acme")->plan == "pro_cny",
         "partial refund keeps subscription active while marking invoice partially_refunded");
@@ -302,7 +413,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     expect.check(ref2.has_value() && ref2_fact.has_value() &&
             cnetmod::sync_wait(engine->ingest_fact(*ref2_fact))->applied,
         "final refund settles cleanly");
-    expect.check(engine->find_invoice(acme, ali_co->invoice.invoice_id)->status ==
+    expect.check(cnetmod::sync_wait(engine->find_invoice(acme, ali_co->invoice.invoice_id))->status ==
             billing::invoice_status::refunded &&
             capsules->find("acme")->plan == "free" &&
             !capsules->find("acme")->allow_fast_mode,
@@ -317,6 +428,18 @@ void check_all_three_rails_and_settlement(checklist& expect)
         wx_co->invoice.invoice_id);
     const auto wx_ct = billing::encrypt_wechat_v3_resource(
         wx_v3_key, "123456789012", "transaction", wx_plain);
+    check_provider_events(expect, "wechat_pay", {
+        {"TRANSACTION.SUCCESS", event_kind::payment_succeeded},
+        {"REFUND.SUCCESS", event_kind::refund_succeeded},
+        {"REFUND.ABNORMAL", event_kind::refund_failed},
+        {"REFUND.CLOSED", event_kind::refund_failed},
+        {"", std::nullopt}, {"REFUND", std::nullopt}, {"REFUND_SUCCESS", std::nullopt},
+    }, [&](std::string_view type) {
+        const auto body = std::format(
+            R"({{"id":"test","event_type":"{}","resource":{{"nonce":"123456789012","associated_data":"transaction","ciphertext":"{}"}}}})",
+            type, *wx_ct);
+        return wechat->verify_and_parse_webhook({}, body);
+    });
     const auto wx_body = std::format(
         R"({{"id":"wx_evt_1","event_type":"TRANSACTION.SUCCESS","resource":{{"nonce":"123456789012","associated_data":"transaction","ciphertext":"{}"}}}})",
         *wx_ct);
@@ -357,18 +480,14 @@ void check_all_three_rails_and_settlement(checklist& expect)
         "active pull reconciler settles dropped-webhook invoice automatically");
 
     // 5. Global double-entry ledger conservation across CNY & USD.
-    expect.check(engine->ledger().is_balanced("CNY") && engine->ledger().is_balanced("USD") &&
+    expect.check(cnetmod::sync_wait(engine->ledger_snapshot()).is_balanced("CNY") && cnetmod::sync_wait(engine->ledger_snapshot()).is_balanced("USD") &&
             published_events.size() >= 5,
         "double-entry ledger is strictly balanced across currencies and publishes events");
 
     // 6. Billing HTTP routes & OpenAPI 3.1 registration.
     cnetmod::http::router router;
     auto openapi = std::make_shared<web::openapi_builder>();
-    billing::declare_billing_routes(router, {
-        .capsules = capsules,
-        .engine = engine,
-        .openapi = openapi,
-    });
+    billing::bind_billing({{router, openapi, capsules}, service});
     const auto spec_json =
         cnetmod::json::write_document(openapi->build_document()).value_or("");
     expect.check(spec_json.contains("\"/api/v1/billing/checkout\"") &&
@@ -480,7 +599,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     const auto failed_settle = cnetmod::sync_wait(tx_engine->ingest_fact(tx_fact));
     expect.check(!failed_settle && failed_settle.error() == error_code::upstream_unavailable &&
             tx_backend.rollbacks == 1 &&
-            tx_engine->find_invoice(acme, tx_co->invoice.invoice_id)->status == billing::invoice_status::open,
+            cnetmod::sync_wait(tx_engine->find_invoice(acme, tx_co->invoice.invoice_id))->status == billing::invoice_status::open,
         "failed DB write rolls back unit_of_work and leaves in-memory invoice open");
 
     fail_journal = false;
@@ -488,7 +607,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     const auto outbox_pending = cnetmod::sync_wait(
         outbox_store->count_by_status(cnetboot::framework::outbox::outbox_status::pending));
     expect.check(retried_settle.has_value() && retried_settle->applied &&
-            tx_engine->find_invoice(acme, tx_co->invoice.invoice_id)->status == billing::invoice_status::paid &&
+            cnetmod::sync_wait(tx_engine->find_invoice(acme, tx_co->invoice.invoice_id))->status == billing::invoice_status::paid &&
             outbox_pending.has_value() && *outbox_pending == 1,
         "retry after rollback commits cleanly and writes billing.invoice.paid to outbox");
 
@@ -538,7 +657,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         .status = billing::subscription_status::trialing,
         .rail_name = "poll_mock",
     });
-    restarted_engine->hydrate(cold_snap);
+    cnetmod::sync_wait(restarted_engine->hydrate(cold_snap));
 
     const auto cross_dup = cnetmod::sync_wait(restarted_engine->ingest_fact(tx_fact));
     expect.check(cross_dup.has_value() && cross_dup->deduplicated && !cross_dup->applied,
@@ -552,7 +671,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
         .amount = {.minor = 9900, .currency = "CNY"},
     };
     expect.check(cnetmod::sync_wait(restarted_engine->reconcile_open_invoices()) == 1 &&
-            restarted_engine->find_invoice(acme, "inv-hydrated-1")->status == billing::invoice_status::paid,
+            cnetmod::sync_wait(restarted_engine->find_invoice(acme, "inv-hydrated-1"))->status == billing::invoice_status::paid,
         "hydrated engine reconciles pre-restart open invoice automatically");
 
     // 9. Cache-aside DB fallback: after cold restart, a historical paid invoice not present
@@ -605,7 +724,7 @@ void check_all_three_rails_and_settlement(checklist& expect)
     auto stale = historical_paid;
     stale.status = billing::invoice_status::open;
     billing::billing_engine remote{*rails, nullptr, {}, nullptr, manager};
-    remote.hydrate({.invoices = {stale}});
+    cnetmod::sync_wait(remote.hydrate({.invoices = {stale}}));
     remote.set_persistence_sink({
         .load_invoice = [&](std::string_view)
             -> cnetmod::task<std::expected<std::optional<billing::invoice_record>, std::string>> {
@@ -616,19 +735,19 @@ void check_all_three_rails_and_settlement(checklist& expect)
     delayed.invoice_id = stale.invoice_id;
     delayed.provider_event_id = "delayed-after-other-instance";
     auto ignored = cnetmod::sync_wait(remote.ingest_fact(delayed));
-    const auto refreshed = remote.find_invoice(acme, stale.invoice_id);
+    const auto refreshed = cnetmod::sync_wait(remote.find_invoice(acme, stale.invoice_id));
     expect.check(ignored && !ignored->applied && refreshed && refreshed->status == billing::invoice_status::paid,
         "a stale open invoice cannot be settled after another instance captured it");
 
     // Confirm the paid invoice is NOT in memory before request_refund.
-    expect.check(!cache_aside_engine->find_invoice(acme, "inv-hist-paid-1").has_value(),
+    expect.check(!cnetmod::sync_wait(cache_aside_engine->find_invoice(acme, "inv-hist-paid-1")).has_value(),
         "historical paid invoice is absent from bounded in-memory snapshot after restart");
     const auto hist_ref = cnetmod::sync_wait(cache_aside_engine->request_refund(
         acme, "inv-hist-paid-1", 9900, "post-restart refund",
         billing::clawback_policy::immediate_downgrade, "idem-hist-ref-1"));
     expect.check(hist_ref.has_value() && hist_ref->status == billing::refund_status::succeeded &&
             db_invoice_loads == 1 && db_sub_loads == 1 &&
-            cache_aside_engine->find_invoice(acme, "inv-hist-paid-1")->status == billing::invoice_status::refunded,
+            cnetmod::sync_wait(cache_aside_engine->find_invoice(acme, "inv-hist-paid-1"))->status == billing::invoice_status::refunded,
         "cache-aside DB fallback loads historical paid invoice & subscription and settles refund cleanly");
 }
 

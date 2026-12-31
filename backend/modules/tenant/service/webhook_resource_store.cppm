@@ -5,19 +5,20 @@
 export module cnetboot.tenant.service.webhook_resource_store;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.time;
 import cnetboot.tenant.domain.tenant_record;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.webhook_mapper;
 
 export namespace cnetboot::tenant {
 
 class webhook_resource_store
 {
 public:
-    explicit webhook_resource_store(std::shared_ptr<webhook_repository> repository = {}) noexcept
+    explicit webhook_resource_store(std::shared_ptr<webhook_mapper> repository = {}) noexcept
         : repository_{std::move(repository)}
     {
     }
@@ -44,11 +45,11 @@ public:
     [[nodiscard]] auto remove(std::string_view tenant_id, const std::string& id)
         -> cnetmod::task<std::expected<bool, cnetboot::framework::error::error_code>>;
 
-    void hydrate(saas_webhook_record entity);
+    auto hydrate(saas_webhook_record entity) -> cnetmod::task<void>;
 
 private:
-    std::shared_ptr<webhook_repository> repository_;
-    mutable std::shared_mutex mutex_;
+    std::shared_ptr<webhook_mapper> repository_;
+    mutable cnetmod::async_shared_mutex state_guard_;
     std::map<std::string, saas_webhook_record, std::less<>> rows_;
     std::atomic<std::uint64_t> sequence_{0};
 };

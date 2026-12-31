@@ -1,4 +1,11 @@
 import std;
+import cnetboot.framework.web.request_service;
+import cnetboot.framework.error;
+import cnetboot.framework.web.resource_engine;
+import cnetboot.framework.web.api_router;
+import cnetboot.system.service.auth_service;
+import cnetboot.system.service.permission_service;
+import cnetboot.chat.service.chat_service;
 import cnetboot.framework.web.openapi;
 import cnetboot.framework.web.wire;
 import cnetmod.protocol.http;
@@ -69,19 +76,25 @@ auto main() -> int
 {
     cnetmod::http::router routes;
 
-    cnetboot::system::declare_auth_routes(routes, {}, cnetboot::framework::web::route_mode::contract);
-    cnetboot::ai::declare_llm_routes(routes,
-        std::make_shared<const cnetboot::framework::config::llm_directory>());
+    namespace web = cnetboot::framework::web;
+    cnetboot::system::bind_auth(web::service_api<cnetboot::system::auth_service>::offline(routes), {});
+    cnetboot::system::bind_permissions(web::service_api<cnetboot::system::permission_service>::offline(routes));
+    cnetboot::ai::bind_llm(web::service_api<const cnetboot::framework::config::llm_directory>::offline(routes));
+    using chat_api = web::service_api<cnetboot::chat::chat_service>;
+    using chat_factory = web::request_factory<decltype([](const cnetmod::http::request_context&)
+        -> std::expected<std::unique_ptr<cnetboot::chat::chat_service>, cnetboot::framework::error::error_code> {
+        return std::unexpected{cnetboot::framework::error::error_code::upstream_unavailable};
+    })>;
     // Live registration rejects a missing factory. Offline registration must
     // expose exactly the same routes without creating a chat service.
     try
     {
         cnetmod::http::router invalid;
-        cnetboot::chat::declare_chat_routes(invalid, {});
+        cnetboot::chat::bind_chat(chat_api::scoped(web::api_router{invalid}, chat_factory{nullptr}));
         return 1;
     }
     catch (const std::invalid_argument&) {}
-    cnetboot::chat::declare_chat_routes(routes, cnetboot::chat::chat_service_resolver::offline());
+    cnetboot::chat::bind_chat(chat_api::scoped(web::api_router{routes}, chat_factory::offline()));
 
     using enum cnetmod::http::http_method;
     std::vector<route_expectation> expected{

@@ -55,8 +55,8 @@ public:
     [[nodiscard]] auto names() const -> std::vector<std::string>;
 
 private:
-    mutable std::shared_mutex mutex_;
-    std::map<std::string, std::shared_ptr<payment_rail>, std::less<>> rails_;
+    using rail_table = std::map<std::string, std::shared_ptr<payment_rail>, std::less<>>;
+    std::shared_ptr<const rail_table> rails_{std::make_shared<const rail_table>()};
 };
 
 } // namespace cnetboot::billing

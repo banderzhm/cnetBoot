@@ -95,47 +95,60 @@ void check_access_scope_and_workspaces(checklist& expect)
     capsules.put({.tenant_id = "globex", .plan = "pro"});
 
     saas::workspace_directory dir;
-    dir.upsert_membership({
+    cnetmod::sync_wait(dir.upsert_membership({
         .user_id = 7,
         .tenant_id = "acme",
         .role = "manager",
         .dept_id = 10,
         .allowed_dept_ids = {10, 11, 12},
         .data_scope = saas::data_scope_kind::dept_tree,
-    });
-    dir.upsert_membership({
+    }));
+    cnetmod::sync_wait(dir.upsert_membership({
         .user_id = 7,
         .tenant_id = "globex",
         .role = "member",
         .dept_id = 20,
         .data_scope = saas::data_scope_kind::self_only,
-    });
-    dir.link_oidc(7, {.provider = "feishu", .subject = "ou_123", .email = "alice@acme.io", .email_verified = true});
+    }));
+    cnetmod::sync_wait(dir.link_oidc(7, {.provider = "feishu", .subject = "ou_123", .email = "alice@acme.io", .email_verified = true}));
 
-    expect.check(dir.find_user_by_oidc("feishu", "ou_123") == 7 &&
-            dir.list_user_workspaces(7).size() == 2,
+    expect.check(cnetmod::sync_wait(dir.find_user_by_oidc("feishu", "ou_123")) == 7 &&
+            cnetmod::sync_wait(dir.list_user_workspaces(7)).size() == 2,
         "SSO identity maps to multi-workspace user");
 
-    const auto acme_access = dir.resolve_access(capsules, 7, "acme");
+    const auto acme_access = cnetmod::sync_wait(dir.resolve_access(capsules, 7, "acme"));
     expect.check(acme_access.has_value() &&
             acme_access->can_access_row(99, 11) &&
             !acme_access->can_access_row(99, 30) &&
             acme_access->row_filter().dept_ids.size() == 3,
         "dept_tree data scope permits child departments and blocks external departments");
 
-    const auto globex_access = dir.resolve_access(capsules, 7, "globex");
+    const auto globex_access = cnetmod::sync_wait(dir.resolve_access(capsules, 7, "globex"));
     expect.check(globex_access.has_value() &&
             globex_access->can_access_row(7, 20) &&
             !globex_access->can_access_row(8, 20),
         "self_only data scope restricts access to own rows");
 
     const auto acme_scope = *saas::tenant_scope_issuer::issue_from_store(capsules, "acme");
-    const auto invite = dir.create_invite(acme_scope, "bob@acme.io", "editor", 11, 60'000, 1000);
-    const auto accepted = dir.accept_invite(invite.token, 8, 2000);
+    const auto invite = cnetmod::sync_wait(dir.create_invite(acme_scope, "bob@acme.io", "editor", 11, 60'000, 1000));
+    const auto accepted = cnetmod::sync_wait(dir.accept_invite(invite.token, 8, 2000));
     expect.check(accepted.has_value() && accepted->tenant_id == "acme" && accepted->role == "editor",
         "workspace invite onboards new member cleanly");
-    expect.check(!dir.accept_invite(invite.token, 9, 2000).has_value(),
+    expect.check(!cnetmod::sync_wait(dir.accept_invite(invite.token, 9, 2000)).has_value(),
         "used workspace invite cannot be replayed");
+
+    auto single = cnetmod::sync_wait(dir.create_invite(acme_scope, "one@acme.io", "editor", 11, 10000, 1000));
+    std::atomic_int winners{};
+    std::barrier ready{4};
+    {
+        std::vector<std::jthread> threads;
+        for (int i = 0; i < 4; ++i)
+            threads.emplace_back([&, i] {
+                ready.arrive_and_wait();
+                if (cnetmod::sync_wait(dir.accept_invite(single.token, 20 + i, 2000))) ++winners;
+            });
+    }
+    expect.check(winners == 1, "only one concurrent invite acceptance can publish a membership");
 }
 
 void check_lifecycle_event_spine_and_jobs(checklist& expect)
@@ -181,12 +194,12 @@ void check_lifecycle_event_spine_and_jobs(checklist& expect)
             webhooks.push_back(d);
             co_return true;
         }};
-    wh_dispatcher.register_subscription(acme, {
+    cnetmod::sync_wait(wh_dispatcher.register_subscription(acme, {
         .subscription_id = "sub-orders",
         .endpoint_url = "https://acme.example/orders",
         .signing_secret = "whsec_orders",
         .events = {"order.created"},
-    });
+    }));
 
     saas::event_spine spine;
     spine.add_reactor({
@@ -234,7 +247,7 @@ void check_lifecycle_event_spine_and_jobs(checklist& expect)
             completed_job->progress_percent == 100 &&
             completed_job->result_object_key == "exports/orders.csv",
         "async job runner tracks completion and artifact key");
-    expect.check(!jobs.find(globex, completed_job->job_id).has_value(),
+    expect.check(!cnetmod::sync_wait(jobs.find(globex, completed_job->job_id)).has_value(),
         "other tenant cannot inspect acme's async job");
 
     drain.begin_drain();

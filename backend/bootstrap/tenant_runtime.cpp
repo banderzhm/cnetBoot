@@ -16,7 +16,10 @@ import cnetboot.framework.scheduler.job_scheduler;
 import cnetboot.framework.security.secret_vault;
 import cnetboot.framework.storage.object_storage;
 import cnetboot.tenant.domain.tenant_record;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.api_key_mapper;
+import cnetboot.tenant.mapper.invite_mapper;
+import cnetboot.tenant.mapper.webhook_mapper;
+import cnetboot.tenant.mapper.tenant_snapshot_mapper;
 import cnetboot.tenant.service.webhook_service;
 import cnetboot.tenant.service.tenant_hydrator;
 import cnetboot.tenant.service.webhook_resource_store;
@@ -243,7 +246,7 @@ auto tenant_module::on_stopping(app::application_runtime&)
     if (drain_)
     {
         drain_->begin_drain();
-        const bool drained = drain_->wait_drained(std::chrono::seconds{10});
+        const bool drained = co_await drain_->wait_drained(std::chrono::seconds{10});
         logger::info{"cnetboot: graceful drain completed={}", drained};
     }
     co_return;

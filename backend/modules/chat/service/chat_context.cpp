@@ -4,7 +4,7 @@ import std;
 import cnetmod.core.log;
 import cnetmod.coro.task;
 import cnetboot.chat.domain.chat_domain;
-import cnetboot.chat.domain.chat_repository;
+import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
@@ -44,12 +44,12 @@ auto title_from_content(std::string_view content) -> std::string
 
 } // namespace
 
-chat_service::chat_service(std::unique_ptr<chat_repository> repository,
+chat_service::chat_service(std::unique_ptr<chat_mapper> mapper,
     cnetboot::ai::llm_service& llm, cnetboot::framework::audit_log_service* audit,
     chat_options options)
-    : mapper_{std::move(repository)}, llm_{&llm}, audit_{audit}
+    : mapper_{std::move(mapper)}, llm_{&llm}, audit_{audit}
 {
-    if (!mapper_) throw std::invalid_argument{"chat service requires a repository"};
+    if (!mapper_) throw std::invalid_argument{"chat service requires a mapper"};
     if (options.history_limit == 0)
         options.history_limit = cnetboot::chat::default_history_limit;
     if (options.token_budget < 256)
@@ -84,7 +84,7 @@ auto chat_service::assemble_context(const cnetboot::chat::chat_session& session,
 }
 
 auto chat_service::build_llm_request(const cnetboot::chat::chat_session& session,
-    const chat_message_request& request) const -> cnetmod::task<cnetboot::ai::llm_request>
+    const send_message_command& request) const -> cnetmod::task<cnetboot::ai::llm_request>
 {
     cnetboot::ai::llm_request result;
 

@@ -14,7 +14,7 @@ export namespace cnetboot::tenant {
  * rejects invalid/expired/revoked keys with 401, and falls through cleanly
  * when no API key header is present (allowing Bearer JWT to run next).
  */
-[[nodiscard]] auto api_key_auth_middleware(std::shared_ptr<api_key_store> keys)
+[[nodiscard]] auto api_key_auth_middleware(std::shared_ptr<api_key_service> keys)
     -> cnetmod::http::middleware_fn;
 
 } // namespace cnetboot::tenant

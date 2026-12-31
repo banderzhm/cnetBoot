@@ -1,0 +1,5 @@
+/3rdparty/**
+/backend/build*/**
+/build*/**
+**/node_modules/**
+**/generated/**

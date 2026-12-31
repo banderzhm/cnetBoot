@@ -59,7 +59,7 @@ public:
         if (!saved) co_return std::unexpected{saved.error()};
         subscription.tenant_id = saved->tenant_id;
         subscription.subscription_id = saved->subscription_id;
-        dispatcher_->hydrate(std::move(subscription));
+        co_await dispatcher_->hydrate(std::move(subscription));
         co_return saved;
     }
 
@@ -86,7 +86,7 @@ public:
         if (!saved) co_return std::unexpected{saved.error()};
         events = cnetmod::json::parse<std::vector<std::string>>(saved->events_json);
         if (!events) co_return std::unexpected{error_code::system_internal_error};
-        dispatcher_->update_subscription({
+        co_await dispatcher_->update_subscription({
             .subscription_id = saved->subscription_id, .tenant_id = saved->tenant_id,
             .endpoint_url = saved->endpoint_url, .events = {events->begin(), events->end()},
             .enabled = saved->enabled != 0});
@@ -100,7 +100,7 @@ public:
         co_await gate.lock();
         cnetmod::async_lock_guard guard{gate, std::adopt_lock};
         auto removed = co_await store_->remove(tenant, id);
-        if (removed && *removed) dispatcher_->remove_subscription(tenant, id);
+        if (removed && *removed) co_await dispatcher_->remove_subscription(tenant, id);
         co_return removed;
     }
 };

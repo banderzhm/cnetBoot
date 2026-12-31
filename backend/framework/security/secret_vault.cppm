@@ -2,6 +2,7 @@
 export module cnetboot.framework.security.secret_vault;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 
@@ -42,9 +43,11 @@ public:
 private:
     using key_material = std::array<std::uint8_t, 32>;
 
-    mutable std::shared_mutex mutex_;
-    std::map<std::string, key_material, std::less<>> keys_;
-    std::string primary_key_id_;
+    struct key_ring {
+        std::map<std::string, key_material, std::less<>> keys;
+        std::string primary;
+    };
+    cnetboot::framework::concurrency::published_state<key_ring> ring_;
 };
 
 } // namespace cnetboot::security

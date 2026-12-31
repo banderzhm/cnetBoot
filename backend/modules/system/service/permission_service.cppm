@@ -6,7 +6,9 @@ import cnetmod.orm;
 import cnetboot.framework.error;
 import cnetboot.system.dto.auth_dto;
 import cnetboot.system.domain.sys_role;
-import cnetboot.system.domain.permission_queries;
+import cnetboot.system.mapper.role_mapper;
+import cnetboot.system.mapper.menu_mapper;
+import cnetboot.system.mapper.department_access_mapper;
 
 export namespace cnetboot::system {
 
@@ -20,9 +22,9 @@ struct principal_authorization
 class permission_service
 {
 public:
-    permission_service(std::shared_ptr<role_reader> roles,
-        std::shared_ptr<menu_reader> menus,
-        std::shared_ptr<department_access_reader> departments);
+    permission_service(std::shared_ptr<role_mapper> roles,
+        std::shared_ptr<menu_mapper> menus,
+        std::shared_ptr<department_access_mapper> departments);
 
     [[nodiscard]] auto authorization(std::int64_t user_id)
         -> cnetmod::task<std::expected<authorization_dto, cnetboot::framework::error::error_code>>;
@@ -37,9 +39,9 @@ private:
         std::vector<sys_role> roles;
     };
 
-    std::shared_ptr<role_reader> roles_;
-    std::shared_ptr<menu_reader> menus_;
-    std::shared_ptr<department_access_reader> departments_;
+    std::shared_ptr<role_mapper> roles_;
+    std::shared_ptr<menu_mapper> menus_;
+    std::shared_ptr<department_access_mapper> departments_;
 
     [[nodiscard]] auto load(std::int64_t user_id)
         -> cnetmod::task<std::expected<snapshot, cnetboot::framework::error::error_code>>;

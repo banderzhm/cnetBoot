@@ -3,7 +3,7 @@ module cnetboot.system.service.login_guard;
 import std;
 import cnetmod.core.log;
 import cnetmod.coro.task;
-import cnetboot.system.domain.login_attempt_store;
+import cnetboot.system.mapper.login_attempt_mapper;
 import cnetboot.framework.error;
 
 namespace cnetboot::system {
@@ -23,7 +23,7 @@ auto validate_login_protection(const login_protection_options& options)
     return {};
 }
 
-login_guard::login_guard(std::shared_ptr<login_attempt_store> store,
+login_guard::login_guard(std::shared_ptr<login_attempt_mapper> store,
     login_protection_options options)
     : store_{std::move(store)},
       options_{options}

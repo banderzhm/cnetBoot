@@ -61,7 +61,7 @@ auto to_command(const chat_message_request& body)
     auto context = normalize_context(body.context);
     if (!context)
         return std::unexpected{std::string{"context must be a string, JSON object, or JSON array"}};
-    cnetboot::chat::chat_message_request command{
+    cnetboot::chat::send_message_command command{
         .content = *body.content,
         .reference_context = std::move(*context),
         .provider = body.provider.value_or(""),

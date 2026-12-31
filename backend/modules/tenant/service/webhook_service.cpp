@@ -1,6 +1,7 @@
 module cnetboot.tenant.service.webhook_service;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
@@ -36,16 +37,17 @@ webhook_dispatcher::webhook_dispatcher(webhook_transport transport) noexcept
 {
 }
 
-void webhook_dispatcher::register_subscription(const tenant_scope& scope,
-    webhook_subscription subscription)
+auto webhook_dispatcher::register_subscription(const tenant_scope& scope,
+    webhook_subscription subscription) -> cnetmod::task<void>
 {
     subscription.tenant_id = std::string{scope.tenant_id()};
-    hydrate(std::move(subscription));
+    co_await hydrate(std::move(subscription));
 }
 
-void webhook_dispatcher::hydrate(webhook_subscription subscription)
+auto webhook_dispatcher::hydrate(webhook_subscription subscription) -> cnetmod::task<void>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     for (auto& existing : subscriptions_)
     {
         if (!subscription.subscription_id.empty() &&
@@ -53,15 +55,16 @@ void webhook_dispatcher::hydrate(webhook_subscription subscription)
             existing.subscription_id == subscription.subscription_id)
         {
             existing = std::move(subscription);
-            return;
+            co_return;
         }
     }
     subscriptions_.push_back(std::move(subscription));
 }
 
-void webhook_dispatcher::update_subscription(webhook_subscription settings)
+auto webhook_dispatcher::update_subscription(webhook_subscription settings) -> cnetmod::task<void>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     for (auto& sub : subscriptions_)
     {
         if (sub.tenant_id != settings.tenant_id || sub.subscription_id != settings.subscription_id)
@@ -69,13 +72,14 @@ void webhook_dispatcher::update_subscription(webhook_subscription settings)
         sub.endpoint_url = std::move(settings.endpoint_url);
         sub.events = std::move(settings.events);
         sub.enabled = settings.enabled;
-        return;
+        co_return;
     }
 }
 
-void webhook_dispatcher::remove_subscription(std::string_view tenant_id, std::string_view id)
+auto webhook_dispatcher::remove_subscription(std::string_view tenant_id, std::string_view id) -> cnetmod::task<void>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     std::erase_if(subscriptions_, [&](const auto& sub) {
         return sub.tenant_id == tenant_id && sub.subscription_id == id;
     });
@@ -93,7 +97,8 @@ auto webhook_dispatcher::dispatch_report(const tenant_scope& scope,
 {
     std::vector<webhook_subscription> matched;
     {
-        std::shared_lock lock{mutex_};
+        co_await state_guard_.lock_shared();
+        cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
         for (const auto& sub : subscriptions_)
         {
             if (sub.enabled && sub.tenant_id == scope.tenant_id() &&

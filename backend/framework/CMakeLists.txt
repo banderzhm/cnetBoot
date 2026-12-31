@@ -22,6 +22,7 @@ cnetboot_module(framework_core
         migration/schema_migrator.cppm
         transaction/unit_of_work.cppm
         outbox/outbox.cppm
+        concurrency/published_state.cppm
         concurrency/lease_renewal.cppm
         feature_flags/feature_flags.cppm
         concurrency/graceful_drain.cppm

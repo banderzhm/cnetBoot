@@ -5,6 +5,7 @@
 export module cnetboot.framework.scheduler.job_scheduler;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetmod.coro.cancel;
 import cnetboot.framework.concurrency.distributed_lock;
@@ -95,30 +96,39 @@ public:
 private:
     [[nodiscard]] auto execute(std::string job_name, std::stop_token shutdown)
         -> cnetmod::task<std::expected<job_run_outcome, std::string>>;
+    using clock = std::chrono::steady_clock;
+    struct execution
+    {
+        job_execution_stats stats;
+        clock::time_point last_attempt{};
+    };
     struct job_entry
     {
         scheduled_job_definition def;
-        job_execution_stats stats;
-        std::chrono::steady_clock::time_point started_at{};
-        std::optional<std::chrono::steady_clock::time_point> last_attempt_at;
+        concurrency::published_state<execution> progress;
+    };
+    struct host
+    {
+        job_spawn_fn spawn;
+        job_sleep_fn sleep;
+        std::shared_ptr<std::atomic_bool> live{std::make_shared<std::atomic_bool>(true)};
+    };
+    struct registry
+    {
+        std::unordered_map<std::string, std::shared_ptr<job_entry>> jobs;
+        std::unordered_map<std::string, clock::time_point> scheduled;
+        std::shared_ptr<const host> runtime;
+        bool starting{};
     };
 
-    [[nodiscard]] auto spawn_job_loop(std::unique_lock<std::mutex>& guard, const std::shared_ptr<job_entry>& entry)
+    [[nodiscard]] auto spawn_job_loop(const host& runtime, const scheduled_job_definition& job)
         -> std::expected<void, std::error_code>;
-
-    [[nodiscard]] static auto is_entry_stalled(
-        const job_entry& entry,
-        bool scheduler_started,
-        std::chrono::steady_clock::time_point now) noexcept -> bool;
+    [[nodiscard]] static auto is_entry_stalled(const registry&, const scheduled_job_definition&,
+        const execution&, clock::time_point now) noexcept -> bool;
+    void detach(const std::shared_ptr<const host>& runtime);
 
     std::shared_ptr<cnetboot::framework::concurrency::distributed_lock_manager> locks_;
-    mutable std::mutex mutex_;
-    std::unordered_map<std::string, std::shared_ptr<job_entry>> jobs_;
-    std::shared_ptr<std::atomic<bool>> generation_;
-    bool starting_{false};
-    bool started_{false};
-    job_spawn_fn spawner_;
-    job_sleep_fn sleeper_;
+    concurrency::published_state<registry> registry_;
 };
 
 } // namespace cnetboot::framework::scheduler

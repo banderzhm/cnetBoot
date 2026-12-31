@@ -23,7 +23,7 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
 
     journal_entry entry{
         .journal_id = std::format("jrn-{}-{}", tenant_id,
-            sequence_.fetch_add(1, std::memory_order_relaxed) + 1),
+            ++sequence_),
         .tenant_id = std::move(tenant_id),
         .debit_account = std::move(debit_account),
         .credit_account = std::move(credit_account),
@@ -32,7 +32,6 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
         .created_at_ms = now_ms(),
     };
 
-    std::unique_lock lock{mutex_};
     balances_[std::pair{entry.debit_account, entry.amount.currency}] += entry.amount.minor;
     balances_[std::pair{entry.credit_account, entry.amount.currency}] -= entry.amount.minor;
     entries_.push_back(entry);
@@ -42,27 +41,23 @@ auto billing_ledger::post(std::string tenant_id, std::string debit_account,
 auto billing_ledger::account_balance(std::string_view account,
     std::string_view currency) const -> std::int64_t
 {
-    std::shared_lock lock{mutex_};
     const auto it = balances_.find(std::pair{std::string{account}, std::string{currency}});
     return it != balances_.end() ? it->second : 0;
 }
 
 void billing_ledger::trim_history(std::size_t limit)
 {
-    std::unique_lock lock{mutex_};
     if (entries_.size() > limit)
         entries_.erase(entries_.begin(), entries_.end() - static_cast<std::ptrdiff_t>(limit));
 }
 
 auto billing_ledger::entries() const -> std::vector<journal_entry>
 {
-    std::shared_lock lock{mutex_};
     return entries_;
 }
 
 auto billing_ledger::is_balanced(std::string_view currency) const -> bool
 {
-    std::shared_lock lock{mutex_};
     std::int64_t total = 0;
     for (const auto& [key, value] : balances_)
         if (key.second == currency)

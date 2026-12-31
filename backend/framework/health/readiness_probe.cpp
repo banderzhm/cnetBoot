@@ -1,6 +1,7 @@
 module cnetboot.framework.health.readiness_probe;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 
@@ -52,26 +53,17 @@ auto readiness_report::to_json() const -> std::string
 void readiness_aggregator::add_check(
     std::string name, bool required, probe_check_fn check)
 {
-    std::scoped_lock guard{mutex_};
-    checks_.push_back(entry{
-        .name = std::move(name),
-        .required = required,
-        .check = std::move(check),
-    });
+    entry added{std::move(name), required, std::move(check)};
+    checks_.update([&](auto& next) { next.push_back(added); });
 }
 
 auto readiness_aggregator::evaluate() const -> cnetmod::task<readiness_report>
 {
-    std::vector<entry> snapshot;
-    {
-        std::scoped_lock guard{mutex_};
-        snapshot = checks_;
-    }
-
+    const auto snapshot = checks_.read();
     readiness_report report{.ready = true};
-    report.checks.reserve(snapshot.size());
+    report.checks.reserve(snapshot->size());
 
-    for (const auto& item : snapshot)
+    for (const auto& item : *snapshot)
     {
         const auto started = std::chrono::steady_clock::now();
         probe_check_result res{.name = item.name, .healthy = false, .required = item.required};

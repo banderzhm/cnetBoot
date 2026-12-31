@@ -40,11 +40,12 @@ struct service
     }
 };
 
-struct module_under_test : boot::service_module<module_under_test, service, repository>
+struct module_under_test : boot::module<module_under_test, boot::inject<service, repository>>
 {
     static constexpr std::string_view module_name{"values"};
-    static void bind(web::service_api<service>& routes)
+    static void bind(boot::module_builder& module)
     {
+        auto routes = module.service<service>();
         routes.get({.path="/value", .operation_id="ReadValue", .tag="values"}, &service::read);
         routes.post({.path="/value", .operation_id="CreateValue", .tag="values"}, &service::write);
         routes.put({.path="/value", .operation_id="ReplaceValue", .tag="values"}, &service::write);
@@ -64,14 +65,12 @@ struct multi_module : boot::module<multi_module, boot::inject<service, repositor
     static void bind(boot::module_builder& routes)
     {
         routes.service<service>().post<&service::write>("/values/write").get<&service::read>("/values/read");
-        auto scoped = routes.request_factory([](const app::component_container& di) {
+        routes.scoped_service<service>([](const app::component_container& di) {
             return [data = di.shared<repository>()](const cnetmod::http::request_context&)
                 -> std::expected<std::unique_ptr<service>, cnetboot::framework::error::error_code> {
                 return std::make_unique<service>(data);
             };
-        });
-        web::service_api<service>::scoped(web::api_router{routes.routes, routes.openapi}, scoped)
-            .get<&service::read>("/values/scoped");
+        }).get<&service::read>("/values/scoped");
         routes.service<status_service>()
             .get<&status_service::status>({.path = "/values/status", .summary = "Read current status",
                   .permission = "values:status:read"})

@@ -433,16 +433,16 @@ auto main(int argc, char** argv) -> int
                 .source = std::make_shared<tenant::tenant_mapper>(connect()),
                 .api_keys = restored, .workspaces = workspaces});
             expect.check(issued && invited && loaded.warnings.empty() &&
-                restored->authenticate(key.plaintext) &&
-                workspaces->accept_invite(invitation.token, 42, 2000),
+                (co_await restored->authenticate(key.plaintext)) &&
+                (co_await workspaces->accept_invite(invitation.token, 42, 2000)),
                 "fresh stores recover confirmed keys and invitations from MySQL");
             auto revoked = co_await keys.revoke(scope, key.record.key_id);
             restored = std::make_shared<tenant::api_key_store>();
             loaded = co_await tenant::hydrate_tenant_control_plane({
                 .source = std::make_shared<tenant::tenant_mapper>(connect()), .api_keys = restored});
-            auto persisted = restored->find_by_id(key.record.key_id);
+            auto persisted = co_await restored->find_by_id(key.record.key_id);
             expect.check(revoked && loaded.warnings.empty() && persisted && persisted->revoked &&
-                !restored->authenticate(key.plaintext), "revocation survives cold startup");
+                !(co_await restored->authenticate(key.plaintext)), "revocation survives cold startup");
             (void)co_await (*probe_conn)->execute(
                 "DELETE FROM saas_api_key WHERE tenant_id = 'tx_it_tenant'");
             (void)co_await (*probe_conn)->execute(
@@ -662,9 +662,9 @@ auto main(int argc, char** argv) -> int
         const auto snap = co_await mapper.load_snapshot();
         expect.check(snap.has_value(), "bounded load_snapshot succeeds on live MySQL");
         if (snap)
-            restarted.hydrate(*snap);
+            co_await restarted.hydrate(*snap);
 
-        expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id).has_value(),
+        expect.check(!(co_await restarted.find_invoice(scope, co_res->invoice.invoice_id)).has_value(),
             "paid invoice is intentionally excluded from bounded startup snapshot");
 
         // 3b. Async queries read the durable invoice and subscription after restart.
@@ -710,7 +710,7 @@ auto main(int argc, char** argv) -> int
         auto cold_refund = co_await replay_only.request_refund(scope, co_res->invoice.invoice_id, 9900,
             "post-restart full refund", billing::clawback_policy::immediate_downgrade, "idem-mysql-ref-1");
         expect.check(cold_refund && cold_refund->status == billing::refund_status::succeeded &&
-            !replay_only.find_invoice(scope, co_res->invoice.invoice_id),
+            !(co_await replay_only.find_invoice(scope, co_res->invoice.invoice_id)),
             "cold refund replay needs neither invoice nor subscription hydration");
         auto mismatch = co_await restarted.request_refund(scope, co_res->invoice.invoice_id, 123,
             "post-restart full refund", billing::clawback_policy::immediate_downgrade, "idem-mysql-ref-1");
@@ -798,7 +798,7 @@ auto main(int argc, char** argv) -> int
             // Simulate delivery to a node still holding the original open invoice.
             billing::billing_engine observer{rails, &capsules, {}, &spine};
             wire_engine(observer);
-            observer.hydrate(billing::billing_snapshot{.invoices = {multi_co->invoice}});
+            co_await observer.hydrate(billing::billing_snapshot{.invoices = {multi_co->invoice}});
             auto released = co_await observer.ingest_fact(failed);
             auto refreshed = co_await mapper.find_invoice(multi_co->invoice.invoice_id);
             expect.check(refreshed && *refreshed && (**refreshed).status == billing::invoice_status::paid &&
@@ -843,10 +843,10 @@ auto main(int argc, char** argv) -> int
         expect.check(session_ids.size() == 1 && provider->checkouts == before + 1,
             "a concurrent checkout claim reaches the payment provider once");
 
-        restarted.trim_cache(0, 0);
-        expect.check(!restarted.find_invoice(scope, co_res->invoice.invoice_id) &&
+        co_await restarted.trim_cache(0, 0);
+        expect.check(!(co_await restarted.find_invoice(scope, co_res->invoice.invoice_id)) &&
             (co_await restarted.get_invoice(scope, co_res->invoice.invoice_id)).has_value() &&
-            restarted.ledger().is_balanced("CNY"), "settled history reloads after local eviction");
+            (co_await restarted.ledger_snapshot()).is_balanced("CNY"), "settled history reloads after local eviction");
         co_await pool.cancel();
         while (!pool_done)
             co_await cnetmod::async_sleep(io, std::chrono::milliseconds{2});

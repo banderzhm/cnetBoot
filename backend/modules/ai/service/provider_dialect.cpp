@@ -285,29 +285,39 @@ public:
         for (auto& alias : dialect.aliases)
             alias = lower_ascii(alias);
 
-        std::unique_lock lock{mutex_};
-        auto entry = std::make_shared<llm_provider_dialect>(std::move(dialect));
-        canonical_[entry->name] = entry;
-        lookup_[entry->name] = entry;
-        for (const auto& alias : entry->aliases)
-            if (!alias.empty())
-                lookup_[alias] = entry;
+        auto entry = std::make_shared<const llm_provider_dialect>(std::move(dialect));
+        auto current = std::atomic_load(&tables_);
+        for (;;)
+        {
+            auto next = std::make_shared<tables>(*current);
+            // Drop aliases owned by the previous revision without removing another dialect's aliases.
+            if (auto old = next->canonical.find(entry->name); old != next->canonical.end())
+                std::erase_if(next->lookup, [&](const auto& pair) { return pair.second == old->second; });
+            next->canonical[entry->name] = entry;
+            next->lookup[entry->name] = entry;
+            for (const auto& alias : entry->aliases)
+                if (!alias.empty())
+                    next->lookup[alias] = entry;
+            if (std::atomic_compare_exchange_weak(&tables_, &current,
+                    std::shared_ptr<const tables>{std::move(next)}))
+                return;
+        }
     }
 
     [[nodiscard]] auto resolve(std::string_view type) const
         -> std::shared_ptr<const llm_provider_dialect>
     {
-        std::shared_lock lock{mutex_};
-        const auto it = lookup_.find(lower_ascii(type));
-        return it != lookup_.end() ? it->second : fallback_;
+        const auto snapshot = std::atomic_load(&tables_);
+        const auto it = snapshot->lookup.find(lower_ascii(type));
+        return it != snapshot->lookup.end() ? it->second : fallback_;
     }
 
     [[nodiscard]] auto names() const -> std::vector<std::string>
     {
-        std::shared_lock lock{mutex_};
+        const auto snapshot = std::atomic_load(&tables_);
         std::vector<std::string> out;
-        out.reserve(canonical_.size());
-        for (const auto& [name, _] : canonical_)
+        out.reserve(snapshot->canonical.size());
+        for (const auto& [name, _] : snapshot->canonical)
             out.push_back(name);
         return out;
     }
@@ -324,9 +334,10 @@ private:
         add({"claude",   {"anthropic"}, describe_claude,   adapt_claude});
     }
 
-    mutable std::shared_mutex mutex_;
-    std::map<std::string, std::shared_ptr<const llm_provider_dialect>, std::less<>> canonical_;
-    std::map<std::string, std::shared_ptr<const llm_provider_dialect>, std::less<>> lookup_;
+    struct tables {
+        std::map<std::string, std::shared_ptr<const llm_provider_dialect>, std::less<>> canonical, lookup;
+    };
+    std::shared_ptr<const tables> tables_{std::make_shared<const tables>()};
     std::shared_ptr<const llm_provider_dialect> fallback_;
 };
 
@@ -357,7 +368,10 @@ auto adapt_chat_request(std::string_view provider_type, std::string_view model,
 {
     const auto type = provider_type.empty() ? std::string{"openai"} : lower_ascii(provider_type);
     const auto dialect = dialect_registry::instance().resolve(type);
-    const auto caps = describe_model_capabilities(type, model);
+    // Resolve once so describe and adapt always come from the same revision.
+    const auto caps = (dialect && dialect->describe)
+        ? dialect->describe(type, model)
+        : llm_model_capabilities{.model = std::string{model}, .provider_type = type};
 
     cnetmod::ai::chat_request wire;
     wire.model = std::string{model};

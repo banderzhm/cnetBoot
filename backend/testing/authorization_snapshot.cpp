@@ -7,10 +7,12 @@ import cnetboot.system.domain.sys_user;
 
 import cnetmod.coro.task;
 import cnetboot.framework.error;
-import cnetboot.system.domain.permission_queries;
+import cnetboot.system.mapper.role_mapper;
+import cnetboot.system.mapper.menu_mapper;
+import cnetboot.system.mapper.department_access_mapper;
 import cnetboot.system.domain.sys_menu;
 import cnetboot.system.domain.user_projection;
-import cnetboot.system.domain.user_repository;
+import cnetboot.system.mapper.user_mapper;
 import cnetboot.system.service.permission_service;
 import cnetboot.system.service.user_service;
 import cnetboot.system.dto.user_dto;
@@ -19,7 +21,7 @@ import cnetboot.framework.pagination;
 namespace {
 namespace sys = cnetboot::system;
 
-struct grants final : sys::role_reader, sys::menu_reader, sys::department_access_reader
+struct grants final : sys::role_mapper, sys::menu_mapper, sys::department_access_mapper
 {
     bool available{true};
     auto find_by_user_id(std::int64_t) -> cnetmod::task<std::expected<std::vector<sys::sys_role>, std::string>> override
@@ -52,7 +54,7 @@ struct grants final : sys::role_reader, sys::menu_reader, sys::department_access
     }
 };
 
-struct users final : sys::user_repository
+struct users final : sys::user_mapper
 {
     std::optional<sys::sys_user> row;
     using write_result = cnetmod::task<std::expected<void, std::string>>;

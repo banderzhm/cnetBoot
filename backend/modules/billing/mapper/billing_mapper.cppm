@@ -10,7 +10,7 @@ import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.billing.domain.money_ledger;
 import cnetboot.billing.domain.billing_records;
-import cnetboot.billing.domain.settlement_persistence;
+import cnetboot.billing.mapper.settlement_mapper;
 
 export namespace cnetboot::billing {
 

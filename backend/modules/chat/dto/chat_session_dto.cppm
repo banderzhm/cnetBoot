@@ -14,6 +14,12 @@ import cnetboot.framework.pagination;
 
 export namespace cnetboot::chat::dto {
 
+struct chat_session_query
+{
+    std::string category;
+    cnetboot::framework::pagination::page_request page;
+};
+
 struct chat_session_request
 {
     std::optional<std::string> category;

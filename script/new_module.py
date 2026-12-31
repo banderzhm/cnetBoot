@@ -30,14 +30,14 @@ SERVICE = r"""struct service
         co_return @TYPE@Reply{request.value};
     }
 };"""
-CONTROLLER = r"""struct extension final : boot::service_module<extension, service>
+CONTROLLER = r"""struct extension final : boot::module<extension, service>
 {
     static constexpr std::string_view module_name{"@NAME@"};
     using dependencies = boot::requires_modules<boot::platform_module>;
 
-    static void bind(web::service_api<service>& routes)
+    static void bind(boot::module_builder& module)
     {
-        routes.post<&service::echo>({.path = "/@NAME@/echo", .summary = "Echo the submitted value",
+        module.service<service>().post<&service::echo>({.path = "/@NAME@/echo", .summary = "Echo the submitted value",
             .operation_id = "Echo@TYPE@",
             .tag = "@NAME@", .is_anonymous = true});
     }

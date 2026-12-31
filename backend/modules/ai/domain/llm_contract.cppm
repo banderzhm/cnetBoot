@@ -1,7 +1,6 @@
 export module cnetboot.ai.domain.llm_contract;
 
 import std;
-import cnetmod.coro.task;
 import cnetboot.framework.error;
 
 export namespace cnetboot::ai {
@@ -108,8 +107,5 @@ using llm_stream_event = std::variant<
     content_delta,
     llm_completion,
     stream_error>;
-
-
-using llm_delta_sink = std::function<cnetmod::task<bool>(std::string_view)>;
 
 } // namespace cnetboot::ai

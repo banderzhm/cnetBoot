@@ -21,11 +21,8 @@ auto providers(const cnetboot::framework::config::llm_directory& directory)
 }
 } // namespace
 
-void declare_llm_routes(cnetmod::http::router& routes,
-    std::shared_ptr<const cnetboot::framework::config::llm_directory> directory,
-    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi)
+void bind_llm(web::service_api<const cnetboot::framework::config::llm_directory> api)
 {
-    web::service_api api{web::api_router{routes, std::move(openapi)}, std::move(directory)};
     api.get<&providers>(
         {.path = "/api/v1/llm/providers",
          .summary = "List configured LLM providers and available models",

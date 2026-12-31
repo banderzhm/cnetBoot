@@ -26,18 +26,87 @@ struct expectations
     return value;
 }
 
+[[nodiscard]] auto cpp_source(const std::filesystem::path& path) -> bool
+{
+    static const std::set<std::string> extensions{
+        ".c", ".h", ".hh", ".hpp", ".hxx", ".inl", ".inc", ".ipp", ".tpp", ".cc", ".cpp",
+        ".cxx", ".cppm", ".cxxm", ".ccm", ".ixx", ".mpp", ".mm", ".cu", ".cuh"};
+    return extensions.contains(normalized(path.extension()));
+}
+
 [[nodiscard]] auto source_file(const std::filesystem::path& path) -> bool
 {
     const auto extension = path.extension().string();
-    return extension == ".cpp" || extension == ".cppm" || extension == ".xml" ||
-        extension == ".sql" || extension == ".yaml" || extension == ".yml" ||
-        extension == ".md" || extension == ".ps1" || extension == ".sh";
+    return cpp_source(path) || extension == ".xml" || extension == ".sql" ||
+        extension == ".yaml" || extension == ".yml" || extension == ".md" ||
+        extension == ".ps1" || extension == ".sh";
 }
 
 [[nodiscard]] auto read_text(const std::filesystem::path& path) -> std::string
 {
     std::ifstream input{path, std::ios::binary};
     return {std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+}
+
+// Skip comments and literals, preserving line numbers for diagnostics.
+[[nodiscard]] auto code_tokens(std::string_view input) -> std::string
+{
+    std::string code;
+    code.reserve(input.size());
+    while (!input.empty())
+    {
+        if (input.starts_with("//") || input.starts_with("/*"))
+        {
+            const bool line = input[1] == '/';
+            const auto end = input.find(line ? "\n" : "*/", 2);
+            if (end == input.npos) break;
+            code.append(std::ranges::count(input.substr(0, end + (line ? 1 : 2)), '\n'), '\n');
+            input.remove_prefix(end + (line ? 1 : 2));
+            code += ' ';
+        }
+        else if (input.starts_with("r\"") && input.find('(') <= 18)
+        {
+            const auto open = input.find('(');
+            const auto delimiter = input.substr(2, open - 2);
+            const auto suffix = ")" + std::string{delimiter} + "\"";
+            const auto end = input.find(suffix, open + 1);
+            if (end == input.npos || delimiter.find_first_of(" \t\n\\)") != delimiter.npos)
+            {
+                code += input.front();
+                input.remove_prefix(1);
+                continue;
+            }
+            const auto length = end + suffix.size();
+            code.append(std::ranges::count(input.substr(0, length), '\n'), '\n');
+            input.remove_prefix(length);
+            code += ' ';
+        }
+        else if (input.front() == '\'' && input.size() >= 3 &&
+                 (input[2] == '\'' || (input[1] == '\\' && input.size() >= 4 && input[3] == '\'')))
+        {
+            input.remove_prefix(input[1] == '\\' ? 4 : 3);
+            code += ' ';
+        }
+        else if (input.front() == '"')
+        {
+            input.remove_prefix(1);
+            while (!input.empty())
+            {
+                const auto ch = input.front();
+                input.remove_prefix(1);
+                if (ch == '"') break;
+                if (ch == '\n') code += '\n';
+                if (ch == '\\' && !input.empty()) input.remove_prefix(1);
+            }
+            code += ' ';
+        }
+        else
+        {
+            code += input.front();
+            input.remove_prefix(1);
+        }
+    }
+    return code;
 }
 
 [[nodiscard]] auto is_cjk_lead(std::string_view text, std::size_t offset) noexcept -> bool
@@ -109,9 +178,48 @@ auto main() -> int
             expect.require(allowed_modules.contains(entry.path().filename().string()),
                 std::format("unexpected business module: {}", entry.path().string()));
 
+    const std::regex legacy_routes{R"(\bdeclare_\w+_routes\s*\()"};
+    const std::regex business_module{R"(\bpublic\s+(?:boot::)?module\s*<)"};
+    const std::regex static_bind{R"(\bstatic\s+void\s+bind\s*\(\s*(?:boot::)?module_builder\s*&)"};
     const std::regex inline_sql{
         R"sql("\s*(select\s+|insert\s+(ignore\s+)?into\s+|update\s+[a-z0-9_]+\s+set\s+|delete\s+from\s+|create\s+table\s+))sql"};
-    const std::regex business_file{R"(^backend/modules/([a-z0-9_]+)/(controller|service|domain|mapper|dto)/([a-z][a-z0-9_]+)[.]cppm?$)"};
+    // Apply to every owned C++ source, including headers and tests.
+    const std::regex forbidden_lock{R"(\b(?:(?:std|boost)\s*::\s*)?(?:mutex|scoped_lock|lock_guard|condition_variable|condition_variable_any|timed_mutex|recursive_mutex|recursive_timed_mutex|pthread_mutex_t|unique_lock|shared_lock|shared_mutex|shared_timed_mutex|upgrade_lock|upgrade_mutex|upgrade_to_unique_lock|pthread_rwlock\w*|srwlock|acquiresrwlock\w*)\b)"};
+    const std::regex sync_bridge{R"(\bsync_wait\b)"};
+    const std::regex production_only{
+        R"(\b(binary_semaphore|counting_semaphore|async_semaphore|semaphore|pthread_spinlock_t|spinlock|spin_lock|latch|barrier|atomic_flag|critical_section)\b|\b(?:std|boost)\s*::\s*(lock|try_lock)\b)"};
+    auto reject_lock = [&](const std::string& code, const std::string& file, const std::smatch& hit) {
+        const auto line = 1 + std::count(code.cbegin(), hit[0].first, '\n');
+        expect.require(false, std::format("{}:{}: '{}' is forbidden. Use only a coroutine lock "
+            "(cnetmod::async_mutex / async_shared_mutex) or a Channel (cnetmod::channel<T>).",
+            file, line, hit.str()));
+    };
+    const std::regex mapper_name{R"(^[a-z][a-z0-9]*(_[a-z0-9]+)*_mapper$)"};
+    std::set<std::string> mapper_interfaces;
+    const std::regex misplaced_domain{R"(\b(virtual|co_await|co_return|managed_repository|mapper_registry)\b|cnetmod\s*::\s*task\b|\b(class|struct|using)\s+\w*_(repository|mapper|reader|writer|store|persistence|dto|controller|service|response)\b)"};
+    const std::regex domain_file{R"((^|_)(repository|mapper|store|persistence|queries|dto|controller|service|response)(_|$))"};
+    expect.require(std::regex_search(code_tokens("using cnetmod :: sync_wait;"), sync_bridge) &&
+            std::regex_search(code_tokens("sync_wait(read());"), sync_bridge) &&
+            !std::regex_search(code_tokens("co_await read(); // sync_wait"), sync_bridge) &&
+            std::regex_search(code_tokens("std::mutex m;"), forbidden_lock) &&
+            std::regex_search(code_tokens("scoped_lock guard{m};"), forbidden_lock) &&
+            std::regex_search(code_tokens("using std::lock_guard;"), forbidden_lock) &&
+            std::regex_search(code_tokens("std :: unique_lock lock{m};"), forbidden_lock) &&
+            std::regex_search(code_tokens("using std::shared_mutex;"), forbidden_lock) &&
+            std::regex_search(code_tokens("shared_lock guard{m};"), forbidden_lock) &&
+            !std::regex_search(code_tokens("co_await m.lock_shared(); cnetmod::async_shared_mutex m;"), forbidden_lock) &&
+            std::regex_search(code_tokens("std::shared_lock read{m};"), forbidden_lock) &&
+            std::regex_search(code_tokens("std::lock_guard guard{m};"), forbidden_lock) &&
+            std::regex_search(code_tokens("cnetmod::async_semaphore gate;"), production_only) &&
+            !std::regex_search(code_tokens("cnetmod::channel<int> queue{8}; cnetmod::async_mutex guard;"), production_only) &&
+            std::regex_match("user_mapper", mapper_name) &&
+            !std::regex_match("user_mapper_contract", mapper_name) &&
+            !std::regex_search(code_tokens("// std::mutex\nco_await guard.lock();"), forbidden_lock) &&
+            std::regex_search("class order_repository {};", misplaced_domain) &&
+            std::regex_search("struct order_dto {};", misplaced_domain) &&
+            !std::regex_search("struct order_record {};", misplaced_domain),
+        "blocking lock and domain boundary rule regression");
+    const std::regex business_file{R"(^backend/modules/([a-z0-9_]+)/(controller|service|domain|mapper|dto)/(?:(providers|settlement|detail)/)?([a-z][a-z0-9_]+)[.]cppm?$)"};
     const std::set<std::string> roles{"controller", "service", "domain", "mapper", "dto"};
     std::map<std::string, std::set<std::string>> context_roles;
     const std::array forbidden_business{
@@ -132,14 +240,14 @@ auto main() -> int
     {
         const auto path = normalized(std::filesystem::relative(entries->path(), repository_root));
         if (entries->is_directory() &&
-            (path == ".git" || path == "3rdparty" || path.starts_with("backend/build") ||
+            (path == ".git" || path == "3rdparty" || path == "backend/build" || path.starts_with("backend/build-") ||
                 path.starts_with(".tmp-")))
         {
             entries.disable_recursion_pending();
             continue;
         }
         const auto& entry = *entries;
-        if (!entry.is_regular_file() || !source_file(entry.path()))
+        if (!entry.is_regular_file() || (!source_file(entry.path()) && path != "script/new_module.py"))
             continue;
         auto text = read_text(entry.path());
         if (path != "readme.zh-cn.md")
@@ -163,8 +271,32 @@ auto main() -> int
 
         if (path.starts_with("backend/bootstrap/") && path.ends_with("_bootstrap.cppm") &&
                 !path.ends_with("/kernel_bootstrap.cppm"))
-            expect.require(!text.contains("public cnetboot_module") && !text.contains("declare_offline_contract("),
-                "business modules must use bind for live and offline routes: " + path);
+        {
+            expect.require(std::regex_search(text, business_module) && std::regex_search(text, static_bind) &&
+                    text.contains("module_name") && !text.contains("declare_offline_contract(") &&
+                    !text.contains("register_components("),
+                "business modules must use module<Derived, ...> with module_name and static bind: " + path);
+        }
+        if (path == "script/new_module.py")
+            expect.require(text.contains("boot::module<") && std::regex_search(text, static_bind) &&
+                    !text.contains("service_module<") && !text.contains("binding_module<"),
+                "generate all business modules with module<Derived, ...> and static bind");
+        if (path.starts_with("backend/bootstrap/") && path.ends_with("_module.cpp") &&
+                !path.ends_with("/platform_module.cpp"))
+        {
+            expect.require(!std::regex_search(text, legacy_routes) && !text.contains("::register_components(") &&
+                    !text.contains("runtime_dependencies("),
+                "bind controllers directly through the module builder: " + path);
+            const auto begin = text.find("::bind(");
+            if (begin != std::string::npos)
+            {
+                const auto end = text.find("\n}", begin);
+                const auto binding = std::string_view{text}.substr(begin, end - begin);
+                expect.require(!binding.contains("middleware.") && !binding.contains("make_shared<") &&
+                        !binding.contains(".singleton<") && !binding.contains(".instance("),
+                    "configure components at registration and middleware in prepare, never in bind: " + path);
+            }
+        }
         if (path.starts_with("backend/modules/") && path.contains("/controller/") &&
                 (path.ends_with(".cpp") || path.ends_with(".cppm")))
             expect.require(!text.contains("route_mode::contract") && !text.contains("bool contract") &&
@@ -178,7 +310,37 @@ auto main() -> int
                     !text.contains(".rows") && !text.contains("\"select "),
                 "feature flag loading must use typed repository records: " + path);
 
-        if (path.find("backend/modules/") == std::string::npos)
+        const bool cpp = cpp_source(entry.path());
+        const auto code = cpp ? code_tokens(text) : std::string{};
+        if (cpp && (code.contains("lock") || code.contains("mutex") || code.contains("condition_variable")))
+        {
+            for (std::sregex_iterator it(code.begin(), code.end(), forbidden_lock), last; it != last; ++it)
+            {
+                // A module import names the coroutine primitive, not std::shared_mutex.
+                if ((it->str() == "shared_mutex" || it->str() == "mutex") &&
+                    std::string_view{code}.substr(0, it->position()).ends_with("cnetmod.coro.")) continue;
+                reject_lock(code, path, *it);
+            }
+        }
+        if (!path.starts_with("backend/")) continue;
+        if (cpp && !path.starts_with("backend/testing/"))
+        {
+            if (code.contains("sync_wait"))
+            {
+                for (std::sregex_iterator it(code.begin(), code.end(), sync_bridge), last; it != last; ++it)
+                {
+                    const auto line = 1 + std::count(code.cbegin(), (*it)[0].first, '\n');
+                    logger::warn{"{}:{}: warning: Is sync_wait necessary here? Does a third-party "
+                        "framework require a synchronous return with no async alternative? "
+                        "Prefer co_await. Never block an event-loop thread.", path, line};
+                }
+            }
+            for (std::sregex_iterator it(code.begin(), code.end(), production_only), last; it != last; ++it)
+            {
+                reject_lock(code, path, *it);
+            }
+        }
+        if (!path.starts_with("backend/modules/"))
             continue;
         if (path.ends_with(".xml"))
         {
@@ -187,14 +349,45 @@ auto main() -> int
                     path.ends_with("mapper.xml"), "place Mapper.xml in mapper/: " + path);
             continue;
         }
-        if (!path.ends_with(".cpp") && !path.ends_with(".cppm")) continue;
+        if (!cpp) continue;
         std::smatch parts;
-        if (!std::regex_match(path, parts, business_file) || roles.contains(parts[3].str()))
+        if (!std::regex_match(path, parts, business_file) || roles.contains(parts[4].str()))
         {
             expect.require(false, "expected modules/<context>/<layer>/<business_name>.cpp[m]: " + path);
             continue;
         }
         const auto role = parts[2].str();
+        if (role == "domain")
+            expect.require(!std::regex_search(parts[4].str(), domain_file) &&
+                    !std::regex_search(code, misplaced_domain),
+                "domain is for entities, values and rules. Move data access to mapper and wire types to dto: " + path);
+        const auto stem = parts[4].str();
+        const bool detail = parts[3] == "detail";
+        if (parts[3].matched)
+            expect.require(detail ? role == "mapper" : (parts[1] == "billing" && role == "service"),
+                "only mapper/detail and billing service implementation groups are supported: " + path);
+        if (role == "mapper")
+        {
+            if (detail)
+                expect.require(!std::regex_search(code, std::regex{R"(\b(class|struct)\s+\w+_mapper\b)"}) &&
+                        !stem.ends_with("_mapper") && !stem.ends_with("_contract"),
+                    "put data access types in mapper/<business>_mapper.cppm: " + path);
+            else
+            {
+                expect.require(std::regex_match(stem, mapper_name),
+                    "name mapper files <business>_mapper.cpp[m]: " + path);
+                if (path.ends_with(".cppm"))
+                {
+                    expect.require(std::regex_search(code, std::regex{"\\b(class|struct)\\s+" + stem + "\\b"}),
+                        "mapper type must match <business>_mapper filename: " + path);
+                    // A service can import a driver-independent interface, never an adapter.
+                    if (!code.contains("import cnetmod.application") && !code.contains("import cnetmod.orm") &&
+                        !code.contains("import cnetmod.protocol.") && !code.contains("managed_repository") &&
+                        !stem.starts_with("mysql_") && !stem.starts_with("redis_"))
+                        mapper_interfaces.insert(std::format("cnetboot.{}.mapper.{}", parts[1].str(), stem));
+                }
+            }
+        }
         context_roles[parts[1].str()].insert(role);
         if (role != "mapper")
             expect.require(!text.contains("cnetmod::redis::") && !text.contains("cnetmod::mysql::"),
@@ -209,7 +402,11 @@ auto main() -> int
         {
             for (const auto call : {".get_json(", ".post_json", ".del_json(", ".put_json", ".patch_json",
                      ".bind_unary", "jwt_session_store", ".with_sse(", ".parse_form(", "api_key_store::prepare_issue(",
-                     "workspace_directory::prepare_create_invite(", "->revoke_user("})
+                     "workspace_directory::prepare_create_invite(", "->revoke_user(",
+                     "clawback_policy::", "create_subscription_checkout(", "request_refund(",
+                     "->ingest_webhook(", "refundable_minor(", "to_permission_tree(", "to_permissions(",
+                     "to_audit_page(", "dto::to_command(", ".send_message(", ".stream_events(",
+                     ".find_session(", "api_key_store>", ".permissions.push_back("})
                 expect.require(!text.contains(call),
                     std::format("controller must delegate '{}' to a service or web adapter: {}", call, path));
             expect.require(path.find("_dto.") == std::string::npos,
@@ -336,8 +533,19 @@ auto main() -> int
             {
                 const auto prefix = std::format("cnetboot.{}.{}.", parts[1].str(), parts[2].str());
                 expect.require(current_module.starts_with(prefix) &&
-                        (ext == ".cpp" || current_module == prefix + parts[3].str()),
+                        (ext == ".cpp" || current_module == prefix + parts[4].str()),
                     std::format("{} declares a module outside its package: {}", rel, current_module));
+                if (parts[1] == "billing" && parts[2] == "service")
+                {
+                    const auto group = parts[3].str();
+                    const auto expected_group = current_module == prefix + "payment_rails" ? "providers" :
+                        current_module == prefix + "settlement_engine" ? "settlement" : "";
+                    expect.require(group == expected_group,
+                        "group billing implementation units with their module interface: " + rel);
+                    if (group == "settlement")
+                        expect.require(!std::ranges::contains(imports, prefix + "payment_rails"),
+                            "settlement must depend on the payment interface, not provider implementations: " + rel);
+                }
             }
             const bool is_mapper = business && parts[2] == "mapper";
             const bool is_domain = business && parts[2] == "domain";
@@ -354,13 +562,18 @@ auto main() -> int
                     expect.require(dst_ctx.empty(),
                         std::format("infrastructure '{}' imports business module '{}' ({})",
                             current_module, imp, rel));
+                if (business && imp == "cnetmod.coro.wait_group")
+                    expect.require(false, rel + ": use only a coroutine lock or a Channel for synchronization");
                 if (business && parts[2] == "service")
-                    expect.require(!imp.contains(".mapper.") && !imp.ends_with(".mapper"),
-                        std::format("service '{}' must depend on a repository contract instead of '{}' ({})",
-                            current_module, imp, rel));
-                if (business && parts[1] == "chat" && parts[2] == "service")
-                    expect.require(imp != "cnetmod.application" && imp != "cnetmod.orm",
-                        std::format("{} must use the chat repository contract instead of '{}'", rel, imp));
+                {
+                    if (imp.contains(".mapper.") || imp.ends_with(".mapper"))
+                        expect.require(imp.starts_with(std::format("cnetboot.{}.mapper.", src_ctx)) &&
+                                mapper_interfaces.contains(imp),
+                            std::format("service '{}' must import its own mapper contract, got '{}'", current_module, imp));
+                    if (parts[1] == "chat")
+                        expect.require(imp != "cnetmod.application" && imp != "cnetmod.orm",
+                        std::format("service '{}' cannot import '{}'", current_module, imp));
+                }
                 if (business && !is_mapper)
                     expect.require(imp != "cnetmod.protocol.redis" && !imp.starts_with("cnetmod.protocol.redis.") &&
                             imp != "cnetmod.protocol.mysql" && !imp.starts_with("cnetmod.protocol.mysql."),
@@ -397,12 +610,20 @@ auto main() -> int
                         std::format("DTO '{}' imports implementation '{}' ({})", current_module, imp, rel));
                 if (is_mapper || is_domain)
                 {
-                    expect.require(!imp.contains(".service.") && !imp.ends_with(".service") &&
+                    expect.require(!imp.contains(".dto.") && !imp.contains(".service.") && !imp.ends_with(".service") &&
                             !imp.contains(".controller.") && !imp.ends_with(".controller") &&
                             !imp.starts_with("cnetboot.framework.web."),
                         std::format("mapper/domain '{}' imports an upper layer '{}' ({})",
                             current_module, imp, rel));
                 }
+                if (is_mapper && mapper_interfaces.contains(current_module) && imp.contains(".mapper."))
+                    expect.require(mapper_interfaces.contains(imp),
+                        std::format("mapper contract '{}' imports implementation '{}'", current_module, imp));
+                if (is_domain)
+                    expect.require(!imp.contains(".dto.") && !imp.starts_with("cnetmod.coro.") &&
+                            !imp.starts_with("cnetmod.protocol.") && imp != "cnetmod.application" &&
+                            !imp.starts_with("cnetmod.json") && !imp.starts_with("cnetboot.framework.transaction."),
+                        std::format("domain '{}' imports transport or infrastructure '{}'", current_module, imp));
                 if (is_domain || is_controller)
                 {
                     expect.require(!imp.contains(".mapper.") && !imp.ends_with(".mapper"),

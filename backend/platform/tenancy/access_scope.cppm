@@ -2,6 +2,8 @@
 export module cnetboot.framework.saas.access_scope;
 
 import std;
+import cnetmod.coro.shared_mutex;
+import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
 
@@ -79,19 +81,19 @@ private:
 class workspace_directory
 {
 public:
-    void upsert_membership(workspace_membership membership);
+    auto upsert_membership(workspace_membership membership) -> cnetmod::task<void>;
 
     [[nodiscard]] auto list_user_workspaces(std::uint64_t user_id) const
-        -> std::vector<workspace_membership>;
+        -> cnetmod::task<std::vector<workspace_membership>>;
 
     [[nodiscard]] auto resolve_access(const tenant_capsule_store& capsules,
         std::uint64_t user_id, std::string_view tenant_id) const
-        -> std::expected<access_scope, cnetboot::framework::error::error_code>;
+        -> cnetmod::task<std::expected<access_scope, cnetboot::framework::error::error_code>>;
 
-    void link_oidc(std::uint64_t user_id, oidc_identity identity);
+    auto link_oidc(std::uint64_t user_id, oidc_identity identity) -> cnetmod::task<void>;
 
     [[nodiscard]] auto find_user_by_oidc(std::string_view provider,
-        std::string_view subject) const -> std::optional<std::uint64_t>;
+        std::string_view subject) const -> cnetmod::task<std::optional<std::uint64_t>>;
 
     [[nodiscard]] static auto prepare_create_invite(const tenant_scope& scope, std::string email,
         std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
@@ -99,16 +101,16 @@ public:
 
     [[nodiscard]] auto create_invite(const tenant_scope& scope, std::string email,
         std::string role, std::uint64_t dept_id, std::int64_t ttl_ms,
-        std::int64_t now_ms = 0) -> workspace_invite;
+        std::int64_t now_ms = 0) -> cnetmod::task<workspace_invite>;
 
     [[nodiscard]] auto accept_invite(std::string_view token, std::uint64_t user_id,
         std::int64_t now_ms = 0)
-        -> std::expected<workspace_membership, cnetboot::framework::error::error_code>;
+        -> cnetmod::task<std::expected<workspace_membership, cnetboot::framework::error::error_code>>;
 
-    void hydrate_invite(workspace_invite invite);
+    auto hydrate_invite(workspace_invite invite) -> cnetmod::task<void>;
 
 private:
-    mutable std::shared_mutex mutex_;
+    mutable cnetmod::async_shared_mutex state_;
     std::map<std::pair<std::uint64_t, std::string>, workspace_membership, std::less<>> memberships_;
     std::map<std::pair<std::string, std::string>, std::uint64_t, std::less<>> oidc_links_;
     std::map<std::string, workspace_invite, std::less<>> invites_;

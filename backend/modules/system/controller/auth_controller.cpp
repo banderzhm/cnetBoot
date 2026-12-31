@@ -24,6 +24,12 @@ namespace web = cnetboot::framework::web;
 
 constexpr std::size_t max_login_body{4096};
 
+struct auth_route_dependencies
+{
+    std::shared_ptr<auth_service> service;
+    std::shared_ptr<const web::edge_options> edge;
+};
+
 [[nodiscard]] auto handle_login(const auth_route_dependencies& dependencies,
     cnetmod::http::request_context& request,
     const login_request& credentials)
@@ -37,17 +43,13 @@ constexpr std::size_t max_login_body{4096};
         std::string{request.get_header("User-Agent")});
 }
 
-[[nodiscard]] auto handle_claim_guest(const auth_route_dependencies& dependencies,
+[[nodiscard]] auto handle_claim_guest(auth_service& service,
     cnetmod::http::request_context& request,
     const email_registration_request& credentials)
     -> cnetmod::task<web::typed_api_result<email_registration_response>>
 {
-    if (!dependencies.service)
-        co_return std::unexpected{error_code::upstream_unavailable};
     const auto* user = request.scope().find<cnetboot::security::current_user>();
-    if (!user)
-        co_return std::unexpected{error_code::auth_token_missing};
-    co_return co_await dependencies.service->claim_guest(user->id, credentials);
+    return service.claim_guest(user ? user->id : 0, credentials);
 }
 
 [[nodiscard]] auto handle_refresh(const auth_route_dependencies& dependencies,
@@ -64,28 +66,21 @@ constexpr std::size_t max_login_body{4096};
         std::string{request.get_header("User-Agent")});
 }
 
-[[nodiscard]] auto handle_logout(const auth_route_dependencies& dependencies,
+[[nodiscard]] auto handle_logout(auth_service& service,
     cnetmod::http::request_context& request)
     -> cnetmod::task<web::typed_api_result<logout_response>>
 {
-    if (!dependencies.service)
-        co_return std::unexpected{error_code::upstream_unavailable};
-    co_return co_await dependencies.service->end_session(request.scope().find<security::jwt_session_id>());
+    return service.end_session(request.scope().find<security::jwt_session_id>());
 }
 
 } // namespace
 
-void declare_auth_routes(cnetmod::http::router& routes,
-    auth_route_dependencies dependencies, web::route_mode mode)
+void bind_auth(web::service_api<auth_service> auth, std::shared_ptr<const web::edge_options> edge)
 {
-    if (!web::route_enabled(mode, dependencies.service, dependencies.edge, dependencies.permissions))
-        throw std::invalid_argument{"auth routes require login, permission and edge services"};
-    auto deps = std::make_shared<auth_route_dependencies>(std::move(dependencies));
-    web::api_router api{routes, deps->openapi};
-
-    auto auth = web::service_api<auth_service>::bind(api, mode, deps->service);
-    auto permissions = web::service_api<permission_service>::bind(api, mode, deps->permissions);
-    web::service_api operations{api, deps};
+    if (auth.instance() && !edge)
+        throw std::invalid_argument{"auth routes require edge settings"};
+    web::service_api operations{auth.router(),
+        std::make_shared<auth_route_dependencies>(auth.instance(), std::move(edge))};
 
     auth.post<&auth_service::register_email>(
         {.path = "/api/auth/register",
@@ -104,7 +99,7 @@ void declare_auth_routes(cnetmod::http::router& routes,
          .metadata = web::with_rate_limit(web::anonymous(), web::rate_limit_policy::login),
          .repeat_submit_seconds = 3});
 
-    operations.post<&handle_claim_guest>(
+    auth.post<&handle_claim_guest>(
         {.path = "/api/auth/claim-guest",
          .summary = "Bind an email and password to an authenticated guest account",
          .operation_id = "authClaimGuest",
@@ -119,12 +114,15 @@ void declare_auth_routes(cnetmod::http::router& routes,
          .metadata = web::optional_identity(),
          .optional_body_schema = web::json_schema_for<refresh_request>()});
 
-    operations.post<&handle_logout>(
+    auth.post<&handle_logout>(
         {.path = "/api/auth/logout",
          .summary = "Revoke active JWT session",
          .operation_id = "authLogout",
          .tag = "auth", .max_body_bytes = max_login_body});
+}
 
+void bind_permissions(web::service_api<permission_service> permissions)
+{
     permissions.get<&permission_service::authorization>(
         {.path = "/api/system/users/:id/authorization",
          .summary = "Query roles and permissions for a user",

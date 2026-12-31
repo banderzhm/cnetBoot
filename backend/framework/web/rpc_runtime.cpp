@@ -1,6 +1,7 @@
 module cnetboot.framework.web.wire;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.protocol.http;
 import cnetmod.coro.task;
 #ifdef CNETBOOT_WITH_GRPC
@@ -245,15 +246,14 @@ struct stream_metrics
 {
     std::atomic_uint64_t active{}, messages{}, failed{}, cancelled{}, first_us{}, first_count{};
 };
-std::mutex metrics_mutex;
-std::map<std::string, stream_metrics> streams;
+cnetboot::framework::concurrency::published_state<std::map<std::string, std::shared_ptr<stream_metrics>>> streams;
 struct stream_target
 {
     std::string path;
     http::route_params params;
     http::handler_fn handler;
     std::shared_ptr<std::vector<http::middleware_fn>> chain;
-    stream_metrics* metrics{};
+    std::shared_ptr<stream_metrics> metrics;
 
     auto run(http::request_context& req, std::size_t index = 0) const -> cnetmod::task<void>
     {
@@ -364,8 +364,9 @@ void finalize_streams(http::router& routes, std::vector<http::middleware_fn>& mi
         target.params = std::move(match->params);
         target.handler = std::move(match->handler);
         target.chain = chain;
-        std::lock_guard lock(metrics_mutex);
-        target.metrics = &streams[target.path];
+        const auto meter = std::make_shared<stream_metrics>();
+        streams.update([&](auto& next) { return next.try_emplace(target.path, meter).second; });
+        target.metrics = streams.read()->at(target.path);
     }
 #endif
 }
@@ -466,10 +467,10 @@ auto prometheus(const bindings& routes) -> std::string
         auto labels = std::format("{{service=\"{}\",method=\"{}\"}}", service, method);
 #ifdef CNETMOD_GRPC_NATIVE_STREAMS
         {
-            std::lock_guard lock(metrics_mutex);
-            if (auto it = streams.find(c->rpc_path); it != streams.end())
+            const auto snapshot = streams.read();
+            if (auto it = snapshot->find(c->rpc_path); it != snapshot->end())
             {
-                const auto& m = it->second;
+                const auto& m = *it->second;
                 out += std::format("cnetboot_rpc_stream_active{} {}\ncnetboot_rpc_stream_messages_total{} {}\n"
                     "cnetboot_rpc_stream_failures_total{} {}\ncnetboot_rpc_stream_cancelled_total{} {}\n"
                     "cnetboot_rpc_stream_first_reply_seconds_sum{} {}\ncnetboot_rpc_stream_first_reply_seconds_count{} {}\n",

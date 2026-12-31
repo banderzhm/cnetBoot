@@ -1,7 +1,6 @@
 export module cnetboot.chat.domain.chat_domain;
 
 import std;
-import cnetboot.framework.pagination;
 
 export namespace cnetboot::chat {
 
@@ -75,7 +74,7 @@ struct chat_message
 };
 
 
-struct chat_message_request
+struct send_message_command
 {
     std::string content;
     std::string reference_context;
@@ -98,21 +97,14 @@ struct chat_turn
 
 class validated_message
 {
-    chat_message_request value_;
-    explicit validated_message(chat_message_request value) : value_{std::move(value)} {}
+    send_message_command value_;
+    explicit validated_message(send_message_command value) : value_{std::move(value)} {}
 
 public:
-    [[nodiscard]] static auto make(chat_message_request request)
+    [[nodiscard]] static auto make(send_message_command request)
         -> std::expected<validated_message, std::string>;
-    [[nodiscard]] auto value() const noexcept -> const chat_message_request& { return value_; }
+    [[nodiscard]] auto value() const noexcept -> const send_message_command& { return value_; }
 };
-
-struct chat_session_query
-{
-    std::string category;
-    cnetboot::framework::pagination::page_request page;
-};
-
 
 [[nodiscard]] auto count_characters(std::string_view text) noexcept -> std::size_t;
 

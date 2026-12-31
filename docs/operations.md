@@ -72,8 +72,7 @@ The helper generates a kernel application.yaml plus mapper and migrations direct
 
 ### Declarative modules
 
-Use `boot::service_module<Extension, Service, Dependencies...>` when a module
-exposes one service. Use `boot::module` for several services. List the default
+Use `boot::module<Derived, Services...>` for one or more services. List the default
 factories after the derived type. The host can override each factory before
 registration. `boot::inject` specifies constructor dependencies resolved as
 shared pointers. Supply the dependency implementations in the composition root.
@@ -103,11 +102,24 @@ tenant scope or scalar argument needs to survive suspension. For overloaded
 tenant DTO commands use `.post<web::tenant_action(&Service::method)>(spec)`.
 Runtime registration with `.get(spec, method)` remains available.
 
-Use `module.request_factory(make_resolver)` for request-owned services. The
-factory builder runs once against the live component container. It returns
-a concrete callable taking the request and returning an expected service
-handle. Offline export skips construction. Pass that callable through
-templated route declarations to `service_api<T>::scoped` to retain its type.
+Use `module.scoped_service<T>(make_resolver)` for request-owned services.
+The factory builder runs once against the live container. Each request gets
+its own service handle, retained through coroutine completion. Offline
+export skips construction. The Chat and Identity modules use this form.
+A live factory must return a valid handle or an error. The typed request
+factory replaces the former request_service wrapper.
+
+Use `module.options<T>(section)` for immutable controller settings. Offline
+export returns an empty pointer. Resolve runtime-backed services in component
+factories with `resolver.get<cnetmod::application::application_runtime>()`.
+Install middleware in `prepare`, which runs only during live composition.
+
+Put controller bindings in `static void bind(boot::module_builder& module)`.
+For example, Tenant calls `bind_api_key(module.service<api_key_service>())`.
+Keep the route metadata in the controller when a module has several controllers.
+Use `static configure_components(registration_context&)` for custom factories
+that need configuration, such as the metered LLM provider. This hook returns
+`std::expected<void, std::string>` and runs before the default factories.
 
 Pass route metadata directly in `bind`. For each method, the path alone is
 shorthand for `{.path = ...}`. The example generates `Get_catalog_status`
@@ -167,9 +179,9 @@ policy selection, or pass the policy explicitly. The policy supplies the entity,
 tenant key, field allowlists, base path, tag and permission prefix.
 
 ```cpp
-static void bind(web::service_api<FlagService>& routes)
+static void bind(boot::module_builder& module)
 {
-    routes.crud().post<&FlagService::import_flags>({.path = "/flags/import", .operation_id = "ImportFlags",
+    module.service<FlagService>().crud().post<&FlagService::import_flags>({.path = "/flags/import", .operation_id = "ImportFlags",
                         .tag = "flags"});
 }
 ```
@@ -208,7 +220,7 @@ a typed create route alongside generated list, read, update and delete routes.
 * Use a distinct resource_name for each resource sharing a tag. Custom action names now include member or collection before the action. For example, a demo_flag member action named approve generates DemoFlagMemberApprove. Update consumers of custom RPCs before deploying both sides. Duplicate operation IDs and ambiguous client method names fail generation.
 * Pass native_extension{install, describe} through bootstrap_options.native. Use an explicit empty declaration for native extensions without public endpoints. Reserve host_finalizer for the host.
 * Link the platform components used by a module directly, or use cnetboot::platform for an aggregate consumer. The unused platform_core and platform_infra targets have been removed. Use billing_mapper in monitoring and C++ code.
-* Configure settlement persistence in one call. For row-based writers, supply the transaction backend through settlement_persistence_sink.transaction and keep it alive for the engine lifetime. For atomic settlement, use commit_atomic without row writers or an outer transaction.
+* Configure settlement persistence in one call. For row-based writers, supply the transaction backend through settlement_mapper.transaction and keep it alive for the engine lifetime. For atomic settlement, use commit_atomic without row writers or an outer transaction.
 * Refresh the checked-in Protobuf baseline only from a full build with gRPC enabled. Other profiles can export their contracts to a separate directory.
 
 ## Redis cache and stream keys

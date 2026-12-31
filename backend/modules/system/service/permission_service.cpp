@@ -47,9 +47,9 @@ namespace {
 
 } // namespace
 
-permission_service::permission_service(std::shared_ptr<role_reader> roles,
-    std::shared_ptr<menu_reader> menus,
-    std::shared_ptr<department_access_reader> departments)
+permission_service::permission_service(std::shared_ptr<role_mapper> roles,
+    std::shared_ptr<menu_mapper> menus,
+    std::shared_ptr<department_access_mapper> departments)
     : roles_{std::move(roles)}, menus_{std::move(menus)}, departments_{std::move(departments)}
 {
     if (!roles_ || !menus_ || !departments_)

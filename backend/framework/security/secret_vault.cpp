@@ -7,6 +7,7 @@ module;
 module cnetboot.framework.security.secret_vault;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetboot.framework.crypto;
 import cnetboot.framework.encoding;
 import cnetboot.framework.error;
@@ -39,10 +40,10 @@ auto secret_vault::add_key(std::string key_id, std::span<const std::byte> key_by
     for (std::size_t i = 0; i < 32; ++i)
         mat[i] = std::to_integer<std::uint8_t>(key_bytes[i]);
 
-    std::unique_lock lock{mutex_};
-    keys_[key_id] = mat;
-    if (make_primary || primary_key_id_.empty())
-        primary_key_id_ = std::move(key_id);
+    ring_.update([&](key_ring& next) {
+        next.keys[key_id] = mat;
+        if (make_primary || next.primary.empty()) next.primary = key_id;
+    });
     return {};
 }
 
@@ -61,11 +62,11 @@ auto secret_vault::seal(const cnetboot::framework::saas::tenant_scope& scope,
     std::string key_id;
     key_material key{};
     {
-        std::shared_lock lock{mutex_};
-        if (primary_key_id_.empty())
+        const auto ring = ring_.read();
+        if (ring->primary.empty())
             return std::unexpected{error_code::system_internal_error};
-        key_id = primary_key_id_;
-        key = keys_.at(key_id);
+        key_id = ring->primary;
+        key = ring->keys.at(key_id);
     }
 
     std::array<std::uint8_t, 12> iv{};
@@ -129,9 +130,9 @@ auto secret_vault::unseal(const cnetboot::framework::saas::tenant_scope& scope,
 
     key_material key{};
     {
-        std::shared_lock lock{mutex_};
-        const auto it = keys_.find(parts[1]);
-        if (it == keys_.end())
+        const auto ring = ring_.read();
+        const auto it = ring->keys.find(parts[1]);
+        if (it == ring->keys.end())
             return std::unexpected{error_code::auth_forbidden};
         key = it->second;
     }

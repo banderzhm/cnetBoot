@@ -112,6 +112,11 @@ struct runtime_setting_item
     std::string value;
 };
 
+struct runtime_settings
+{
+    std::vector<runtime_setting_item> items;
+};
+
 [[nodiscard]] auto to_permissions(const std::vector<sys_menu>& menus) -> std::vector<admin_permission>;
 [[nodiscard]] auto to_permission_tree(const std::vector<sys_menu>& menus) -> std::vector<admin_permission_tree>;
 [[nodiscard]] auto to_audit_page(const framework::pagination::page_result<framework::audit_log_record>& result)

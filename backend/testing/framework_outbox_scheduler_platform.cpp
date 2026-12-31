@@ -319,6 +319,23 @@ auto main() -> int
         check(auto_runs == 2, "abandoned generation cannot execute");
     }
 
+    {
+        auto reentrant = std::make_shared<sched::distributed_job_scheduler>(locks);
+        auto handler = []() -> cnetmod::task<std::expected<void, std::string>> { co_return {}; };
+        check(reentrant->register_job({.name = "first", .handler = handler}).has_value(),
+            "register before reentrant start");
+        std::size_t spawned{};
+        auto start = reentrant->start_all([&](std::string, auto) -> std::expected<void, std::error_code> {
+            if (++spawned == 1)
+                check(reentrant->register_job({.name = "nested", .handler = handler}).has_value(),
+                    "spawner can register another job");
+            return {};
+        }, [](std::chrono::milliseconds, cnetmod::cancel_token&) -> cnetmod::task<bool> { co_return false; });
+        check(start && *start == 2 && spawned == 2 && reentrant->stats().size() == 2,
+            "startup schedules nested registrations exactly once");
+        reentrant->stop();
+    }
+
     // 4. Tenant middleware + scoped cache key.
     check(ten::scoped_cache_key("acme", "user:1") == "t:acme:user:1",
         "tenant cache key scoping");
@@ -350,6 +367,20 @@ auto main() -> int
     }
 
     // 5. Feature Flags allowlists, deterministic bucketing, hot reload.
+    {
+        ff::feature_flag_service concurrent;
+        std::barrier ready{4};
+        {
+            std::vector<std::jthread> writers;
+            for (int i = 0; i < 4; ++i)
+                writers.emplace_back([&, i] {
+                    ready.arrive_and_wait();
+                    for (int j = 0; j < 24; ++j)
+                        concurrent.upsert({.key = std::format("{}-{}", i, j), .enabled = true});
+                });
+        }
+        check(concurrent.snapshot().size() == 96, "concurrent snapshot writers preserve independent changes");
+    }
     ff::feature_flag_service flags;
     flags.upsert({
         .key = "new_checkout",

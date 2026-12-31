@@ -165,6 +165,38 @@ void check_tenant_capsule_and_policy(checklist& expect)
         "system admin escape hatch is explicit and gas-exempt");
 }
 
+void check_concurrent_gas(checklist& expect)
+{
+    std::atomic_int entries{};
+    saas::in_memory_gas_bank bank{[&](const saas::ledger_entry&) { ++entries; }};
+    saas::tenant_capsule_store store;
+    store.put(saas::tenant_capsule{.tenant_id = "shared", .max_concurrent_streams = 2});
+    auto scope = *saas::tenant_scope_issuer::issue_from_store(store, "shared");
+    std::barrier phase{8};
+    std::atomic_int accepted{};
+    {
+        std::vector<std::jthread> workers;
+        for (int i = 0; i < 8; ++i)
+        {
+            workers.emplace_back([&] {
+                phase.arrive_and_wait();
+                for (int j = 0; j < 100; ++j)
+                    bank.credit("shared", 1);
+                phase.arrive_and_wait();
+                auto reserved = cnetmod::sync_wait(bank.reserve(scope, 10, "race"));
+                if (reserved)
+                    ++accepted;
+                phase.arrive_and_wait();
+                if (reserved)
+                    bank.abandon(*reserved, 3);
+            });
+        }
+    }
+    expect.check(accepted == 2 && entries == 2 && bank.balance("shared") == 794 &&
+            bank.active_streams("shared") == 0,
+        "concurrent credit, reservation limit, refund and exactly one ledger entry per reservation");
+}
+
 void check_gas_cutoff_and_ledger(checklist& expect)
 {
     std::vector<saas::ledger_entry> ledger;
@@ -279,6 +311,7 @@ auto main() -> int
 {
     checklist expect;
     check_tenant_capsule_and_policy(expect);
+    check_concurrent_gas(expect);
     check_gas_cutoff_and_ledger(expect);
     return expect.report();
 }

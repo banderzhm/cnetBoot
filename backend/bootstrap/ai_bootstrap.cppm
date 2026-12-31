@@ -8,16 +8,16 @@ import cnetmod.application;
 
 export namespace cnetboot::bootstrap {
 
-class ai_module final : public binding_module<ai_module>
+class ai_module final : public module<ai_module>
 {
 public:
     static constexpr bool needs_business_platform = true;
-    [[nodiscard]] auto name() const -> std::string_view override;
+    static constexpr std::string_view module_name{"ai"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] auto register_components(
+    [[nodiscard]] static auto configure_components(
         cnetmod::application::registration_context& context)
-        -> std::expected<void, std::string> override;
-    void bind(module_builder& builder) const;
+        -> std::expected<void, std::string>;
+    static void bind(module_builder& module);
 };
 
 } // namespace cnetboot::bootstrap

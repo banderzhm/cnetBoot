@@ -7,7 +7,7 @@ export module cnetboot.system.service.login_guard;
 import std;
 import cnetmod.coro.task;
 import cnetmod.json;
-import cnetboot.system.domain.login_attempt_store;
+import cnetboot.system.mapper.login_attempt_mapper;
 import cnetboot.framework.error;
 
 export namespace cnetboot::system {
@@ -26,7 +26,7 @@ struct login_protection_options
 class login_guard
 {
 public:
-    login_guard(std::shared_ptr<login_attempt_store> store,
+    login_guard(std::shared_ptr<login_attempt_mapper> store,
         login_protection_options options);
 
     [[nodiscard]] auto admit(std::string_view username, std::string_view client)
@@ -41,7 +41,7 @@ private:
     [[nodiscard]] auto count(login_subject subject, std::string_view value, std::uint32_t limit)
         -> cnetmod::task<void>;
 
-    std::shared_ptr<login_attempt_store> store_;
+    std::shared_ptr<login_attempt_mapper> store_;
     login_protection_options options_;
 };
 

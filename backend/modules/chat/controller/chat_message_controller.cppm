@@ -23,12 +23,11 @@ auto handle_message_send(cnetmod::http::request_context&, chat_service&) -> cnet
 export namespace cnetboot::chat::detail {
 
 template<class Resolve>
-void bind_messages(cnetboot::framework::web::api_router& api, Resolve resolve)
+void bind_messages(cnetboot::framework::web::service_api<chat_service, Resolve>& service)
 {
-    web::service_api<chat_service>::scoped(api, resolve)
-        .template get<&handle_message_list>(message_list_spec());
-    api.raw_post<dto::chat_message_request>(message_send_spec(),
-        [resolve = std::move(resolve)](cnetmod::http::request_context& req) -> cnetmod::task<void> {
+    service.template get<&handle_message_list>(message_list_spec());
+    service.router().template raw_post<dto::chat_message_request>(message_send_spec(),
+        [resolve = service.resolver()](cnetmod::http::request_context& req) -> cnetmod::task<void> {
             auto service = resolve(req);
             if (!service)
             {

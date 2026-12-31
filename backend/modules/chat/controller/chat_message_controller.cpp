@@ -56,16 +56,7 @@ auto handle_message_list(chat_service& service, cnetmod::http::request_context &
   if (!id)
     co_return std::unexpected{error::error_code::request_invalid_argument};
 
-  const auto result =
-      co_await service.list_messages(*id, web::query::page(web::route_query(context)));
-  if (!result)
-    co_return std::unexpected{result.error()};
-
-  const auto page =
-      cnetboot::chat::dto::project_chat_page(*result, [](const auto &value) {
-        return cnetboot::chat::dto::project(value);
-      });
-  co_return page;
+  co_return co_await service.message_page(*id, web::query::page(web::route_query(context)));
 }
 
 auto handle_message_send(cnetmod::http::request_context& context, chat_service& chat)
@@ -83,30 +74,18 @@ auto handle_message_send(cnetmod::http::request_context& context, chat_service& 
     web::respond_error(context, error::error_code::request_invalid_argument);
     co_return;
   }
-  auto request = dto::to_command(*body);
-  if (!request) {
-    web::respond_error(context, error::error_code::request_invalid_argument, request.error());
+  auto result = co_await chat.submit_message(*id, std::move(*body),
+      security::audit_actor_from(context, security::current_principal(context)));
+  if (!result) {
+    web::respond_error(context, result.error().code, result.error().detail);
     co_return;
   }
-  const auto actor = cnetboot::security::audit_actor_from(context, cnetboot::security::current_principal(context));
-
-  if (!body->stream.value_or(true)) {
-    const auto turn = co_await chat.send_message(*id, *request, actor);
-    if (!turn) {
-      web::respond_error(context, turn.error());
-      co_return;
-    }
-    web::respond_json(context, dto::project(*turn));
-    co_return;
-  }
-
-  const auto session = co_await chat.find_session(*id);
-  if (!session) {
-    web::respond_error(context, session.error());
+  if (const auto* turn = std::get_if<dto::chat_turn_response>(&*result)) {
+    web::respond_json(context, *turn);
     co_return;
   }
   co_await web::stream_sse(context,
-      chat.stream_events(*id, std::move(*request), actor, *session), to_sse_event);
+      std::get<cnetmod::async_generator<chat_stream_event>>(std::move(*result)), to_sse_event);
 }
 
 } // namespace cnetboot::chat::detail

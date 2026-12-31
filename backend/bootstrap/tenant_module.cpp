@@ -1,6 +1,13 @@
 module cnetboot.bootstrap.tenant;
 
 import std;
+import cnetboot.tenant.service.job_service;
+import cnetboot.tenant.controller.api_key_controller;
+import cnetboot.tenant.controller.webhook_controller;
+import cnetboot.tenant.controller.workspace_controller;
+import cnetboot.tenant.controller.job_controller;
+import cnetboot.tenant.controller.file_controller;
+import cnetboot.tenant.service.oidc_auth_service;
 import cnetboot.tenant.service.workspace_service;
 import cnetmod.application;
 import cnetmod.core.log;
@@ -52,8 +59,6 @@ namespace tenant_mod = cnetboot::tenant;
 
 } // namespace
 
-auto tenant_module::name() const -> std::string_view { return "tenant"; }
-
 void tenant_module::configure_options(app::options_registry& options)
 {
     namespace cfg = cnetboot::framework::config;
@@ -63,7 +68,7 @@ void tenant_module::configure_options(app::options_registry& options)
         .validate(cfg::validate_oidc_options);
 }
 
-auto tenant_module::register_components(app::registration_context& context)
+auto tenant_module::configure_components(app::registration_context& context)
     -> std::expected<void, std::string>
 {
     auto& di = context.components;
@@ -132,14 +137,6 @@ auto tenant_module::register_components(app::registration_context& context)
         return std::make_shared<saas::hierarchy_directory>();
     });
 
-    di.singleton<tenant_mod::api_key_store>([](app::component_resolver&) {
-        return std::make_shared<tenant_mod::api_key_store>();
-    });
-
-    di.singleton<saas::workspace_directory>([](app::component_resolver&) {
-        return std::make_shared<saas::workspace_directory>();
-    });
-
     di.singleton<tenant_mod::webhook_resource_store>([](app::component_resolver& r) {
         return std::make_shared<tenant_mod::webhook_resource_store>(
             r.shared<tenant_mod::tenant_mapper>());
@@ -158,31 +155,11 @@ auto tenant_module::register_components(app::registration_context& context)
         return vault;
     });
 
-    di.singleton<saas::tenant_lifecycle_coordinator>([](app::component_resolver&) {
-        return std::make_shared<saas::tenant_lifecycle_coordinator>();
-    });
-
     register_transports(context);
 
-    di.singleton<tenant_mod::api_key_service>([](app::component_resolver& r) {
-        return std::make_shared<tenant_mod::api_key_service>(
-            r.shared<tenant_mod::api_key_store>(), r.shared<tenant_mod::tenant_mapper>());
+    di.singleton<saas::async_job_runner>([](app::component_resolver& r) {
+        return std::make_shared<saas::async_job_runner>(r.shared<saas::drain_tracker>().get());
     });
-    di.singleton<tenant_mod::workspace_service>([](app::component_resolver& r) {
-        return std::make_shared<tenant_mod::workspace_service>(
-            r.shared<saas::workspace_directory>(), r.shared<tenant_mod::tenant_mapper>());
-    });
-    di.singleton<tenant_mod::file_service>([](app::component_resolver& r) {
-        return std::make_shared<tenant_mod::file_service>(
-            r.shared<cnetboot::framework::storage::object_storage>());
-    });
-    di.singleton<tenant_mod::webhook_resource_service>([](app::component_resolver& r) {
-        return std::make_shared<tenant_mod::webhook_resource_service>(
-            r.shared<tenant_mod::webhook_resource_store>(),
-            r.shared<tenant_mod::webhook_dispatcher>(),
-            r.shared<cnetboot::security::secret_vault>());
-    });
-
     return {};
 }
 
@@ -214,7 +191,6 @@ auto tenant_module::prepare(app::composition_context& context)
     }
 
     auto drain = di.shared<saas::drain_tracker>();
-    auto api_keys = di.shared<tenant_mod::api_key_store>();
     auto workspaces = di.shared<saas::workspace_directory>();
     auto webhooks = di.shared<tenant_mod::webhook_dispatcher>();
     auto webhook_store = di.shared<tenant_mod::webhook_resource_store>();
@@ -224,7 +200,7 @@ auto tenant_module::prepare(app::composition_context& context)
     capsules_ = capsules;
     drain_ = drain;
     snapshot_reader_ = tenant_mapper;
-    api_keys_ = api_keys;
+    api_keys_ = di.shared<tenant_mod::api_key_store>();
     webhooks_ = webhooks;
     webhook_store_ = webhook_store;
     workspaces_ = workspaces;
@@ -237,30 +213,19 @@ auto tenant_module::prepare(app::composition_context& context)
         return std::unexpected{jobs.error()};
 
     context.middleware.push_back(
-        tenant_mod::api_key_auth_middleware(std::move(api_keys)));
+        tenant_mod::api_key_auth_middleware(di.shared<tenant_mod::api_key_service>()));
     return {};
 }
 
-void tenant_module::bind(module_builder& builder) const
+void tenant_module::bind(module_builder& module)
 {
-    auto services = builder.runtime_dependencies([](app::composition_context& context) {
-        auto& di = context.components;
-        return tenant_mod::tenant_control_context{
-            .capsules = di.shared<saas::tenant_capsule_store>(),
-            .api_keys = di.shared<tenant_mod::api_key_service>(),
-            .webhooks = di.shared<tenant_mod::webhook_resource_service>(),
-            .lifecycle = std::make_shared<tenant_mod::tenant_lifecycle_service>(
-                di.shared<saas::tenant_lifecycle_coordinator>(),
-                di.shared<cnetboot::framework::storage::object_storage>()),
-            .files = di.shared<tenant_mod::file_service>(),
-            .workspaces = di.shared<tenant_mod::workspace_service>(),
-            .jobs = std::make_shared<saas::async_job_runner>(di.shared<saas::drain_tracker>().get()),
-        };
-    });
-    services.openapi = builder.openapi;
-    services.mode = builder.mode();
-    tenant_mod::declare_tenant_control_routes(builder.routes, std::move(services));
-    bind_oidc(builder);
+    tenant_mod::bind_api_key(module.service<tenant_mod::api_key_service>());
+    tenant_mod::bind_webhook(module.service<tenant_mod::webhook_resource_service>());
+    tenant_mod::bind_workspace(module.service<tenant_mod::workspace_service>());
+    tenant_mod::bind_job(module.service<tenant_mod::job_service>());
+    tenant_mod::bind_lifecycle(module.service<tenant_mod::tenant_lifecycle_service>());
+    tenant_mod::bind_file(module.service<tenant_mod::file_service>());
+    tenant_mod::bind_oidc(module.service<tenant_mod::oidc_auth_service>());
 }
 
 } // namespace cnetboot::bootstrap

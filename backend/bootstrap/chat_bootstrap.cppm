@@ -9,24 +9,20 @@ import cnetmod.application;
 
 export namespace cnetboot::bootstrap {
 
-class chat_module final : public binding_module<chat_module>
+class chat_module final : public module<chat_module>
 {
 public:
     static constexpr bool needs_business_platform = true;
-    using dependencies = type_list<ai_module>;
-    auto requirements() const -> std::vector<std::type_index> override
-    {
-        return module_types(dependencies{});
-    }
+    using dependencies = requires_modules<ai_module>;
 
-    [[nodiscard]] auto name() const -> std::string_view override;
+    static constexpr std::string_view module_name{"chat"};
     void configure_options(cnetmod::application::options_registry& options) override;
-    [[nodiscard]] auto register_components(
+    [[nodiscard]] static auto configure_components(
         cnetmod::application::registration_context& context)
-        -> std::expected<void, std::string> override;
+        -> std::expected<void, std::string>;
     [[nodiscard]] auto prepare(cnetmod::application::composition_context& context)
         -> std::expected<void, std::string>;
-    void bind(module_builder& builder) const;
+    static void bind(module_builder& module);
 };
 
 } // namespace cnetboot::bootstrap

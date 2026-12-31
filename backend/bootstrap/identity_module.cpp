@@ -29,18 +29,20 @@ import cnetboot.system.domain.sys_role;
 import cnetboot.system.domain.sys_role_dept;
 import cnetboot.system.domain.sys_user;
 import cnetboot.system.domain.sys_user_role;
+import cnetboot.system.mapper.mysql_menu_mapper;
+import cnetboot.system.mapper.mysql_department_access_mapper;
+import cnetboot.system.mapper.role_mapper;
 import cnetboot.system.mapper.menu_mapper;
 import cnetboot.system.mapper.department_access_mapper;
-import cnetboot.system.domain.permission_queries;
+import cnetboot.system.mapper.mysql_user_mapper;
 import cnetboot.system.mapper.user_mapper;
-import cnetboot.system.domain.user_repository;
 import cnetboot.system.mapper.system_mapper_registry;
-import cnetboot.system.mapper.role_mapper;
+import cnetboot.system.mapper.mysql_role_mapper;
 import cnetboot.system.service.permission_service;
 import cnetboot.system.service.auth_service;
 import cnetboot.system.service.login_guard;
-import cnetboot.system.mapper.redis_login_attempt_store;
-import cnetboot.system.domain.login_attempt_store;
+import cnetboot.system.mapper.redis_login_attempt_mapper;
+import cnetboot.system.mapper.login_attempt_mapper;
 import cnetboot.system.service.login_history_service;
 import cnetboot.system.service.role_service;
 import cnetboot.system.service.system_inspection_service;
@@ -134,7 +136,7 @@ namespace {
             if (!rows)
                 return std::unexpected{error_code::upstream_unavailable};
             return std::make_unique<system::user_service>(
-                std::make_unique<system::user_mapper>(std::move(*rows), registry));
+                std::make_unique<system::mysql_user_mapper>(std::move(*rows), registry));
         }
     };
 
@@ -146,18 +148,7 @@ namespace {
         return system::validate_login_protection(options.login);
     }
 
-    struct identity_bindings
-    {
-        system::auth_route_dependencies auth;
-        system::inspection_route_context inspection;
-    };
-
 } // namespace
-
-auto identity_module::name() const -> std::string_view
-{
-    return "identity";
-}
 
 void identity_module::configure_options(application::options_registry& options)
 {
@@ -165,7 +156,7 @@ void identity_module::configure_options(application::options_registry& options)
         .validate(validate_identity_options);
 }
 
-auto identity_module::register_components(application::registration_context& context)
+auto identity_module::configure_components(application::registration_context& context)
     -> std::expected<void, std::string>
 {
     const auto options = context.options.current<identity_options>(identity_section);
@@ -184,30 +175,27 @@ auto identity_module::register_components(application::registration_context& con
     application::add_repository<system::sys_user_role>(context.components, primary_source());
     application::add_repository<system::sys_login_history>(context.components, primary_source());
 
-    context.components.singleton<system::role_mapper>(
+    context.components.singleton<system::mysql_role_mapper>(
         [](application::component_resolver& resolver)
         {
-            return std::make_shared<system::role_mapper>(
+            return std::make_shared<system::mysql_role_mapper>(
                 owned_repository<system::sys_role>(resolver),
                 resolver.shared<system::system_mapper_registry>());
         });
-    context.components.singleton<system::menu_mapper>(
+    context.components.singleton<system::mysql_menu_mapper>(
         [](application::component_resolver& resolver)
         {
-            return std::make_shared<system::menu_mapper>(
+            return std::make_shared<system::mysql_menu_mapper>(
                 owned_repository<system::sys_menu>(resolver),
                 resolver.shared<system::system_mapper_registry>());
         });
-    context.components.singleton<system::permission_service>(
+    context.components.singleton<system::mysql_department_access_mapper>(
         [](application::component_resolver& resolver)
         {
-            return std::make_shared<system::permission_service>(
-                resolver.shared<system::role_mapper>(),
-                resolver.shared<system::menu_mapper>(),
-                std::make_shared<system::department_access_mapper>(
-                    owned_repository<system::sys_role_dept>(resolver),
-                    owned_repository<system::sys_dept>(resolver),
-                    resolver.shared<system::system_mapper_registry>()));
+            return std::make_shared<system::mysql_department_access_mapper>(
+                owned_repository<system::sys_role_dept>(resolver),
+                owned_repository<system::sys_dept>(resolver),
+                resolver.shared<system::system_mapper_registry>());
         });
 
     context.components.singleton<security::jwt_session_store>(
@@ -217,17 +205,17 @@ auto identity_module::register_components(application::registration_context& con
             return std::make_shared<security::jwt_session_store>(
                 resolver.shared<cnetmod::redis::redis_template>(session_cache), idle);
         });
-    context.components.singleton<system::login_attempt_store>(
-        [](application::component_resolver& resolver) -> std::shared_ptr<system::login_attempt_store>
+    context.components.singleton<system::login_attempt_mapper>(
+        [](application::component_resolver& resolver) -> std::shared_ptr<system::login_attempt_mapper>
         {
-            return std::make_shared<system::redis_login_attempt_store>(
+            return std::make_shared<system::redis_login_attempt_mapper>(
                 resolver.shared<cnetmod::redis::redis_template>(session_cache));
         });
     context.components.singleton<system::login_guard>(
         [login = options->login](application::component_resolver& resolver)
         {
             return std::make_shared<system::login_guard>(
-                resolver.shared<system::login_attempt_store>(), login);
+                resolver.shared<system::login_attempt_mapper>(), login);
         });
     context.components.singleton<decoy_password>(
         [](application::component_resolver&)
@@ -239,6 +227,43 @@ auto identity_module::register_components(application::registration_context& con
                 throw std::system_error{encoded.error(), "decoy password hash"};
             return decoy_password{.encoded = std::move(*encoded)};
         });
+    context.components.singleton<system::login_history_service>(
+        [endpoint = options->ip_geolocation_endpoint](application::component_resolver& di) {
+            auto& runtime = di.get<application::application_runtime>();
+            return std::make_shared<system::login_history_service>(
+                [&runtime](std::string_view url, std::string_view ip) {
+                    return cnetboot::framework::integration::resolve_ip_geolocation(runtime, url, ip);
+                },
+                di.shared<application::managed_repository<system::sys_login_history>>(), endpoint);
+        });
+    context.components.singleton<system::auth_service>(
+        [options](application::component_resolver& di) {
+            auto& runtime = di.get<application::application_runtime>();
+            auto schedule = [&runtime](std::string name, application::supervised_task task) {
+                application::recovery_policy once;
+                once.budget = std::chrono::milliseconds::zero();
+                return runtime.spawn_managed(std::move(name), std::move(task), once, false);
+            };
+            return std::make_shared<system::auth_service>(
+                system::auth_dependencies{runtime.executor(), runtime.configuration().security.jwt, schedule},
+                di.shared<application::managed_repository<system::sys_user>>(),
+                di.shared<security::jwt_session_store>(), di.shared<system::login_guard>(),
+                di.get<decoy_password>().encoded, di.shared<system::login_history_service>(),
+                system::auth_service_options{
+                    .default_registration_role = options->default_registration_role,
+                    .guest_email_domain = options->guest_email_domain,
+                });
+        });
+    auto settings = std::make_shared<system::runtime_settings>();
+    settings->items = {
+        {"application.name", context.configuration.name},
+        {"http.port", std::to_string(context.configuration.http.port)},
+        {"management.port", std::to_string(context.configuration.management.port)},
+        {"security.jwt.expires_in_seconds", std::to_string(jwt.expires_in_seconds)},
+        {"security.jwt.session_idle_seconds", std::to_string(jwt.session_idle_seconds)},
+        {"identity.principal_cache_seconds", std::to_string(options->principal_cache_seconds)},
+    };
+    context.components.instance(std::move(settings));
     return {};
 }
 
@@ -286,90 +311,39 @@ auto make_inspection_resolver(const application::component_container& components
     };
 }
 
-auto identity_dependencies(application::composition_context& context) -> identity_bindings
-{
-    const auto& components = context.components;
-    const auto options = components
-                             .get<application::options_monitor<identity_options>>(
-                                 identity_section)
-                             .current();
-    std::shared_ptr<const cnetboot::framework::web::edge_options> edge;
-    try
-    {
-        edge = components
-                   .get<application::options_monitor<
-                       cnetboot::framework::web::edge_options>>(
-                       cnetboot::framework::web::edge_section_name)
-                   .current();
-    }
-    catch (...)
-    {
-        edge = std::make_shared<const cnetboot::framework::web::edge_options>(
-            cnetboot::framework::web::edge_options{
-                .trusted_proxies = {"127.0.0.1"},
-            });
-    }
-    auto users = components.shared<application::managed_repository<system::sys_user>>();
-    auto authorization = components.shared<system::permission_service>();
-    auto sessions = components.shared<security::jwt_session_store>();
-    auto login_history = std::make_shared<system::login_history_service>(
-        [&runtime = context.runtime](std::string_view endpoint, std::string_view ip) {
-            return cnetboot::framework::integration::resolve_ip_geolocation(runtime, endpoint, ip);
-        },
-        components.shared<application::managed_repository<system::sys_login_history>>(),
-        options->ip_geolocation_endpoint);
+} // namespace
 
+auto identity_module::prepare(application::composition_context& context)
+    -> std::expected<void, std::string>
+{
+    namespace web = cnetboot::framework::web;
+    const auto& di = context.components;
+    const auto options = di.get<application::options_monitor<identity_options>>(identity_section).current();
+    const auto edge = di.get<application::options_monitor<web::edge_options>>(web::edge_section_name).current();
     context.middleware.push_back(security::jwt_security(security::jwt_security_options{
         .settings = &context.configuration.security.jwt,
         .executor = &context.runtime.executor(),
-        .sessions = sessions,
-        .load_principal = principal_loader_fn{users, authorization},
+        .sessions = di.shared<security::jwt_session_store>(),
+        .load_principal = principal_loader_fn{
+            di.shared<application::managed_repository<system::sys_user>>(),
+            di.shared<system::permission_service>()},
         .trusted_proxies = edge->trusted_proxies,
         .principal_cache_ttl = std::chrono::seconds{options->principal_cache_seconds},
     }));
     context.middleware.push_back(security::authorization_middleware());
-
-    auto authentication = std::make_shared<system::auth_service>(
-        system::auth_dependencies{context.runtime.executor(), context.configuration.security.jwt,
-            [&runtime = context.runtime](std::string name, application::supervised_task task) {
-                application::recovery_policy once;
-                once.budget = std::chrono::milliseconds::zero();
-                return runtime.spawn_managed(std::move(name), std::move(task), once, false);
-            }}, users, sessions, components.shared<system::login_guard>(),
-        components.get<decoy_password>().encoded, login_history,
-        system::auth_service_options{
-            .default_registration_role = options->default_registration_role,
-            .guest_email_domain = options->guest_email_domain,
-        });
-    identity_bindings bindings;
-    bindings.auth = {.service = std::move(authentication), .edge = edge};
-    bindings.inspection.sessions = system::session_inspection_service{sessions, login_history};
-    bindings.inspection.settings = {{"application.name", context.configuration.name},
-         {"http.port", std::to_string(context.configuration.http.port)},
-         {"management.port", std::to_string(context.configuration.management.port)},
-         {"security.jwt.expires_in_seconds",
-             std::to_string(context.configuration.security.jwt.expires_in_seconds)},
-         {"security.jwt.session_idle_seconds",
-             std::to_string(context.configuration.security.jwt.session_idle_seconds)},
-         {"identity.principal_cache_seconds",
-             std::to_string(options->principal_cache_seconds)}};
-    bindings.auth.permissions = std::move(authorization);
-    return bindings;
+    return {};
 }
-} // namespace
 
-void identity_module::bind(module_builder& builder) const
+void identity_module::bind(module_builder& module)
 {
-    auto deps = builder.runtime_dependencies(identity_dependencies);
-    deps.auth.openapi = builder.openapi;
-    auto users = builder.request_factory(make_users_resolver);
-    auto roles = builder.request_factory(make_roles_resolver);
-    auto inspection = builder.request_factory(make_inspection_resolver);
-    system::declare_auth_routes(builder.routes, std::move(deps.auth), builder.mode());
-    system::declare_user_routes(builder.routes, std::move(users), builder.openapi);
-    system::declare_role_routes(builder.routes, std::move(roles), builder.openapi);
-    system::declare_inspection_queries(builder.routes, std::move(inspection), builder.openapi);
-    system::declare_session_routes(builder.routes, std::move(deps.inspection), builder.openapi);
+    namespace web = cnetboot::framework::web;
+    system::bind_auth(module.service<system::auth_service>(), module.options<web::edge_options>(web::edge_section_name));
+    system::bind_permissions(module.service<system::permission_service>());
+    system::bind_users(module.scoped_service<system::user_service>(make_users_resolver));
+    system::bind_roles(module.scoped_service<system::role_service>(make_roles_resolver));
+    system::bind_inspection(module.scoped_service<system::system_inspection_service>(make_inspection_resolver));
+    system::bind_sessions(module.service<system::session_inspection_service>(),
+        module.service<system::runtime_settings>());
 }
 
 } // namespace cnetboot::bootstrap

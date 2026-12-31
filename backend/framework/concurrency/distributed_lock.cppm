@@ -4,6 +4,7 @@
 export module cnetboot.framework.concurrency.distributed_lock;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetboot.framework.error;
 import cnetboot.framework.concurrency.lease_renewal;
 import cnetmod.coro.task;
@@ -58,7 +59,7 @@ private:
         std::chrono::steady_clock::time_point expires_at;
     };
 
-    std::mutex mutex_;
+    cnetmod::async_mutex mutex_;
     std::unordered_map<std::string, entry> entries_;
 };
 

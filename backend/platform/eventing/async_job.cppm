@@ -2,6 +2,7 @@
 export module cnetboot.framework.saas.async_job;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.saas.tenant_capsule;
@@ -82,20 +83,22 @@ public:
             cnetboot::framework::error::error_code>>;
 
     [[nodiscard]] auto find(const tenant_scope& scope, std::string_view job_id) const
-        -> std::expected<async_job_record, cnetboot::framework::error::error_code>;
+        -> cnetmod::task<std::expected<async_job_record, cnetboot::framework::error::error_code>>;
 
-    auto request_cancel(const tenant_scope& scope, std::string_view job_id) -> bool;
+    auto request_cancel(const tenant_scope& scope, std::string_view job_id) -> cnetmod::task<bool>;
 
 private:
     struct job_entry
     {
         async_job_record record;
-        bool cancel_requested{false};
+        std::atomic_bool cancel_requested{};
+        std::atomic_int progress{};
+        std::atomic_int64_t updated{};
     };
 
     drain_tracker* drain_{nullptr};
-    mutable std::shared_mutex mutex_;
-    std::map<std::string, job_entry, std::less<>> jobs_;
+    mutable cnetmod::async_shared_mutex state_;
+    std::map<std::string, std::shared_ptr<job_entry>, std::less<>> jobs_;
     std::atomic<std::uint64_t> sequence_{0};
 };
 

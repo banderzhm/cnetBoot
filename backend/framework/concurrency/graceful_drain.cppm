@@ -2,9 +2,12 @@
 export module cnetboot.framework.saas.graceful_drain;
 
 import std;
+import cnetmod.coro.task;
+import cnetmod.coro.cancel;
+import cnetmod.io.io_context;
+import cnetmod.executor.async_op;
 
 export namespace cnetboot::framework::saas {
-
 
 class drain_tracker
 {
@@ -13,14 +16,13 @@ public:
     {
     public:
         guard() noexcept = default;
-        explicit guard(drain_tracker* owner) noexcept : owner_{owner} {}
+
         guard(const guard&) = delete;
         auto operator=(const guard&) -> guard& = delete;
 
         guard(guard&& other) noexcept
             : owner_{std::exchange(other.owner_, nullptr)}
-        {
-        }
+        {}
 
         auto operator=(guard&& other) noexcept -> guard&
         {
@@ -32,9 +34,16 @@ public:
             return *this;
         }
 
-        ~guard() { release(); }
+        ~guard()
+        {
+            release();
+        }
 
     private:
+        friend class drain_tracker;
+        explicit guard(drain_tracker* owner) noexcept
+            : owner_{owner}
+        {}
         void release() noexcept
         {
             if (owner_ != nullptr)
@@ -46,56 +55,58 @@ public:
 
     [[nodiscard]] auto try_enter() noexcept -> std::optional<guard>
     {
-        std::scoped_lock lock{mutex_};
-        if (draining_)
-            return std::nullopt;
-        ++in_flight_;
-        return guard{this};
+        auto value = state_.load();
+        while (value < closing - 1)
+        {
+            if (state_.compare_exchange_weak(value, value + 1))
+                return guard{this};
+        }
+        return std::nullopt;
     }
 
     void begin_drain() noexcept
     {
-        std::scoped_lock lock{mutex_};
-        draining_ = true;
-        if (in_flight_ == 0)
-            cv_.notify_all();
+        if (state_.fetch_or(closing) == 0)
+            drained_.request_stop();
     }
 
     [[nodiscard]] auto draining() const noexcept -> bool
     {
-        std::scoped_lock lock{mutex_};
-        return draining_;
+        return (state_.load() & closing) != 0;
     }
-
     [[nodiscard]] auto in_flight() const noexcept -> std::size_t
     {
-        std::scoped_lock lock{mutex_};
-        return in_flight_;
+        return state_.load() & (closing - 1);
     }
 
-    [[nodiscard]] auto wait_drained(std::chrono::milliseconds timeout) -> bool
+    [[nodiscard]] auto wait_drained(std::chrono::milliseconds timeout) -> cnetmod::task<bool>
     {
-        std::unique_lock lock{mutex_};
-        return cv_.wait_for(lock, timeout, [this]() noexcept
-        {
-            return draining_ && in_flight_ == 0;
-        });
+        if (state_.load() == closing)
+            co_return true;
+        if (timeout.count() <= 0)
+            co_return false;
+        auto* io = cnetmod::io_context::current();
+        if (!io)
+            throw std::logic_error("Waiting for active requests requires a running io_context");
+        cnetmod::cancel_token token;
+        std::stop_callback done{drained_.get_token(), [&token]() noexcept { token.cancel(); }};
+        if (!token.is_cancelled())
+            (void)co_await cnetmod::async_timer_wait(*io, timeout, token);
+        co_return state_.load() == closing;
     }
 
 private:
     void leave() noexcept
     {
-        std::scoped_lock lock{mutex_};
-        if (in_flight_ > 0)
-            --in_flight_;
-        if (draining_ && in_flight_ == 0)
-            cv_.notify_all();
+        if (state_.fetch_sub(1) == closing + 1)
+            drained_.request_stop();
     }
 
-    mutable std::mutex mutex_;
-    std::condition_variable cv_;
-    bool draining_{false};
-    std::size_t in_flight_{0};
+    // Admission and closure share one atomic transition. A late entrant cannot
+    // increment the count after shutdown observes zero.
+    static constexpr std::size_t closing = std::size_t{1} << (std::numeric_limits<std::size_t>::digits - 1);
+    std::atomic_size_t state_{};
+    std::stop_source drained_;
 };
 
 } // namespace cnetboot::framework::saas

@@ -17,13 +17,6 @@ import cnetboot.chat.service.chat_service;
 import cnetboot.framework.error;
 import cnetboot.framework.web.api_router;
 import cnetboot.framework.web.openapi;
-export import cnetboot.framework.web.request_service;
-
-export namespace cnetboot::chat {
-
-using chat_service_resolver = cnetboot::framework::web::request_service<std::unique_ptr<chat_service>>;
-
-} // namespace cnetboot::chat
 
 export namespace cnetboot::chat::detail {
 
@@ -54,21 +47,10 @@ struct session_resource
     {
         return security::audit_actor_from(req, security::current_principal(req));
     }
-    static auto create(const body& v) -> chat_session_create_request
-    {
-        return {.category = v.category.value_or(""), .title = v.title.value_or(""),
-            .system_prompt = v.systemPrompt.value_or(""), .model = v.model.value_or(""),
-            .temperature = v.temperature.value_or(default_temperature), .has_temperature = v.temperature.has_value()};
-    }
-    static auto patch(const body& v) -> chat_session_patch
-    {
-        return {.has_title = v.title.has_value(), .has_system_prompt = v.systemPrompt.has_value(),
-            .has_model = v.model.has_value(), .has_temperature = v.temperature.has_value(),
-            .title = v.title.value_or(""), .system_prompt = v.systemPrompt.value_or(""),
-            .model = v.model.value_or(""), .temperature = v.temperature.value_or(default_temperature)};
-    }
+    static constexpr auto create = &chat_service::create_command;
+    static constexpr auto patch = &chat_service::patch_command;
     static auto query(framework::pagination::page_request page_request, std::string category)
-        -> chat_session_query { return {std::move(category), page_request}; }
+        -> dto::chat_session_query { return {std::move(category), page_request}; }
     static auto project(const chat_session& row) { return dto::project(row); }
     static auto project_page(const framework::pagination::page_result<chat_session>& rows)
     {

@@ -64,8 +64,9 @@ public:
                   request_seq_, step, kind, detail);
         if (capture_lines_)
         {
-            std::scoped_lock lock{mutex_};
-            lines_.push_back(line);
+            auto entry = std::make_shared<captured_line>(line, std::atomic_load(&lines_));
+            while (!std::atomic_compare_exchange_weak(&lines_, &entry->previous, entry))
+            {}
         }
         return line;
     }
@@ -74,8 +75,11 @@ public:
 
     [[nodiscard]] auto captured_lines() const -> std::vector<std::string>
     {
-        std::scoped_lock lock{mutex_};
-        return lines_;
+        std::vector<std::string> result;
+        for (auto entry = std::atomic_load(&lines_); entry; entry = entry->previous)
+            result.push_back(entry->text);
+        std::ranges::reverse(result);
+        return result;
     }
 
 private:
@@ -83,9 +87,13 @@ private:
     bool verbose_{false};
     std::size_t max_body_bytes_{1024};
     mutable std::atomic<std::uint32_t> step_seq_{0};
-    bool capture_lines_{false};
-    mutable std::mutex mutex_;
-    mutable std::vector<std::string> lines_;
+    std::atomic_bool capture_lines_{false};
+    struct captured_line
+    {
+        std::string text;
+        std::shared_ptr<captured_line> previous;
+    };
+    mutable std::shared_ptr<captured_line> lines_;
 };
 
 /// Redacts sensitive JSON string values (password/secret/token/apiKey) and truncates long payloads.

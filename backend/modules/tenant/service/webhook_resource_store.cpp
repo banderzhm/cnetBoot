@@ -1,12 +1,13 @@
 module cnetboot.tenant.service.webhook_resource_store;
 
 import std;
+import cnetmod.coro.shared_mutex;
 import cnetmod.coro.task;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
 import cnetboot.framework.time;
 import cnetboot.tenant.domain.tenant_record;
-import cnetboot.tenant.domain.tenant_persistence;
+import cnetboot.tenant.mapper.webhook_mapper;
 
 namespace cnetboot::tenant {
 
@@ -21,7 +22,8 @@ auto webhook_resource_store::list(std::string_view tenant_id,
         .page_size = q.page.page_size,
     };
     const auto offset = q.page.offset();
-    std::shared_lock lock{mutex_};
+    co_await state_guard_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
     for (const auto& [_, row] : rows_)
     {
         if (row.tenant_id != tenant_id)
@@ -44,7 +46,8 @@ auto webhook_resource_store::find(std::string_view tenant_id, const std::string&
         std::optional<saas_webhook_record>,
         cnetboot::framework::error::error_code>>
 {
-    std::shared_lock lock{mutex_};
+    co_await state_guard_.lock_shared();
+    cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
     const auto it = rows_.find(id);
     if (it == rows_.end() || it->second.tenant_id != tenant_id)
         co_return std::optional<saas_webhook_record>{std::nullopt};
@@ -69,7 +72,8 @@ auto webhook_resource_store::save(saas_webhook_record entity, bool is_create)
     if (repository_ && !(co_await repository_->save_webhook(entity)))
         co_return std::unexpected{cnetboot::framework::error::error_code::system_internal_error};
     {
-        std::unique_lock lock{mutex_};
+        co_await state_guard_.lock();
+        cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
         rows_[entity.subscription_id] = entity;
     }
     co_return entity;
@@ -85,7 +89,7 @@ auto webhook_resource_store::patch(saas_webhook_record row, bool endpoint, bool 
         if (!*saved) co_return std::unexpected{framework::error::error_code::request_not_found};
         row = std::move(**saved);
     }
-    hydrate(row);
+    co_await hydrate(row);
     co_return row;
 }
 
@@ -93,20 +97,23 @@ auto webhook_resource_store::remove(std::string_view tenant_id, const std::strin
     -> cnetmod::task<std::expected<bool, cnetboot::framework::error::error_code>>
 {
     {
-        std::shared_lock lock{mutex_};
+        co_await state_guard_.lock_shared();
+        cnetmod::async_shared_lock_guard access{state_guard_, std::adopt_lock};
         const auto it = rows_.find(id);
         if (it == rows_.end() || it->second.tenant_id != tenant_id)
             co_return false;
     }
     if (repository_ && !(co_await repository_->remove_webhook(id)))
         co_return std::unexpected{cnetboot::framework::error::error_code::system_internal_error};
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     co_return rows_.erase(id) != 0;
 }
 
-void webhook_resource_store::hydrate(saas_webhook_record entity)
+auto webhook_resource_store::hydrate(saas_webhook_record entity) -> cnetmod::task<void>
 {
-    std::unique_lock lock{mutex_};
+    co_await state_guard_.lock();
+    cnetmod::async_unique_lock_guard access{state_guard_, std::adopt_lock};
     rows_[entity.subscription_id] = std::move(entity);
 }
 

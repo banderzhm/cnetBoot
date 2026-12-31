@@ -2,6 +2,7 @@
 module cnetboot.framework.saas.gas_meter;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
@@ -11,8 +12,8 @@ namespace {
 
 using cnetboot::framework::now_ms;
 
-[[nodiscard]] auto scaled_bps(std::int64_t base, std::int64_t multiplier_bps,
-    bool apply) noexcept -> std::int64_t
+[[nodiscard]] auto scaled_bps(std::int64_t base, std::int64_t multiplier_bps, bool apply) noexcept
+    -> std::int64_t
 {
     if (!apply || multiplier_bps <= 10000)
         return base;
@@ -21,8 +22,8 @@ using cnetboot::framework::now_ms;
 
 } // namespace
 
-auto gas_pricing::chunk_estimate(std::size_t bytes, bool is_reasoning,
-    bool fast_mode) const noexcept -> std::int64_t
+auto gas_pricing::chunk_estimate(std::size_t bytes, bool is_reasoning, bool fast_mode) const noexcept
+    -> std::int64_t
 {
     if (bytes == 0)
         return 0;
@@ -33,11 +34,14 @@ auto gas_pricing::chunk_estimate(std::size_t bytes, bool is_reasoning,
     return scaled_bps(base, fast_mode_multiplier_bps, fast_mode);
 }
 
-auto gas_pricing::exact_cost(int tokens_in, int tokens_out, int reasoning_tokens,
-    bool fast_mode) const noexcept -> std::int64_t
+auto gas_pricing::exact_cost(int tokens_in, int tokens_out, int reasoning_tokens, bool fast_mode)
+    const noexcept -> std::int64_t
 {
-    const auto in_cost = tokens_in > 0 ? (static_cast<std::int64_t>(tokens_in) * input_per_1k + 999) / 1000 : 0;
-    const auto out_cost = tokens_out > 0 ? (static_cast<std::int64_t>(tokens_out) * output_per_1k + 999) / 1000 : 0;
+    const auto in_cost = tokens_in > 0 ? (static_cast<std::int64_t>(tokens_in) * input_per_1k + 999) / 1000
+                                       : 0;
+    const auto out_cost = tokens_out > 0
+        ? (static_cast<std::int64_t>(tokens_out) * output_per_1k + 999) / 1000
+        : 0;
     const auto reason_cost = reasoning_tokens > 0
         ? (static_cast<std::int64_t>(reasoning_tokens) * reasoning_per_1k + 999) / 1000
         : 0;
@@ -48,16 +52,14 @@ gas_lease::gas_lease(gas_bank* bank, gas_reservation reservation) noexcept
     : bank_{bank},
       reservation_{std::move(reservation)},
       settled_{bank == nullptr}
-{
-}
+{}
 
 gas_lease::gas_lease(gas_lease&& other) noexcept
     : bank_{std::exchange(other.bank_, nullptr)},
       reservation_{std::move(other.reservation_)},
       consumed_{std::exchange(other.consumed_, 0)},
       settled_{std::exchange(other.settled_, true)}
-{
-}
+{}
 
 auto gas_lease::operator=(gas_lease&& other) noexcept -> gas_lease&
 {
@@ -79,9 +81,18 @@ gas_lease::~gas_lease()
         bank_->abandon(reservation_, consumed_);
 }
 
-auto gas_lease::reservation() const noexcept -> const gas_reservation& { return reservation_; }
-auto gas_lease::consumed() const noexcept -> std::int64_t { return consumed_; }
-auto gas_lease::settled() const noexcept -> bool { return settled_; }
+auto gas_lease::reservation() const noexcept -> const gas_reservation&
+{
+    return reservation_;
+}
+auto gas_lease::consumed() const noexcept -> std::int64_t
+{
+    return consumed_;
+}
+auto gas_lease::settled() const noexcept -> bool
+{
+    return settled_;
+}
 
 auto gas_lease::remaining() const noexcept -> std::int64_t
 {
@@ -113,69 +124,90 @@ auto gas_lease::settle(std::int64_t actual_gas) -> cnetmod::task<void>
     co_await bank_->settle(reservation_, std::max<std::int64_t>(0, actual_gas));
 }
 
-in_memory_gas_bank::in_memory_gas_bank(ledger_sink sink) noexcept
+in_memory_gas_bank::in_memory_gas_bank(ledger_sink sink)
     : sink_{std::move(sink)}
+{}
+
+auto in_memory_gas_bank::account_for(std::string_view id) -> std::shared_ptr<account_cell>
 {
+    auto view = accounts_.read();
+    if (auto it = view->find(id); it != view->end())
+        return it->second;
+    auto created = std::make_shared<account_cell>();
+    if (accounts_.update([&](auto& next) { return next.try_emplace(std::string{id}, created).second; }))
+        return created;
+    return accounts_.read()->find(id)->second;
 }
 
 void in_memory_gas_bank::credit(std::string_view tenant_id, std::int64_t amount)
 {
-    if (tenant_id.empty() || amount <= 0)
-        return;
-    std::scoped_lock lock{mutex_};
-    accounts_[std::string{tenant_id}].balance += amount;
+    if (!tenant_id.empty() && amount > 0)
+        account_for(tenant_id)->update([&](auto& account) { account.balance += amount; });
 }
 
 auto in_memory_gas_bank::clawback(std::string_view tenant_id, std::int64_t amount) -> std::int64_t
 {
-    if (tenant_id.empty() || amount <= 0)
+    auto view = accounts_.read();
+    auto it = view->find(tenant_id);
+    if (tenant_id.empty() || amount <= 0 || it == view->end())
         return 0;
-    std::scoped_lock lock{mutex_};
-    const auto it = accounts_.find(tenant_id);
-    if (it == accounts_.end() || it->second.balance <= 0)
-        return 0;
-    const auto reclaimed = std::min(it->second.balance, amount);
-    it->second.balance -= reclaimed;
+    std::int64_t reclaimed{};
+    it->second->update([&](auto& account) {
+        reclaimed = std::min(account.balance, amount);
+        account.balance -= reclaimed;
+        return reclaimed > 0;
+    });
     return reclaimed;
 }
 
 auto in_memory_gas_bank::balance(std::string_view tenant_id) const -> std::int64_t
 {
-    std::scoped_lock lock{mutex_};
-    const auto it = accounts_.find(tenant_id);
-    return it != accounts_.end() ? it->second.balance : 0;
+    auto view = accounts_.read();
+    auto it = view->find(tenant_id);
+    return it != view->end() ? it->second->read()->balance : 0;
 }
 
 auto in_memory_gas_bank::active_streams(std::string_view tenant_id) const -> std::uint32_t
 {
-    std::scoped_lock lock{mutex_};
-    const auto it = accounts_.find(tenant_id);
-    return it != accounts_.end() ? it->second.active : 0;
+    auto view = accounts_.read();
+    auto it = view->find(tenant_id);
+    return it != view->end() ? it->second->read()->active : 0;
 }
 
-auto in_memory_gas_bank::reserve(const tenant_scope& scope,
-    std::int64_t estimated_gas, std::string reference)
-    -> cnetmod::task<std::expected<gas_reservation, gas_error>>
+auto in_memory_gas_bank::reserve(
+    const tenant_scope& scope,
+    std::int64_t estimated_gas,
+    std::string reference) -> cnetmod::task<std::expected<gas_reservation, gas_error>>
 {
     if (estimated_gas < 0)
         co_return std::unexpected{gas_error::invalid_request};
 
     const auto& caps = scope.capsule();
-    const auto id = std::format("gas-{}-{}", caps.tenant_id,
+    const auto id = std::format(
+        "gas-{}-{}",
+        caps.tenant_id,
         sequence_.fetch_add(1, std::memory_order_relaxed) + 1);
 
-    std::scoped_lock lock{mutex_};
-    auto& account = accounts_[caps.tenant_id];
-    if (caps.max_concurrent_streams > 0 && account.active >= caps.max_concurrent_streams)
-        co_return std::unexpected{gas_error::concurrency_limit_exceeded};
-
-    if (!caps.gas_exempt)
-    {
-        if (account.balance < estimated_gas)
-            co_return std::unexpected{gas_error::insufficient_gas};
-        account.balance -= estimated_gas;
-    }
-    ++account.active;
+    gas_error error{};
+    if (!account_for(caps.tenant_id)->update([&](auto& account) {
+            if (caps.max_concurrent_streams > 0 && account.active >= caps.max_concurrent_streams)
+            {
+                error = gas_error::concurrency_limit_exceeded;
+                return false;
+            }
+            if (!caps.gas_exempt)
+            {
+                if (account.balance < estimated_gas)
+                {
+                    error = gas_error::insufficient_gas;
+                    return false;
+                }
+                account.balance -= estimated_gas;
+            }
+            ++account.active;
+            return true;
+        }))
+        co_return std::unexpected{error};
 
     co_return gas_reservation{
         .reservation_id = id,
@@ -186,22 +218,21 @@ auto in_memory_gas_bank::reserve(const tenant_scope& scope,
     };
 }
 
-void in_memory_gas_bank::finalize_locked(const gas_reservation& reservation,
-    std::int64_t actual_gas, std::optional<ledger_entry>& emitted)
+void in_memory_gas_bank::finalize(
+    const gas_reservation& reservation,
+    std::int64_t actual_gas,
+    std::optional<ledger_entry>& emitted)
 {
-    auto& account = accounts_[reservation.tenant_id];
-    if (account.active > 0)
-        --account.active;
-
     const auto clamped_actual = reservation.exempt
         ? std::int64_t{0}
         : std::clamp<std::int64_t>(actual_gas, 0, reservation.reserved_gas);
 
-    if (!reservation.exempt)
-    {
-        const auto refund = reservation.reserved_gas - clamped_actual;
-        account.balance += refund;
-    }
+    account_for(reservation.tenant_id)->update([&](auto& account) {
+        if (account.active > 0)
+            --account.active;
+        if (!reservation.exempt)
+            account.balance += reservation.reserved_gas - clamped_actual;
+    });
 
     if (sink_ && clamped_actual > 0)
     {
@@ -217,27 +248,20 @@ void in_memory_gas_bank::finalize_locked(const gas_reservation& reservation,
     }
 }
 
-auto in_memory_gas_bank::settle(const gas_reservation& reservation,
-    std::int64_t actual_gas) -> cnetmod::task<void>
+auto in_memory_gas_bank::settle(const gas_reservation& reservation, std::int64_t actual_gas)
+    -> cnetmod::task<void>
 {
     std::optional<ledger_entry> emitted;
-    {
-        std::scoped_lock lock{mutex_};
-        finalize_locked(reservation, actual_gas, emitted);
-    }
+    finalize(reservation, actual_gas, emitted);
     if (emitted && sink_)
         sink_(*emitted);
     co_return;
 }
 
-void in_memory_gas_bank::abandon(const gas_reservation& reservation,
-    std::int64_t consumed_gas) noexcept
+void in_memory_gas_bank::abandon(const gas_reservation& reservation, std::int64_t consumed_gas) noexcept
 {
     std::optional<ledger_entry> emitted;
-    {
-        std::scoped_lock lock{mutex_};
-        finalize_locked(reservation, consumed_gas, emitted);
-    }
+    finalize(reservation, consumed_gas, emitted);
     if (emitted && sink_)
         sink_(*emitted);
 }

@@ -95,11 +95,12 @@ public:
         return service_api{api_router{routes, std::move(schema)}};
     }
 
-    static auto bind(api_router api, route_mode mode, std::shared_ptr<Service> service) -> service_api
-    {
-        if (mode == route_mode::contract) return service_api{std::move(api)};
-        return service_api{std::move(api), std::move(service)};
-    }
+    // Transport-specific routes share the same router and service lifetime.
+    auto router() noexcept -> api_router& { return api_; }
+    auto instance() const noexcept -> const std::shared_ptr<Service>&
+        requires std::same_as<Resolver, std::nullptr_t> { return service_; }
+    auto resolver() const noexcept -> const Resolver&
+        requires (!std::same_as<Resolver, std::nullptr_t>) { return resolve_; }
 
     auto crud() -> service_api& requires requires { typename Service::resource_spec; }
     {

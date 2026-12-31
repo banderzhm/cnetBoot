@@ -1,6 +1,7 @@
 export module cnetboot.system.service.system_inspection_service;
 
 import std;
+import cnetboot.system.dto.inspection_dto;
 import cnetmod.application;
 import cnetmod.coro.task;
 import cnetboot.framework.audit.record;
@@ -18,19 +19,16 @@ public:
         cnetmod::application::managed_repository<cnetboot::framework::audit_log_record> audit_logs);
 
     [[nodiscard]] auto permissions()
-        -> cnetmod::task<std::expected<std::vector<sys_menu>,
-            cnetboot::framework::error::error_code>>;
-
-    [[nodiscard]] auto audit_page(
-        cnetboot::framework::pagination::page_request page,
-        std::optional<std::int64_t> user_id, std::string_view action,
-        std::string_view resource)
-        -> cnetmod::task<std::expected<
-            cnetboot::framework::pagination::page_result<
-                cnetboot::framework::audit_log_record>,
-            cnetboot::framework::error::error_code>>;
+        -> cnetmod::task<std::expected<std::vector<admin_permission>, framework::error::error_code>>;
+    [[nodiscard]] auto permission_tree()
+        -> cnetmod::task<std::expected<std::vector<admin_permission_tree>, framework::error::error_code>>;
+    [[nodiscard]] auto audit_page(framework::pagination::page_request page, audit_filter filters)
+        -> cnetmod::task<std::expected<audit_page_response, framework::error::error_code>>;
 
 private:
+    auto load_menus()
+        -> cnetmod::task<std::expected<std::vector<sys_menu>, framework::error::error_code>>;
+
     cnetmod::application::managed_repository<sys_menu> menus_;
     cnetmod::application::managed_repository<cnetboot::framework::audit_log_record> audit_logs_;
 };

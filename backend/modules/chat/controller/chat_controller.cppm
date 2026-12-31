@@ -15,20 +15,11 @@ import cnetboot.framework.web.openapi;
 
 export namespace cnetboot::chat {
 
-
-void declare_chat_routes(
-    cnetmod::http::router &routes,
-    cnetboot::chat::chat_service_resolver resolve_chat,
-    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi = {});
-
 template<class Resolve>
-void declare_chat_routes(cnetmod::http::router& routes, Resolve resolver,
-    std::shared_ptr<cnetboot::framework::web::openapi_builder> openapi = {})
+void bind_chat(cnetboot::framework::web::service_api<chat_service, Resolve> service)
 {
-    namespace web = cnetboot::framework::web;
-    web::api_router api{routes, std::move(openapi)};
-    web::service_api<chat_service>::scoped(api, resolver).template crud<detail::session_resource>();
-    detail::bind_messages(api, std::move(resolver));
+    service.template crud<detail::session_resource>();
+    detail::bind_messages(service);
 }
 
 } // namespace cnetboot::chat

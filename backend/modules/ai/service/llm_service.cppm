@@ -8,6 +8,8 @@ import cnetboot.ai.domain.llm_contract;
 
 export namespace cnetboot::ai {
 
+using llm_delta_sink = std::function<cnetmod::task<bool>(std::string_view)>;
+
 
 class llm_service
 {

@@ -2,6 +2,7 @@
 module cnetboot.framework.saas.event_spine;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetboot.framework.time;
 import cnetboot.framework.saas.tenant_capsule;
@@ -30,8 +31,7 @@ void event_spine::add_reactor(event_reactor reactor)
 {
     if (reactor.name.empty() || !reactor.handler)
         return;
-    std::unique_lock lock{mutex_};
-    reactors_.push_back(std::move(reactor));
+    reactors_.update([&](auto& next) { next.push_back(reactor); });
 }
 
 auto event_spine::publish(const tenant_scope& scope, tenant_event event)
@@ -46,8 +46,8 @@ auto event_spine::publish(const tenant_scope& scope, tenant_event event)
 
     std::vector<event_reactor> matched;
     {
-        std::shared_lock lock{mutex_};
-        for (const auto& reactor : reactors_)
+        const auto reactors = reactors_.read();
+        for (const auto& reactor : *reactors)
             if (topic_matches(reactor.topic_pattern, event.event_type))
                 matched.push_back(reactor);
     }

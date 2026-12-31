@@ -5,11 +5,13 @@ module;
 export module cnetboot.chat.service.chat_service;
 
 import std;
+import cnetboot.chat.dto.chat_message_dto;
+import cnetboot.chat.dto.chat_session_dto;
 import cnetmod.coro.generator;
 import cnetmod.coro.task;
 import cnetmod.json;
 export import cnetboot.chat.domain.chat_domain;
-import cnetboot.chat.domain.chat_repository;
+import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.framework.pagination;
@@ -62,6 +64,14 @@ using chat_stream_event = std::variant<
     cnetboot::ai::stream_error>;
 
 
+using message_delivery = std::variant<dto::chat_turn_response, cnetmod::async_generator<chat_stream_event>>;
+
+struct message_failure
+{
+    error::error_code code;
+    std::string detail;
+};
+
 struct chat_options
 {
     std::size_t history_limit{cnetboot::chat::default_history_limit};
@@ -87,7 +97,7 @@ struct chat_context_assembly
 class chat_service
 {
 public:
-    chat_service(std::unique_ptr<chat_repository> repository, cnetboot::ai::llm_service& llm,
+    chat_service(std::unique_ptr<chat_mapper> mapper, cnetboot::ai::llm_service& llm,
         cnetboot::framework::audit_log_service* audit, chat_options options);
 
     chat_service(const chat_service&) = delete;
@@ -105,7 +115,7 @@ public:
         -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error::error_code>>;
 
 
-    [[nodiscard]] auto list_sessions(const cnetboot::chat::chat_session_query& query)
+    [[nodiscard]] auto list_sessions(const dto::chat_session_query& query)
         -> cnetmod::task<std::expected<pagination::page_result<cnetboot::chat::chat_session>,
             error::error_code>>;
 
@@ -123,6 +133,15 @@ public:
         const cnetboot::framework::audit_actor& actor)
         -> cnetmod::task<std::expected<void, error::error_code>>;
 
+
+    static auto create_command(const dto::chat_session_request&) -> chat_session_create_request;
+    static auto patch_command(const dto::chat_session_request&) -> chat_session_patch;
+
+    [[nodiscard]] auto message_page(std::uint64_t session_id, pagination::page_request page)
+        -> cnetmod::task<std::expected<dto::chat_page_response<dto::chat_message_response>, error::error_code>>;
+
+    [[nodiscard]] auto submit_message(std::uint64_t session_id, dto::chat_message_request body,
+        framework::audit_actor actor) -> cnetmod::task<std::expected<message_delivery, message_failure>>;
 
     [[nodiscard]] auto list_messages(std::uint64_t session_id, const pagination::page_request& page)
         -> cnetmod::task<std::expected<pagination::page_result<cnetboot::chat::chat_message>,
@@ -171,14 +190,14 @@ private:
 
 
     [[nodiscard]] auto build_llm_request(const cnetboot::chat::chat_session& session,
-        const chat_message_request& request) const -> cnetmod::task<cnetboot::ai::llm_request>;
+        const send_message_command& request) const -> cnetmod::task<cnetboot::ai::llm_request>;
 
 
     [[nodiscard]] auto refresh_title(const cnetboot::chat::chat_session& session,
         std::string_view content, const cnetboot::framework::audit_actor& actor)
         -> cnetmod::task<std::expected<cnetboot::chat::chat_session, error::error_code>>;
 
-    std::unique_ptr<chat_repository> mapper_;
+    std::unique_ptr<chat_mapper> mapper_;
     cnetboot::ai::llm_service* llm_;
     cnetboot::framework::audit_log_service* audit_{nullptr};
     chat_options options_{};

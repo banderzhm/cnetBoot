@@ -33,7 +33,7 @@ namespace {
 
 } // namespace
 
-user_service::user_service(std::unique_ptr<user_repository> users)
+user_service::user_service(std::unique_ptr<user_mapper> users)
     : users_{std::move(users)}
 {
     if (!users_) throw std::invalid_argument{"user service requires a repository"};

@@ -1,6 +1,6 @@
 import std;
 import cnetmod.orm;
-import cnetboot.chat.mapper.chat_mapper;
+import cnetboot.chat.mapper.mysql_chat_mapper;
 import cnetboot.chat.domain.chat_record;
 
 namespace {

@@ -6,10 +6,10 @@ import cnetmod.orm;
 import cnetmod.protocol.http;
 import cnetboot.chat.controller.chat_route_context;
 import cnetboot.chat.controller.chat_controller;
-import cnetboot.chat.mapper.chat_mapper;
+import cnetboot.chat.mapper.mysql_chat_mapper;
 import cnetboot.chat.domain.chat_record;
 import cnetboot.chat.service.chat_service;
-import cnetboot.chat.domain.chat_repository;
+import cnetboot.chat.mapper.chat_mapper;
 import cnetboot.framework.audit;
 import cnetboot.framework.error;
 import cnetboot.ai.service.llm_service;
@@ -46,8 +46,6 @@ struct chat_service_resolver_fn
 
 } // namespace
 
-auto chat_module::name() const -> std::string_view { return "chat"; }
-
 void chat_module::configure_options(application::options_registry &options) {
   options.section<chat::chat_options>("chat").validate(
       [](const chat::chat_options &value) -> std::expected<void, std::string> {
@@ -61,23 +59,13 @@ void chat_module::configure_options(application::options_registry &options) {
       });
 }
 
-auto chat_module::register_components(
+auto chat_module::configure_components(
     application::registration_context &context)
     -> std::expected<void, std::string> {
-  const auto options = context.options.current<chat::chat_options>("chat");
   application::add_repository<chat::chat_session_record>(context.components,
                                                          soft_deleted_source());
   application::add_repository<chat::chat_message_record>(context.components,
                                                          soft_deleted_source());
-  context.components.singleton<chat_service_resolver_fn>(
-      [options](application::component_resolver &resolver) {
-        return std::make_shared<chat_service_resolver_fn>(
-            resolver.get<application::repository_factory<chat::chat_session_record>>(),
-            resolver.get<application::repository_factory<chat::chat_message_record>>(),
-            resolver.shared<cnetmod::orm::mapper_registry>(business_statements),
-            resolver.get<cnetboot::ai::llm_service>(),
-            resolver.get<cnetboot::framework::audit_log_service>(), *options);
-      });
   return {};
 }
 
@@ -89,12 +77,18 @@ auto chat_module::prepare(application::composition_context &context)
   return {};
 }
 
-void chat_module::bind(module_builder& builder) const
+void chat_module::bind(module_builder& module)
 {
-    auto resolve = builder.request_factory([](const application::component_container& di) {
-    return std::cref(di.get<chat_service_resolver_fn>());
-  });
-  chat::declare_chat_routes(builder.routes, std::move(resolve), builder.openapi);
+    chat::bind_chat(module.scoped_service<chat::chat_service>(
+        [](const application::component_container& di) {
+            return chat_service_resolver_fn{
+                di.get<application::repository_factory<chat::chat_session_record>>(),
+                di.get<application::repository_factory<chat::chat_message_record>>(),
+                di.shared<cnetmod::orm::mapper_registry>(business_statements),
+                di.get<cnetboot::ai::llm_service>(),
+                di.get<cnetboot::framework::audit_log_service>(),
+                *di.get<application::options_monitor<chat::chat_options>>("chat").current()};
+        }));
 }
 
 } // namespace cnetboot::bootstrap

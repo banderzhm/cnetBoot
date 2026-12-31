@@ -28,7 +28,7 @@ struct journal_entry
 
 
 /**
- * @brief Immutable double-entry financial ledger preserving global debit==credit balance.
+ * @brief Double-entry ledger value. The owning engine serializes updates and returns detached snapshots.
  */
 class billing_ledger
 {
@@ -47,10 +47,9 @@ public:
     [[nodiscard]] auto is_balanced(std::string_view currency) const -> bool;
 
 private:
-    mutable std::shared_mutex mutex_;
     std::vector<journal_entry> entries_;
     std::map<std::pair<std::string, std::string>, std::int64_t, std::less<>> balances_;
-    std::atomic<std::uint64_t> sequence_{0};
+    std::uint64_t sequence_{0};
 };
 
 } // namespace cnetboot::billing

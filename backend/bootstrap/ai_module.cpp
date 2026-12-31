@@ -25,15 +25,13 @@ namespace web = cnetboot::framework::web;
 
 } // namespace
 
-auto ai_module::name() const -> std::string_view { return "ai"; }
-
 void ai_module::configure_options(app::options_registry& options)
 {
     options.section<config::llm_options>(std::string{config::llm_section_name})
         .validate(config::validate_llm_options);
 }
 
-auto ai_module::register_components(app::registration_context& context)
+auto ai_module::configure_components(app::registration_context& context)
     -> std::expected<void, std::string>
 {
     auto& di = context.components;
@@ -68,12 +66,9 @@ auto ai_module::register_components(app::registration_context& context)
     return {};
 }
 
-void ai_module::bind(module_builder& builder) const
+void ai_module::bind(module_builder& module)
 {
-    auto directory = builder.shared<config::llm_directory>();
-    if (!directory && builder.mode() == web::route_mode::contract)
-        directory = std::make_shared<config::llm_directory>();
-    ai::declare_llm_routes(builder.routes, std::move(directory), builder.openapi);
+    ai::bind_llm(module.service<const config::llm_directory>());
 }
 
 } // namespace cnetboot::bootstrap

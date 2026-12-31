@@ -34,7 +34,7 @@ New product domains belong in `backend/modules/<bounded-context>/`, must be regi
 
 Business code must not depend on `application_runtime`, use runtime as a service locator, or use two-phase `attach()` initialization. Inject dependencies through constructors or explicit factories. Missing dependencies must fail Application construction before traffic is accepted.
 
-Use technical packages within each business context. Name files after their business responsibility. For example, `system/controller/user_controller.cppm` declares `cnetboot.system.controller.user_controller`. Use the same module in the matching implementation. Keep login and permission routes together in `system/controller/auth_controller.cpp`. Do not add parallel feature directories.
+Use technical packages within each business context. Name files after their business responsibility. For example, `system/controller/user_controller.cppm` declares `cnetboot.system.controller.user_controller`. Use the same module in the matching implementation. Keep login and permission routes together in `system/controller/auth_controller.cpp`. Do not add parallel feature directories. Within `billing/service/`, group the implementation units of `payment_rails` under `providers/` and those of `settlement_engine` under `settlement/`. Keep their existing C++ module names.
 
 Each business module uses sibling directories:
 
@@ -43,10 +43,11 @@ controller/  HTTP routes and transport adaptation (thin, api_router / resource_e
 dto/         request/response DTOs and transport projections
 service/     named use cases, transactions, and orchestration
 domain/      entities, value objects, rules, and ORM records (*_record.cppm)
-mapper/      repository implementations, XML, and persistence mapping
+mapper/      data access contracts, implementations, XML, and persistence mapping
 ```
 
-Dependency direction is `controller -> service -> domain <- mapper`; `bootstrap` may depend on all layers only for composition.
+Controllers call services. Services may import their own `mapper/<business>_mapper.cppm` interfaces. Bootstrap supplies concrete adapters. Domain contains only values, entities and synchronous rules. Keep transport types in DTO and persistence interfaces in Mapper.
+The repository architecture gate rejects standard blocking locks in business modules. For locking or waiting use only cnetmod coroutine locks or Channel. Keep Mapper filenames, module suffixes and public types identical, such as `user_mapper`. Name concrete adapters `mysql_user_mapper` or `redis_login_attempt_mapper`. Keep private mapping helpers under `mapper/detail/`. All repository-owned C++ sources, including tests, examples and headers, reject blocking mutexes, lock guards and condition variables without exemptions.
 
 - Controllers parse transport input, invoke one use case, and return a typed result. No SQL, permission algorithms, cache policy, or multi-component orchestration.
 - **Strict 5-layer directory discipline (enforced by `cnetboot_architecture_gate`)**: Every persistent business module (`system`, `chat`, `billing`, `tenant`, and any new domain module) MUST maintain all five sibling directories — `controller/`, `dto/`, `domain/`, `mapper/`, and `service/`:
@@ -99,7 +100,7 @@ recover -> request_id -> tracing -> metrics -> access_log -> cors
 ## End-to-End Checklist: Adding a New Business Module or Feature
 
 1. **Domain & Persistence**: Define `CNETMOD_MODEL` records (`tenant_id`, `dept_id`, `owner_user_id`) in `modules/<ctx>/domain/*.cppm` and append `backend/migrations/V0xx__<name>.sql`.
-2. **Service**: Implement named use cases in `modules/<ctx>/service/` using `managed_repository<T>` (1st-class) or XML mappers (2nd-class) with `tenant_scope` and hierarchical `data_scope`.
+2. **Mapper and Service**: Place data access contracts and implementations in `modules/<ctx>/mapper/`. Use typed repositories or XML with `tenant_scope` and hierarchical `data_scope`. Inject the contract into the named use case in `modules/<ctx>/service/`.
 3. **Controller**: Expose endpoints in `modules/<ctx>/controller/` via `api_router` or `service_api`, attach `dto.validate(v)` for RFC 9457 validation, and accept the global `openapi_builder` singleton.
 4. **CMake & Bootstrap**: Register `cnetboot_<ctx>` + `cnetboot_<ctx>_web` in `backend/modules/CMakeLists.txt`; wire the Application module in `backend/bootstrap/` and pass the global `openapi_builder`.
 5. **Architecture Gate & Tests**: Add `<ctx>` to `allowed_modules` in `backend/testing/framework_layering_boundaries.cpp` (only for new bounded contexts), and add deterministic in-process E2E tests using `web::test_client` covering RBAC, RFC 9457 validation, cross-tenant RLS (`404`), and hierarchy boundaries.
@@ -197,7 +198,7 @@ web::service_api{api, store}.crud<flag_spec>([&](auto& resource) {
 
 ### 4. Global OpenAPI singleton, TypeScript SDK & RBAC auto-sync
 
-- Always pass the global `cnetboot::framework::web::openapi_builder` singleton from `context.components` into every module's `declare_*_routes(..., openapi)` so all 5 modules feed:
+- Bind through the module builder so every controller uses the shared OpenAPI registry for:
   - `GET /openapi.json` (OpenAPI 3.1 spec with compile-time reflected schemas)
   - `GET /openapi/client.ts` (zero-dependency strongly-typed TypeScript SDK via `emit_typescript_sdk`)
   - `GET /docs` (interactive API reference via `render_docs_html`)
@@ -262,9 +263,9 @@ If a gap is framework-generic, implement it in cnetmod and update its skill docu
 - Redis acquisition respects pool timeout. Authentication failures are explicit; optional caches degrade quickly.
 - Login limits use trusted-proxy client resolution.
 - Password hashing uses cnetmod security APIs only.
-- Use `cnetmod::task<T>` and `co_await`; never block an event-loop thread.
+- Use `cnetmod::task<T>` and `co_await`; never block an event-loop thread. The architecture gate warns on `sync_wait` in production backend code without failing the build. Check whether a third-party API requires a synchronous return and offers no asynchronous alternative.
 - Offloaded work resumes on the request's event loop. Request sockets, SSE streams, and scoped repositories stay on their owner loop.
-- Coroutine paths use cnetmod locks/semaphores, not blocking standard synchronization.
+- Business modules use only coroutine locks or Channel for synchronization.
 
 ## C++23 & Hard-Won Pitfalls (Read Carefully)
 
@@ -344,7 +345,7 @@ cmake --build backend/build-clang -j8 && ctest --test-dir backend/build-clang --
   - Automatic fast linker detection (`mold` preferred, `lld` fallback) paired with Ninja `compile_pool` / `link_pool` job pools.
   - Never disable these options or merge `*_web` controller sources back into core `cnetboot_<ctx>` targets.
 
-- **Single-source module catalog (`cnetboot_module`)**: every module in `backend/bootstrap/modules.cppm` inherits `cnetboot_module`, overrides `declare_offline_contract(...)` alongside `compose(...)`, and is registered once in `make_module_catalog()` / `register_all_modules()`. `serve`, `doctor`, and `export-artifacts` all consume this single catalog; never duplicate route declarations in `application.cpp`. `doctor` runs `cnetmod::application::load_configuration` + every module's `configure_options()` validators against the real YAML file.
+- **Single-source module catalog** Use `module<Derived, Services...>` with `module_name` and `static void bind(module_builder&)`. List constructor dependencies with `inject`. Use `configure_components` for custom factories. The module base supplies live composition and offline export. Keep `serve`, `doctor`, and `export-artifacts` on the same catalog.
 - **Unified outbound HTTP & async MQ primitives**: all external HTTP calls (S3/MinIO, Webhooks, Stripe/Alipay/WeChat Pay, OIDC) MUST use `cnetboot.framework.web.outbound_http_client` (lock-free thread-local per-loop `cnetmod::http::client_pool`, SSRF private-network guard, retry, and `traceparent` propagation). Async/scheduled fan-out uses `cnetboot.framework.mq.message_queue` (`mq.backend: outbox | redis_stream | amqp | kafka | mqtt`). Production restart verification is automated via `script/prod_smoke_restart.sh`.
 
 Install prefixes are `3rdparty/windows/` and `3rdparty/wsl-clang/`; build/install output is never committed. Real MySQL/Redis and tenant/security changes require real-service success, failure, timeout, concurrency, revocation, deletion, cross-tenant, and hierarchy tests. Report skipped tests explicitly.

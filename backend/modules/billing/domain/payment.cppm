@@ -45,6 +45,11 @@ struct payment_fact
     std::string external_refund_id;
     money amount;
     std::int64_t occurred_at_ms{};
+
+    [[nodiscard]] constexpr auto is_refund() const noexcept -> bool
+    {
+        return kind == payment_fact_kind::refund_succeeded || kind == payment_fact_kind::refund_failed;
+    }
 };
 
 

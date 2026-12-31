@@ -1,6 +1,7 @@
 module cnetboot.framework.web.idempotency;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetmod.coro.spawn;
 import cnetmod.coro.cancel;
 import cnetmod.executor.async_op;
@@ -70,7 +71,8 @@ auto in_memory_idempotency_store::claim(
     -> cnetmod::task<std::expected<idempotency_claim_result, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto k = std::string{key};
     if (const auto it = records_.find(k); it != records_.end())
     {
@@ -104,7 +106,8 @@ auto in_memory_idempotency_store::complete(
     -> cnetmod::task<std::expected<void, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = records_.find(std::string{key});
     if (it == records_.end() || it->second.completed || it->second.owner != owner || it->second.expires_at <= now)
         co_return std::unexpected{std::string{"idempotency lease lost"}};
@@ -119,7 +122,8 @@ auto in_memory_idempotency_store::complete(
 auto in_memory_idempotency_store::renew(std::string_view key, std::string_view owner, std::chrono::seconds ttl)
     -> cnetmod::task<bool>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = records_.find(std::string{key});
     const auto now = std::chrono::steady_clock::now();
     if (it == records_.end() || it->second.completed || it->second.owner != owner || it->second.expires_at <= now)
@@ -131,7 +135,8 @@ auto in_memory_idempotency_store::renew(std::string_view key, std::string_view o
 auto in_memory_idempotency_store::abandon(std::string_view key, std::string_view owner)
     -> cnetmod::task<void>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = records_.find(std::string{key});
     if (it != records_.end() && !it->second.completed && it->second.owner == owner)
         records_.erase(it);

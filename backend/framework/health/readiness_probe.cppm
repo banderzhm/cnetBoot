@@ -4,6 +4,7 @@
 export module cnetboot.framework.health.readiness_probe;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 import cnetmod.coro.task;
 import cnetmod.protocol.http;
 
@@ -44,8 +45,7 @@ private:
         probe_check_fn check;
     };
 
-    mutable std::mutex mutex_;
-    std::vector<entry> checks_;
+    cnetboot::framework::concurrency::published_state<std::vector<entry>> checks_;
 };
 
 struct runtime_metrics_snapshot

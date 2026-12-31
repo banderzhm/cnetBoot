@@ -5,6 +5,7 @@
 export module cnetboot.framework.feature_flags;
 
 import std;
+import cnetboot.framework.concurrency.published_state;
 
 export namespace cnetboot::framework::feature_flags {
 
@@ -42,8 +43,7 @@ public:
     [[nodiscard]] auto snapshot() const -> std::vector<feature_flag_rule>;
 
 private:
-    mutable std::shared_mutex mutex_;
-    std::unordered_map<std::string, feature_flag_rule> rules_;
+    cnetboot::framework::concurrency::published_state<std::unordered_map<std::string, feature_flag_rule>> rules_;
 };
 
 } // namespace cnetboot::framework::feature_flags

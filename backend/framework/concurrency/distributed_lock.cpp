@@ -1,6 +1,7 @@
 module cnetboot.framework.concurrency.distributed_lock;
 
 import std;
+import cnetmod.coro.mutex;
 import cnetmod.io.io_context;
 import cnetmod.coro;
 import cnetmod.security.jwt;
@@ -14,7 +15,8 @@ auto in_memory_lock_store::try_acquire(
     -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto k = std::string{key};
     if (const auto it = entries_.find(k); it != entries_.end())
     {
@@ -29,7 +31,8 @@ auto in_memory_lock_store::try_acquire(
 auto in_memory_lock_store::release(std::string_view key, std::string_view token)
     -> cnetmod::task<std::expected<bool, std::string>>
 {
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = entries_.find(std::string{key});
     if (it == entries_.end() || it->second.token != token)
         co_return false;
@@ -43,7 +46,8 @@ auto in_memory_lock_store::extend(
     -> cnetmod::task<std::expected<bool, std::string>>
 {
     const auto now = std::chrono::steady_clock::now();
-    std::scoped_lock guard{mutex_};
+    co_await mutex_.lock();
+    cnetmod::async_lock_guard access{mutex_, std::adopt_lock};
     const auto it = entries_.find(std::string{key});
     if (it == entries_.end() || it->second.token != token || it->second.expires_at <= now)
         co_return false;
